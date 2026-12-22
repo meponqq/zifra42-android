@@ -280,8 +280,8 @@ private fun FoundationPanel() {
             )
             RoadmapRow(
                 icon = Icons.Filled.Info,
-                title = "Вход без Telegram initData",
-                subtitle = "Нужен серверный одноразовый код и refresh/revoke",
+                title = "Вход через Telegram Login SDK",
+                subtitle = "ID token проверит Rust-сервер; ЭИОС — только источник данных",
                 accent = MaterialTheme.colorScheme.secondary,
             )
         }
@@ -306,4 +306,3 @@ private fun RoadmapRow(
         }
     }
 }
-
