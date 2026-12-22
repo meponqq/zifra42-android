@@ -22,6 +22,9 @@
 - Один и тот же `applicationId` и один и тот же ключ подписи используются
   для GitHub Releases и RuStore. `versionCode` увеличивается перед каждым
   обновлением.
+- Вход в Android-приложение — отдельный дизайн в
+  [`zifra42-api-docs`](https://github.com/meponqq/zifra42-api-docs/blob/main/docs/APP_AUTH_DRAFT.md):
+  официальный Telegram Login SDK + server-side проверка ID token. ЭИОС-логин
+  не является способом входа.
 - В GitHub Releases кладём APK/AAB, `SHA256SUMS.txt`, changelog и исходники
   тега. Сам ключ подписи и пароли в GitHub не загружаем.
-

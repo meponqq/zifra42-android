@@ -12,10 +12,14 @@
 - [x] DataStore для выбора темы.
 - [x] GitHub Actions: сборка debug APK и unit-тесты.
 
-## Шаг 1 — контракт авторизации
+## Шаг 1 — авторизация
 
-- [ ] Согласовать на сервере: одноразовый код из бота, срок жизни,
-      rate limit, привязка устройства, refresh/revoke.
+- [x] Выбран вход: официальный `Telegram Login for Android` SDK → проверка
+      ID token на Rust-сервере. ЭИОС — только источник данных, не логин.
+- [ ] Зарегистрировать package/SHA-256/redirect URI в BotFather; получить
+      client_id и `read:packages` токен для сборки SDK.
+- [ ] Сервер: проверить подпись ID token по JWKS, `iss/aud/exp/nonce/user id`;
+      выдать свои access/refresh, device registration, rate limit, revoke.
 - [ ] Android Keystore для refresh-токена; никаких токенов в логах.
 - [ ] Общий интерсептор авторизации и обработчик 401/403.
 
@@ -39,4 +43,3 @@
 За 3 дня при готовом API возможна внутренняя Android-альфа: каркас, вход,
 расписание, дедлайны. Публичный релиз в Google Play — реальнее 2–4 недели
 после готовности авторизации. iOS — отдельный этап после Android.
-
