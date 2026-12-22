@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Zifra42" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">@font/manrope_variable</item>
+        <item name="android:fontFamily">@font/manrope_regular</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowBackground">@color/zifra_icon_background</item>
         <item name="android:windowLightStatusBar">false</item>
@@ -9,4 +9,3 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
     </style>
 </resources>
-

@@ -8,15 +8,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import ru.zifra42.app.R
 
+// Четыре статических начертания Manrope получены из официального variable
+// шрифта. Так Compose точно выбирает вес: у variable default был 200.
+// OFL-лицензия лежит в third_party/manrope/OFL.txt.
 val Manrope = FontFamily(
-    Font(R.font.manrope_variable, FontWeight.Normal),
-    Font(R.font.manrope_variable, FontWeight.Medium),
-    Font(R.font.manrope_variable, FontWeight.SemiBold),
-    Font(R.font.manrope_variable, FontWeight.Bold),
+    Font(R.font.manrope_regular, FontWeight.Normal),
+    Font(R.font.manrope_medium, FontWeight.Medium),
+    Font(R.font.manrope_semibold, FontWeight.SemiBold),
+    Font(R.font.manrope_bold, FontWeight.Bold),
 )
 
 private val BaseTypography = Typography()
 
+/**
+ * Помощник, чтобы все стили брали Manrope и предсказуемые размеры.
+ * Новые размеры добавлять в существующую шкалу, а не дробить на десятки
+ * случайных значений по экранам.
+ */
 private fun TextStyle.manrope(
     weight: FontWeight = FontWeight.Normal,
     fontSize: Int = 16,
@@ -30,6 +38,7 @@ private fun TextStyle.manrope(
     letterSpacing = tracking.sp,
 )
 
+/** Единая типографическая шкала Material 3 для всего приложения. */
 val ZifraTypography: Typography = BaseTypography.copy(
     displayLarge = BaseTypography.displayLarge.manrope(FontWeight.Bold, 56, 62, -1.5),
     displayMedium = BaseTypography.displayMedium.manrope(FontWeight.Bold, 46, 52, -1.0),

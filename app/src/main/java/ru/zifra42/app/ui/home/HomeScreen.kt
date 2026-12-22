@@ -42,6 +42,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+/**
+ * Стартовый экран альфы. Показывает заголовок, описание проекта, реальную
+ * проверку сервера и список того, что уже готово. Все строки находятся рядом
+ * с компоновкой: при начале локализации их нужно перенести в strings.xml.
+ *
+ * @param viewModel состояние и health-check, создается фабрикой в ZifraApp
+ * @param onOpenSettings навигационный callback, без собственной логики
+ */
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
@@ -49,6 +57,8 @@ fun HomeScreen(
 ) {
     val health by viewModel.health.collectAsStateWithLifecycle()
 
+    // Один автоматический запрос при первом входе. Повторный запуск после
+    // поворота не нужен: состояние уже сохранено в ViewModel.
     LaunchedEffect(viewModel) {
         if (viewModel.health.value is HealthUiState.Idle) viewModel.checkHealth()
     }
@@ -90,6 +100,7 @@ fun HomeScreen(
     }
 }
 
+/** Декоративная верхняя карточка продукта. Не отвечает за данные. */
 @Composable
 private fun HeroPanel() {
     Surface(
@@ -117,7 +128,7 @@ private fun HeroPanel() {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Нативный клиент Zifra 42. Расписание, дедлайны и ЭИОС — в одном приложении.",
+                text = "Нативный клиент Zifra 42. Расписание, дедлайны и ЭИОС в одном приложении.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
             )
@@ -131,6 +142,7 @@ private fun HeroPanel() {
     }
 }
 
+/** Маленькая полупрозрачная плашка с названием будущей функции. */
 @Composable
 private fun FeaturePill(label: String) {
     Surface(
@@ -146,6 +158,12 @@ private fun FeaturePill(label: String) {
     }
 }
 
+/**
+ * Карточка публичного health-check.
+ *
+ * Кнопка показывает загрузку и отключается во время запроса. После ошибки
+ * текст кнопки меняется на «Проверить снова», а не просто исчезает.
+ */
 @Composable
 private fun ConnectionPanel(
     health: HealthUiState,
@@ -224,6 +242,7 @@ private fun ConnectionPanel(
     }
 }
 
+/** Цветная точка статуса. Смысл дублируется текстом рядом для a11y. */
 @Composable
 private fun StatusDot(health: HealthUiState) {
     val color = when (health) {
@@ -247,6 +266,10 @@ private fun StatusDot(health: HealthUiState) {
     }
 }
 
+/**
+ * Статическая памятка, что реально работает в текущей альфе. Эти строки
+ * нужно обновлять при появлении новых экранов, иначе интерфейс будет врать.
+ */
 @Composable
 private fun FoundationPanel() {
     Surface(
@@ -281,13 +304,14 @@ private fun FoundationPanel() {
             RoadmapRow(
                 icon = Icons.Filled.Info,
                 title = "Вход через Telegram Login SDK",
-                subtitle = "ID token проверит Rust-сервер; ЭИОС — только источник данных",
+                subtitle = "ID token проверит Rust-сервер; ЭИОС - только источник данных",
                 accent = MaterialTheme.colorScheme.secondary,
             )
         }
     }
 }
 
+/** Строка списка возможностей: иконка, заголовок и короткое пояснение. */
 @Composable
 private fun RoadmapRow(
     icon: ImageVector,

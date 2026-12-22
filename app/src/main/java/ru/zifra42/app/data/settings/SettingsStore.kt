@@ -13,6 +13,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
+/**
+ * Пользовательский режим темы. `SYSTEM` следует настройке Android, остальные
+ * значения выбирают конкретную палитру из `ui/theme/Color.kt`.
+ * `AMOLED` всегда темный и использует чистый черный фон.
+ */
 enum class ThemeMode {
     SYSTEM,
     LIGHT,
@@ -20,6 +25,10 @@ enum class ThemeMode {
     AMOLED,
 }
 
+/**
+ * Читает значение из DataStore безопасно: неизвестная строка после смены
+ * формата не должна ронять экран. Возвращаем системную тему по умолчанию.
+ */
 internal fun themeModeFromStored(raw: String?): ThemeMode =
     ThemeMode.entries.firstOrNull { it.name == raw } ?: ThemeMode.SYSTEM
 
@@ -27,6 +36,13 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     name = "zifra_settings",
 )
 
+/**
+ * Локальные настройки приложения на DataStore Preferences.
+ *
+ * Хранит только `theme_mode`. Токены сюда не писать: для refresh нужен
+ * отдельный слой с Android Keystore. Ошибка чтения диска трактуется как
+ * пустые настройки, запись выполняет вызывающий coroutine.
+ */
 class SettingsStore(context: Context) {
     private val dataStore = context.applicationContext.settingsDataStore
     private val themeKey = stringPreferencesKey("theme_mode")
@@ -38,10 +54,10 @@ class SettingsStore(context: Context) {
         .map { preferences -> themeModeFromStored(preferences[themeKey]) }
         .distinctUntilChanged()
 
+    /** Сохраняет режим темы. Вызывается из корутины экрана. */
     suspend fun setThemeMode(mode: ThemeMode) {
         dataStore.edit { preferences ->
             preferences[themeKey] = mode.name
         }
     }
 }
-

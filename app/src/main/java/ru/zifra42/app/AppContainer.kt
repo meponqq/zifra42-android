@@ -13,14 +13,20 @@ import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 
 /**
- * Manual dependency graph. Keeping it explicit is enough for the first alpha
- * and makes the public client easy to inspect without a DI framework.
+ * Ручной граф зависимостей.
+ *
+ * Hilt для двух зависимостей пока избыточен: так проще понять стартап и
+ * проверить, что в публичный клиент не попали секреты. [json] терпим к новым
+ * полям сервера, [httpClient] не логирует тела и заголовки авторизации.
+ * Адрес API задается только через `BuildConfig.API_BASE_URL`.
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
+    // DataStore переживает перезапуск процесса и хранит только выбор темы.
     val settingsStore: SettingsStore = SettingsStore(appContext)
 
+    // ignoreUnknownKeys: сервер может добавить поле, старый APK не должен падать.
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -33,8 +39,8 @@ class AppContainer(context: Context) {
         .writeTimeout(30, TimeUnit.SECONDS)
         .addInterceptor(
             HttpLoggingInterceptor().apply {
-                // BASIC shows only method, public URL and status; never bodies
-                // or authorization headers. Release has no logging interceptor output.
+                // BASIC пишет только метод, публичный URL и статус. Тела,
+                // токены и заголовки Authorization в лог не попадают.
                 level = if (BuildConfig.DEBUG) {
                     HttpLoggingInterceptor.Level.BASIC
                 } else {
@@ -51,6 +57,6 @@ class AppContainer(context: Context) {
         .build()
         .create(ZifraApi::class.java)
 
+    // Репозиторий один на процесс. ViewModel получает его через фабрику.
     val homeRepository: HomeRepository = HomeRepository(api)
 }
-

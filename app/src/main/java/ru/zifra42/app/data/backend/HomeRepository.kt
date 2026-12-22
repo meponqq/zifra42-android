@@ -2,10 +2,19 @@ package ru.zifra42.app.data.backend
 
 import java.util.concurrent.CancellationException
 
+/**
+ * Репозиторий стартового экрана. Сейчас умеет только health-check.
+ *
+ * Сетевой слой не должен знать про Compose. Он возвращает `Result`, чтобы
+ * ViewModel показала отдельное состояние ошибки, а не пустой успех.
+ */
 class HomeRepository(private val api: ZifraApi) {
     /**
-     * Keeps cancellation intact. A cancelled coroutine must not become a
-     * generic network error in the UI.
+     * Возвращает доменную модель только при `status == "ok"`.
+     *
+     * [CancellationException] пробрасывается: отмененная корутина не должна
+     * превращаться в ошибку сети. Остальные исключения становятся
+     * `Result.failure` без текста для пользователя, его выбирает ViewModel.
      */
     suspend fun checkHealth(): Result<BackendHealth> = try {
         val response = api.health()
@@ -25,4 +34,3 @@ class HomeRepository(private val api: ZifraApi) {
         Result.failure(error)
     }
 }
-

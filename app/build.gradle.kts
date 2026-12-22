@@ -1,3 +1,5 @@
+// Модуль приложения. namespaced = package для ресурсов и BuildConfig.
+// Встроенный Kotlin из AGP 9: плагин org.jetbrains.kotlin.android не нужен.
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -6,6 +8,7 @@ plugins {
 
 android {
     namespace = "ru.zifra42.app"
+    // 37.2 требуется актуальными AndroidX-зависимостями. targetSdk пока 37.
     compileSdk = 37
     compileSdkMinor = 2
 
@@ -17,11 +20,14 @@ android {
         versionName = "0.1.0-alpha.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        // Один публичный домен Mini App и Rust backend (сервер shield).
         buildConfigField("String", "API_BASE_URL", "\"https://zifra42.dpdns.org/\"")
     }
 
     buildTypes {
         release {
+            // R8 оставлен включенным. Правила подписи и release workflow
+            // появятся после регистрации upload-ключа, см. docs/RELEASE.md.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -37,6 +43,7 @@ android {
     }
 
     buildFeatures {
+        // Compose подключает compose compiler plugin; BuildConfig содержит URL.
         compose = true
         buildConfig = true
     }
@@ -47,6 +54,7 @@ android {
 }
 
 dependencies {
+    // Каталог версий: новые версии менять в libs.versions.toml, не здесь.
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

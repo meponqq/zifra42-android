@@ -15,16 +15,16 @@
 
 ## Правила публичного репозитория
 
-- Ветка `main` защищена; изменения — через PR, CI обязан пройти.
+- Ветка `main` защищена; изменения - через PR, CI обязан пройти.
 - В публичный Git не попадают ключи подписи, `local.properties`, FCM
   `google-services.json`, keystore, cookie, токены, `initData`, EIOS-логины
   и экспорты базы.
 - Один и тот же `applicationId` и один и тот же ключ подписи используются
   для GitHub Releases и RuStore. `versionCode` увеличивается перед каждым
   обновлением.
-- Вход в Android-приложение — отдельный дизайн в
+- Вход в Android-приложение: гибрид Telegram + ЭИОС, дизайн в
   [`zifra42-api-docs`](https://github.com/meponqq/zifra42-api-docs/blob/main/docs/APP_AUTH_DRAFT.md):
-  официальный Telegram Login SDK + server-side проверка ID token. ЭИОС-логин
-  не является способом входа.
+  официальный Telegram Login SDK и EIOS-вход, несколько Telegram на один
+  учебный профиль.
 - В GitHub Releases кладём APK/AAB, `SHA256SUMS.txt`, changelog и исходники
   тега. Сам ключ подписи и пароли в GitHub не загружаем.

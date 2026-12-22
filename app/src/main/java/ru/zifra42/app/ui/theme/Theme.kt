@@ -13,6 +13,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import ru.zifra42.app.data.settings.ThemeMode
 
+// Крупные радиусы задают характер интерфейса. Все Surface и Button берут
+// формы отсюда, локальные RoundedCornerShape допустимы только для мелких
+// акцентов вроде точки статуса.
 private val ZifraShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -21,6 +24,13 @@ private val ZifraShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+/**
+ * Корневая тема Zifra на Material 3 Expressive.
+ *
+ * Режим темы приходит из DataStore. Палитра выбирается здесь один раз, а
+ * системные иконки статус/навигации переключаются на светлые или темные.
+ * `MotionScheme.expressive()` задает пружинные переходы Material 3.
+ */
 @Composable
 fun ZifraTheme(
     themeMode: ThemeMode,
@@ -58,4 +68,3 @@ fun ZifraTheme(
         content = content,
     )
 }
-

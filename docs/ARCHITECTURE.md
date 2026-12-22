@@ -7,12 +7,17 @@
 критическая бизнес-логика остаются на Rust-сервере.
 
 Текущая авторизация Mini App завязана на Telegram `initData`. Отдельное
-Android-приложение его не получает. Выбранный дизайн: официальный
-`Telegram Login for Android` SDK → backend проверяет Telegram ID token по
-JWKS/claims → выдаёт собственные короткоживущий access и ротируемый refresh.
-ЭИОС не является способом входа: после Telegram-аутентификации сервер находит
-профиль по Telegram user id и уже существующую привязку ЭИОС. Детали и
-контракт: [APP_AUTH_DRAFT](https://github.com/meponqq/zifra42-api-docs/blob/main/docs/APP_AUTH_DRAFT.md).
+Android-приложение его не получает. Выбран гибридный вход:
+
+- официальный `Telegram Login for Android` SDK, затем сервер проверяет
+  Telegram ID token по JWKS и claims;
+- логин/пароль ЭИОС через серверный EIOS-флоу, если Telegram потерян или
+  не используется.
+
+Учебный профиль Zifra привязан к логину ЭИОС. Telegram-аккаунты связаны с
+профилем через `telegram_links`, поэтому несколько Telegram могут вести в
+один профиль. Оба способа выдают собственный access и ротируемый refresh.
+Детали: [APP_AUTH_DRAFT](https://github.com/meponqq/zifra42-api-docs/blob/main/docs/APP_AUTH_DRAFT.md).
 Токены нельзя класть в исходники или хранить в обычных `SharedPreferences`;
 refresh хранится зашифрованным через Android Keystore.
 
@@ -27,20 +32,20 @@ MainActivity
                       └─ HTTPS API / локальные настройки
 ```
 
-- `AppContainer` — единственная точка сборки зависимостей. Hilt в стартовый
+- `AppContainer` - единственная точка сборки зависимостей. Hilt в стартовый
   каркас не добавлялся осознанно: для двух зависимостей он лишний.
-- `data/backend` — Retrofit-интерфейс, DTO и репозиторий. DTO не отдаются
+- `data/backend` - Retrofit-интерфейс, DTO и репозиторий. DTO не отдаются
   в UI: ViewModel получает доменные модели.
-- `data/settings` — `SettingsStore` на DataStore Preferences.
-- `ui/theme` — светлая, тёмная и AMOLED-палитры, Manrope, формы и motion.
-- `ui/home`, `ui/settings` — экраны и их ViewModel.
-- `ui/navigation` — маршруты Navigation 3. Компоненты навигации создаются в
+- `data/settings` - `SettingsStore` на DataStore Preferences.
+- `ui/theme` - светлая, тёмная и AMOLED-палитры, Manrope, формы и motion.
+- `ui/home`, `ui/settings` - экраны и их ViewModel.
+- `ui/navigation` - маршруты Navigation 3. Компоненты навигации создаются в
   `ZifraApp`, чтобы не протекать в feature-пакеты.
 
 ## Правила для следующих итераций
 
 1. Один экран = один ViewModel, один Repository для источника данных.
-2. Сетевые ошибки не превращаются в пустые данные: «нет сети» и «пусто» —
+2. Сетевые ошибки не превращаются в пустые данные: «нет сети» и «пусто» -
    разные состояния.
 3. Не логировать `X-Telegram-Init-Data`, токены, cookie, пароли, номера
    зачёток и тела приватных ответов.
@@ -59,7 +64,8 @@ MainActivity
 
 ## Следующий технический шаг
 
-Согласовать регистрацию Android-приложения в BotFather и серверные OIDC-пути
-`/api/app-auth/*` (проверка ID token, устройство, ротируемый access/refresh,
-revoke, журнал устройств, rate limit, удаление аккаунта). До этого реальные
-пользовательские данные из ЭИОС в нативный клиент не подключаются.
+Согласовать регистрацию Android-приложения в BotFather и серверные пути
+`/api/app-auth/*`: Telegram verify, EIOS login, привязка Telegram, устройство,
+ротируемый access/refresh, revoke, журнал устройств, rate limit и удаление
+аккаунта. До этого реальные пользовательские данные из ЭИОС в нативный клиент
+не подключаются.

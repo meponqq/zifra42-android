@@ -5,6 +5,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
+// Палитра Zifra: холодный темно-бирюзовый акцент и спокойный нейтральный фон.
+// Роли ColorScheme заданы явно, чтобы контраст не зависел от wallpaper Android.
+// Не использовать эти цвета вне ui/theme без причины.
 val LightColors: ColorScheme = lightColorScheme(
     primary = Color(0xFF006A60),
     onPrimary = Color(0xFFFFFFFF),
@@ -41,6 +44,7 @@ val LightColors: ColorScheme = lightColorScheme(
     scrim = Color(0xFF000000),
 )
 
+// Темная тема: приподнятые поверхности чуть светлее фона, акцент ярче для AA.
 val DarkColors: ColorScheme = darkColorScheme(
     primary = Color(0xFF66D8C5),
     onPrimary = Color(0xFF00382F),
@@ -77,6 +81,8 @@ val DarkColors: ColorScheme = darkColorScheme(
     scrim = Color(0xFF000000),
 )
 
+// AMOLED: чистый черный фон и минимальные светлые поверхности. Акценты те же,
+// чтобы контраст и смысл статусов не менялись между темами.
 val AmoledColors: ColorScheme = DarkColors.copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
@@ -86,4 +92,3 @@ val AmoledColors: ColorScheme = DarkColors.copy(
     surfaceContainerHigh = Color(0xFF111917),
     surfaceContainerHighest = Color(0xFF192320),
 )
-

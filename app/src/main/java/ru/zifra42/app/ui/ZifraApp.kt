@@ -37,20 +37,33 @@ import ru.zifra42.app.ui.settings.SettingsScreen
 import ru.zifra42.app.ui.theme.ZifraTheme
 import kotlinx.coroutines.launch
 
+/** Описание одной вкладки нижней навигации. */
 private data class NavItem(
     val route: NavKey,
     val label: String,
     val icon: ImageVector,
 )
 
+/**
+ * Корневой Composable приложения.
+ *
+ * Создает back stack Navigation 3, нижнюю навигацию, Scaffold и фабрику
+ * HomeViewModel. Тема берется из DataStore, поэтому выбранный режим меняет
+ * весь интерфейс немедленно. Activity и Application сюда не передаются.
+ *
+ * Нижняя навигация использует один back stack. Смена вкладки очищает его и
+ * добавляет корневой маршрут. `onBack` срабатывает только при вложенном экране.
+ */
 @Composable
 fun ZifraApp(container: AppContainer) {
     val themeMode by container.settingsStore.themeMode.collectAsStateWithLifecycle(
         initialValue = ThemeMode.SYSTEM,
     )
     ZifraTheme(themeMode = themeMode) {
+        // rememberNavBackStack сохраняет маршруты при пересоздании Activity.
         val backStack = rememberNavBackStack(HomeRoute)
         val coroutineScope = rememberCoroutineScope()
+        // Список вкладок статический, поэтому создается один раз.
         val items = remember {
             listOf(
                 NavItem(HomeRoute, "Сегодня", Icons.Filled.Home),
@@ -60,6 +73,7 @@ fun ZifraApp(container: AppContainer) {
         val current = backStack.lastOrNull()
 
         Scaffold(
+            // Экраны сами добавляют statusBarsPadding, а фон рисует Scaffold.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = androidx.compose.material3.MaterialTheme.colorScheme.background,
             bottomBar = {
@@ -85,13 +99,16 @@ fun ZifraApp(container: AppContainer) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
+                // Back на корне оставляем системе, вложенный экран закрываем сами.
                 onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                // Декораторы дают каждому NavEntry свой ViewModelStore и state.
                 entryDecorators = listOf(
                     rememberSaveableStateHolderNavEntryDecorator(),
                     rememberViewModelStoreNavEntryDecorator(),
                 ),
                 entryProvider = entryProvider {
                     entry<HomeRoute> {
+                        // Фабрика без Hilt: зависимость приходит из AppContainer.
                         val vm: HomeViewModel = viewModel(
                             factory = viewModelFactory {
                                 initializer { HomeViewModel(container.homeRepository) }
@@ -110,7 +127,7 @@ fun ZifraApp(container: AppContainer) {
                         SettingsScreen(
                             themeMode = themeMode,
                             onThemeChange = { mode ->
-                                // Persisted by the store; the UI follows its Flow.
+                                // Запись в DataStore придет обратно через Flow.
                                 coroutineScope.launch {
                                     container.settingsStore.setThemeMode(mode)
                                 }

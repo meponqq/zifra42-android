@@ -2,8 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Нужен только сети. Камеры, контакты и геолокация не запрашиваются. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- allowBackup=false: будущие refresh-токены не должны уезжать в облако. -->
     <application
         android:name=".ZifraApplication"
         android:allowBackup="false"

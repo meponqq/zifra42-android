@@ -27,6 +27,11 @@ import androidx.compose.ui.unit.dp
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.data.settings.ThemeMode
 
+/**
+ * Экран настроек. Сейчас меняет только тему. Изменение уходит в DataStore,
+ * а обратно приходит через Flow в ZifraApp, поэтому локальной копии темы
+ * в этом экране нет. `onThemeChange` не должен сам менять Compose-состояние.
+ */
 @Composable
 fun SettingsScreen(
     themeMode: ThemeMode,
@@ -132,6 +137,7 @@ fun SettingsScreen(
     }
 }
 
+/** Строка «подпись: значение» в карточке «О приложении». */
 @Composable
 private fun InfoRow(label: String, value: String) {
     Row(
@@ -144,4 +150,3 @@ private fun InfoRow(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }
-
