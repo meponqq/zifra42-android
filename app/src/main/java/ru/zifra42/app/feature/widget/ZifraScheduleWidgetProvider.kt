@@ -16,9 +16,8 @@ import kotlinx.coroutines.launch
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.MainActivity
 import ru.zifra42.app.R
+import ru.zifra42.app.ZifraApplication
 import ru.zifra42.app.core.data.DemoData
-import ru.zifra42.app.core.data.RoomScheduleCache
-import ru.zifra42.app.core.datastore.SettingsStore
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.LessonState
 import ru.zifra42.app.core.model.formatClock
@@ -80,8 +79,9 @@ class ZifraScheduleWidgetProvider : AppWidgetProvider() {
     )
 
     private suspend fun loadWidgetContent(context: Context): WidgetContent {
+        val container = (context.applicationContext as? ZifraApplication)?.container
         val settings = runCatching {
-            SettingsStore(context, defaultDemoMode = BuildConfig.DEBUG).settings.first()
+            container?.settingsStore?.settings?.first()
         }.getOrNull()
         val group = settings?.group?.ifBlank { "ИИ-251" } ?: "ИИ-251"
         val subgroup = settings?.subgroup ?: 0
@@ -90,7 +90,7 @@ class ZifraScheduleWidgetProvider : AppWidgetProvider() {
         val nowMinutes = now.hour * 60 + now.minute
 
         val cachedDay = runCatching {
-            RoomScheduleCache(context).getDay(group, today, subgroup)?.day
+            container?.scheduleCache?.getDay(group, today, subgroup)?.day
         }.getOrNull()
         val day = cachedDay ?: if (BuildConfig.DEBUG && settings?.demoMode == true) {
             DemoData.day(group, today, subgroup)

@@ -26,7 +26,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as ZifraApplication).container
-        handleIntent(intent, container)
+        if (savedInstanceState == null) {
+            handleIntent(intent, container)
+        }
         setContent {
             val pendingTarget by launchTarget.collectAsState()
             ZifraApp(
@@ -48,8 +50,10 @@ class MainActivity : ComponentActivity() {
         val target = intent?.getStringExtra(ZifraScheduleWidgetProvider.EXTRA_TARGET)
         if (!target.isNullOrBlank()) {
             launchTarget.value = target
+            intent.removeExtra(ZifraScheduleWidgetProvider.EXTRA_TARGET)
         }
         val data = intent?.data ?: return
+        intent.data = null
         lifecycleScope.launch {
             container.authRepository.handleDeepLink(data)
         }

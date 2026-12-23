@@ -21,8 +21,6 @@ import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.ScheduleDay
 import ru.zifra42.app.core.model.formatClock
 import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 sealed interface ReminderResult {
@@ -43,17 +41,10 @@ fun reminderDelayMillis(
     leadMinutes: Int = LessonReminderScheduler.DEFAULT_LEAD_MINUTES,
 ): Long? {
     if (lesson.startMinutes <= 0 || leadMinutes !in 0..180) return null
-    val start = ZonedDateTime.of(
-        date,
-        LocalTime.of(lesson.startMinutes / 60, lesson.startMinutes % 60),
-        CollegeTime.zone,
-    ).toInstant().toEpochMilli()
+    val dayStart = date.atStartOfDay(CollegeTime.zone)
+    val start = dayStart.plusMinutes(lesson.startMinutes.toLong()).toInstant().toEpochMilli()
     val endMinutes = if (lesson.endMinutes > lesson.startMinutes) lesson.endMinutes else lesson.startMinutes + 75
-    val end = ZonedDateTime.of(
-        date,
-        LocalTime.of((endMinutes / 60).coerceAtMost(23), endMinutes % 60),
-        CollegeTime.zone,
-    ).toInstant().toEpochMilli()
+    val end = dayStart.plusMinutes(endMinutes.toLong()).toInstant().toEpochMilli()
     if (nowMillis >= end) return null
     return (start - leadMinutes * 60_000L - nowMillis).coerceAtLeast(0)
 }
@@ -70,6 +61,7 @@ class LessonReminderScheduler(context: Context) {
         date: LocalDate,
         leadMinutes: Int = DEFAULT_LEAD_MINUTES,
         group: String = "",
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE,
     ): ReminderResult {
         val now = System.currentTimeMillis()
         val delay = reminderDelayMillis(lesson, date, now, leadMinutes)
@@ -93,17 +85,20 @@ class LessonReminderScheduler(context: Context) {
             .addTag(TAG)
             .build()
         val name = "lesson-reminder-${date.toEpochDay()}-${lesson.key.hashCode()}"
-        WorkManager.getInstance(appContext).enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, request)
+        WorkManager.getInstance(appContext).enqueueUniqueWork(name, policy, request)
         return ReminderResult.Scheduled(leadMinutes = leadMinutes, delayMillis = delay)
     }
 
-    /** Автоматически ставит напоминания на все будущие неотменённые пары дня. */
+    /** Автоматически ставит напоминания на все будущие неотменённые пары дня (без повторного спама). */
     fun scheduleDay(day: ScheduleDay, leadMinutes: Int = DEFAULT_LEAD_MINUTES): Int {
         if (!day.dataAvailable) return 0
+        val now = System.currentTimeMillis()
         var count = 0
         for (lesson in day.lessons) {
             if (lesson.isCancelled || lesson.startMinutes <= 0) continue
-            if (schedule(lesson, day.date, leadMinutes, day.group) is ReminderResult.Scheduled) {
+            val delay = reminderDelayMillis(lesson, day.date, now, leadMinutes) ?: continue
+            if (delay <= 0L) continue
+            if (schedule(lesson, day.date, leadMinutes, day.group, ExistingWorkPolicy.KEEP) is ReminderResult.Scheduled) {
                 count += 1
             }
         }

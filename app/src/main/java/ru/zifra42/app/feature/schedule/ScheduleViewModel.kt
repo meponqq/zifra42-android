@@ -2,16 +2,20 @@ package ru.zifra42.app.feature.schedule
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.zifra42.app.BuildConfig
+import ru.zifra42.app.core.auth.AuthRepository
 import ru.zifra42.app.core.data.DemoScheduleRepository
 import ru.zifra42.app.core.data.LoadFailureKind
 import ru.zifra42.app.core.data.LoadResult
@@ -45,7 +49,13 @@ data class ScheduleUiState(
     val weekUpdatedAt: String? = null,
 )
 
-private data class Selection(val demo: Boolean, val group: String, val subgroup: Int)
+private data class Selection(
+    val demo: Boolean,
+    val group: String,
+    val subgroup: Int,
+    val authenticated: Boolean,
+    val tokenKey: String?,
+)
 
 /**
  * Экранная логика расписания. ViewModel владеет выбором даты, режимом,
@@ -57,6 +67,7 @@ class ScheduleViewModel(
     private val demoRepository: DemoScheduleRepository,
     private val remoteRepository: RemoteScheduleRepository,
     private val demoAllowed: Boolean = BuildConfig.DEBUG,
+    private val authRepository: AuthRepository? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         ScheduleUiState(selectedDate = CollegeTime.smartDefaultDate(CollegeTime.now())),
@@ -67,12 +78,24 @@ class ScheduleViewModel(
     private var activeSelection: Selection? = null
     private var dayRequest = 0
     private var weekRequest = 0
-    private var loadJob: Job? = null
+    private var dayLoadJob: Job? = null
+    private var weekLoadJob: Job? = null
 
     init {
         viewModelScope.launch {
-            settingsStore.settings
-                .map { Selection(it.demoMode && demoAllowed, it.group, it.subgroup) }
+            val authFlow = authRepository?.session
+                ?.map { it.isAuthenticated to it.accessToken }
+                ?.distinctUntilChanged()
+                ?: flowOf(false to null)
+            combine(settingsStore.settings, authFlow) { settings, auth ->
+                Selection(
+                    demo = settings.demoMode && demoAllowed,
+                    group = settings.group,
+                    subgroup = settings.subgroup,
+                    authenticated = auth.first,
+                    tokenKey = auth.second,
+                )
+            }
                 .distinctUntilChanged()
                 .collectLatest { selection -> activateSelection(selection) }
         }
@@ -81,7 +104,6 @@ class ScheduleViewModel(
     private fun activateSelection(selection: Selection) {
         if (selection == activeSelection) return
         val changed = activeSelection != null
-        activeSelection = selection
         val repository = if (selection.demo) demoRepository else remoteRepository
         activeRepository = repository
         val effectiveGroup = selection.group.ifBlank { if (selection.demo) "ИС-251" else "" }
@@ -90,7 +112,8 @@ class ScheduleViewModel(
         if (changed) {
             dayRequest += 1
             weekRequest += 1
-            loadJob?.cancel()
+            dayLoadJob?.cancel()
+            weekLoadJob?.cancel()
         }
         _state.update { old ->
             old.copy(
@@ -205,38 +228,45 @@ class ScheduleViewModel(
                 dayError = if (force && hasContent) it.dayError else null,
             )
         }
-        loadJob?.cancel()
-        loadJob = viewModelScope.launch {
-            when (
-                val result = repository.loadDay(
-                    group = snapshot.group,
-                    date = snapshot.selectedDate,
-                    subgroup = snapshot.subgroup,
-                    force = force,
-                )
-            ) {
-                is LoadResult.Success -> if (request == dayRequest) {
-                    _state.update {
-                        it.copy(
-                            day = result.value,
-                            dayLoading = false,
-                            dayRefreshing = false,
-                            dayError = null,
-                            dayUpdatedAt = timeLabel(),
-                        )
+        dayLoadJob?.cancel()
+        dayLoadJob = viewModelScope.launch {
+            try {
+                when (
+                    val result = repository.loadDay(
+                        group = snapshot.group,
+                        date = snapshot.selectedDate,
+                        subgroup = snapshot.subgroup,
+                        force = force,
+                    )
+                ) {
+                    is LoadResult.Success -> if (request == dayRequest) {
+                        _state.update {
+                            it.copy(
+                                day = result.value,
+                                dayLoading = false,
+                                dayRefreshing = false,
+                                dayError = null,
+                                dayUpdatedAt = timeLabel(),
+                            )
+                        }
+                    }
+                    is LoadResult.Failure -> if (request == dayRequest) {
+                        _state.update {
+                            it.copy(
+                                dayLoading = false,
+                                dayRefreshing = false,
+                                dayError = result.kind,
+                                day = result.cached ?: it.day,
+                                dayUpdatedAt = result.cached?.cacheTime ?: it.dayUpdatedAt,
+                            )
+                        }
                     }
                 }
-                is LoadResult.Failure -> if (request == dayRequest) {
-                    _state.update {
-                        it.copy(
-                            dayLoading = false,
-                            dayRefreshing = false,
-                            dayError = result.kind,
-                            day = result.cached ?: it.day,
-                            dayUpdatedAt = result.cached?.cacheTime ?: it.dayUpdatedAt,
-                        )
-                    }
+            } catch (error: CancellationException) {
+                if (request == dayRequest) {
+                    _state.update { it.copy(dayLoading = false, dayRefreshing = false) }
                 }
+                throw error
             }
         }
     }
@@ -263,41 +293,48 @@ class ScheduleViewModel(
                 weekError = if (force && hasContent) it.weekError else null,
             )
         }
-        loadJob?.cancel()
-        loadJob = viewModelScope.launch {
-            when (
-                val result = repository.loadWeek(
-                    group = snapshot.group,
-                    date = snapshot.selectedDate,
-                    subgroup = snapshot.subgroup,
-                    force = force,
-                )
-            ) {
-                is LoadResult.Success -> if (request == weekRequest) {
-                    _state.update {
-                        it.copy(
-                            week = result.value,
-                            weekLoading = false,
-                            weekRefreshing = false,
-                            weekError = null,
-                            weekUpdatedAt = timeLabel(),
-                        )
+        weekLoadJob?.cancel()
+        weekLoadJob = viewModelScope.launch {
+            try {
+                when (
+                    val result = repository.loadWeek(
+                        group = snapshot.group,
+                        date = snapshot.selectedDate,
+                        subgroup = snapshot.subgroup,
+                        force = force,
+                    )
+                ) {
+                    is LoadResult.Success -> if (request == weekRequest) {
+                        _state.update {
+                            it.copy(
+                                week = result.value,
+                                weekLoading = false,
+                                weekRefreshing = false,
+                                weekError = null,
+                                weekUpdatedAt = timeLabel(),
+                            )
+                        }
+                    }
+                    is LoadResult.Failure -> if (request == weekRequest) {
+                        _state.update {
+                            it.copy(
+                                weekLoading = false,
+                                weekRefreshing = false,
+                                weekError = result.kind,
+                                week = result.cachedWeek ?: it.week,
+                                weekUpdatedAt = result.cachedWeek
+                                    ?.days
+                                    ?.firstNotNullOfOrNull { it.cacheTime }
+                                    ?: it.weekUpdatedAt,
+                            )
+                        }
                     }
                 }
-                is LoadResult.Failure -> if (request == weekRequest) {
-                    _state.update {
-                        it.copy(
-                            weekLoading = false,
-                            weekRefreshing = false,
-                            weekError = result.kind,
-                            week = result.cachedWeek ?: it.week,
-                            weekUpdatedAt = result.cachedWeek
-                                ?.days
-                                ?.firstNotNullOfOrNull { it.cacheTime }
-                                ?: it.weekUpdatedAt,
-                        )
-                    }
+            } catch (error: CancellationException) {
+                if (request == weekRequest) {
+                    _state.update { it.copy(weekLoading = false, weekRefreshing = false) }
                 }
+                throw error
             }
         }
     }

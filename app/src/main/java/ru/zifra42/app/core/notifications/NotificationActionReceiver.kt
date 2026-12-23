@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
@@ -36,7 +37,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     )
                     .addTag(LessonReminderScheduler.TAG)
                     .build()
-                WorkManager.getInstance(context).enqueue(request)
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    "lesson-snooze-$notificationId",
+                    ExistingWorkPolicy.REPLACE,
+                    request,
+                )
             }
             ACTION_DISMISS_ONGOING -> {
                 OngoingLessonNotifier.cancel(context)

@@ -8,6 +8,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
@@ -117,6 +118,9 @@ interface SessionPersistence {
     suspend fun read(): PersistedSessionData?
     suspend fun write(data: PersistedSessionData)
     suspend fun clear()
+    suspend fun writePendingTelegramState(state: String, expiresAtMillis: Long) = Unit
+    suspend fun readPendingTelegramState(): Pair<String, Long>? = null
+    suspend fun clearPendingTelegramState() = Unit
 }
 
 class DataStoreSessionPersistence(
@@ -132,6 +136,8 @@ class DataStoreSessionPersistence(
     private val deviceKey = stringPreferencesKey("device_id")
     private val eiosLinkedKey = stringPreferencesKey("eios_linked")
     private val tgLinkedKey = stringPreferencesKey("tg_linked")
+    private val pendingTgStateKey = stringPreferencesKey("pending_tg_state")
+    private val pendingTgExpiryKey = longPreferencesKey("pending_tg_expiry")
 
     override suspend fun read(): PersistedSessionData? {
         val prefs = try {
@@ -173,6 +179,31 @@ class DataStoreSessionPersistence(
 
     override suspend fun clear() {
         store.edit { it.clear() }
+    }
+
+    override suspend fun writePendingTelegramState(state: String, expiresAtMillis: Long) {
+        store.edit { prefs ->
+            prefs[pendingTgStateKey] = state
+            prefs[pendingTgExpiryKey] = expiresAtMillis
+        }
+    }
+
+    override suspend fun readPendingTelegramState(): Pair<String, Long>? {
+        val prefs = try {
+            store.data.first()
+        } catch (_: IOException) {
+            return null
+        }
+        val state = prefs[pendingTgStateKey]?.takeIf(String::isNotBlank) ?: return null
+        val expiry = prefs[pendingTgExpiryKey] ?: return null
+        return state to expiry
+    }
+
+    override suspend fun clearPendingTelegramState() {
+        store.edit { prefs ->
+            prefs.remove(pendingTgStateKey)
+            prefs.remove(pendingTgExpiryKey)
+        }
     }
 }
 
@@ -223,6 +254,20 @@ class SecureSessionStore(
     suspend fun storedRefreshToken(): Pair<String?, String?> {
         val stored = persistence.read()
         return stored?.refreshToken to stored?.deviceId
+    }
+
+    suspend fun savePendingTelegramState(state: String, expiresAtMillis: Long) {
+        persistence.writePendingTelegramState(state, expiresAtMillis)
+    }
+
+    suspend fun consumePendingTelegramState(nowMillis: Long = System.currentTimeMillis()): String? {
+        val pending = persistence.readPendingTelegramState() ?: return null
+        persistence.clearPendingTelegramState()
+        return pending.first.takeIf { nowMillis <= pending.second }
+    }
+
+    suspend fun clearPendingTelegramState() {
+        persistence.clearPendingTelegramState()
     }
 
     suspend fun clear() {

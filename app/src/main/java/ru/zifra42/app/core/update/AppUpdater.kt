@@ -6,10 +6,13 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import ru.zifra42.app.BuildConfig
@@ -25,6 +28,25 @@ private const val GITHUB_RELEASES_LATEST_URL =
 private const val GITHUB_RELEASES_LIST_URL =
     "https://api.github.com/repos/meponqq/zifra42-android/releases?per_page=15"
 private const val CHECKSUMS_FILE_NAME = "SHA256SUMS.txt"
+
+private val allowedDownloadHosts = setOf(
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
+
+internal fun isAllowedUpdateUrl(rawUrl: String): Boolean {
+    val parsed = rawUrl.toHttpUrlOrNull() ?: return false
+    return parsed.isHttps && parsed.host.lowercase() in allowedDownloadHosts
+}
+
+internal fun sanitizeUpdateFileName(raw: String): String {
+    val cleaned = raw.substringAfterLast('/').substringAfterLast('\\')
+        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        .trimStart('.')
+    if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return "zifra42-update.apk"
+    return if (cleaned.endsWith(".apk", ignoreCase = true)) cleaned else "$cleaned.apk"
+}
 
 @Serializable
 data class ReleaseAsset(
@@ -228,6 +250,13 @@ class AppUpdater(
     private val httpClient: OkHttpClient,
     private val json: Json,
 ) {
+    private val downloadMutex = Mutex()
+
+    fun canRequestPackageInstalls(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    private suspend fun emitState(onState: (UpdateDownloadState) -> Unit, state: UpdateDownloadState) {
+        withContext(Dispatchers.Main.immediate) { onState(state) }
+    }
     suspend fun checkLatestRelease(
         channel: UpdateChannel = UpdateChannel.BETA,
         currentVersion: String = BuildConfig.VERSION_NAME,
@@ -291,7 +320,7 @@ class AppUpdater(
         val sumsAsset = release.assets.firstOrNull {
             it.name.equals(CHECKSUMS_FILE_NAME, ignoreCase = true)
         }
-        if (sumsAsset != null) {
+        if (sumsAsset != null && isAllowedUpdateUrl(sumsAsset.browserDownloadUrl)) {
             val req = Request.Builder()
                 .url(sumsAsset.browserDownloadUrl)
                 .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
@@ -311,66 +340,88 @@ class AppUpdater(
     suspend fun downloadAndVerify(
         release: ReleaseInfo,
         onState: (UpdateDownloadState) -> Unit,
-    ): UpdateDownloadState = withContext(Dispatchers.IO) {
-        val expected = release.expectedSha256?.trim()?.lowercase()
-        if (expected.isNullOrBlank() || !expected.matches(Regex("^[0-9a-f]{64}$"))) {
-            return@withContext UpdateDownloadState.Error(
-                "В релизе отсутствует SHA-256 контрольная сумма. Скачайте APK вручную со страницы GitHub.",
-            ).also(onState)
-        }
+    ): UpdateDownloadState = downloadMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val expected = release.expectedSha256?.trim()?.lowercase()
+            if (expected.isNullOrBlank() || !expected.matches(Regex("^[0-9a-f]{64}$"))) {
+                val err = UpdateDownloadState.Error(
+                    "В релизе отсутствует SHA-256 контрольная сумма. Скачайте APK вручную со страницы GitHub.",
+                )
+                emitState(onState, err)
+                return@withContext err
+            }
+            if (!isAllowedUpdateUrl(release.apkAsset.browserDownloadUrl)) {
+                val err = UpdateDownloadState.Error(
+                    "Недопустимый источник загрузки APK. Используйте официальный GitHub Releases.",
+                )
+                emitState(onState, err)
+                return@withContext err
+            }
 
-        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // Remove stale APK files before downloading a fresh release.
-        updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            // Remove stale APK files before downloading a fresh release.
+            updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
 
-        val safeName = release.apkAsset.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val targetFile = File(updatesDir, safeName)
-        try {
-            onState(UpdateDownloadState.Downloading(0f))
-            val req = Request.Builder()
-                .url(release.apkAsset.browserDownloadUrl)
-                .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IOException("Ошибка загрузки: HTTP ${resp.code}")
-                }
-                val body = resp.body
-                val total = if (body.contentLength() > 0L) body.contentLength() else release.apkAsset.size
-                var downloaded = 0L
-                val buf = ByteArray(32 * 1024)
-                var lastPct = -1
-                body.byteStream().use { input ->
-                    FileOutputStream(targetFile).use { output ->
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            output.write(buf, 0, read)
-                            downloaded += read
-                            if (total > 0L) {
-                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                                if (pct != lastPct) {
-                                    lastPct = pct
-                                    onState(UpdateDownloadState.Downloading(pct / 100f))
+            val safeName = sanitizeUpdateFileName(release.apkAsset.name)
+            val targetFile = File(updatesDir, safeName)
+            if (targetFile.canonicalFile.parentFile != updatesDir.canonicalFile) {
+                val err = UpdateDownloadState.Error("Небезопасный путь сохранения обновления.")
+                emitState(onState, err)
+                return@withContext err
+            }
+            try {
+                emitState(onState, UpdateDownloadState.Downloading(0f))
+                val req = Request.Builder()
+                    .url(release.apkAsset.browserDownloadUrl)
+                    .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IOException("Ошибка загрузки: HTTP ${resp.code}")
+                    }
+                    val body = resp.body
+                    val total = if (body.contentLength() > 0L) body.contentLength() else release.apkAsset.size
+                    var downloaded = 0L
+                    val buf = ByteArray(32 * 1024)
+                    var lastPct = -1
+                    body.byteStream().use { input ->
+                        FileOutputStream(targetFile).use { output ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                downloaded += read
+                                if (total > 0L) {
+                                    val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        emitState(onState, UpdateDownloadState.Downloading(pct / 100f))
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            onState(UpdateDownloadState.Verifying)
-            val actual = computeFileSha256(targetFile)
-            if (actual != expected) {
+                emitState(onState, UpdateDownloadState.Verifying)
+                val actual = computeFileSha256(targetFile)
+                if (actual != expected) {
+                    runCatching { targetFile.delete() }
+                    val mismatch = UpdateDownloadState.ChecksumMismatch(expected, actual)
+                    emitState(onState, mismatch)
+                    return@withContext mismatch
+                }
+                val ready = UpdateDownloadState.ReadyToInstall(targetFile, actual)
+                emitState(onState, ready)
+                ready
+            } catch (error: CancellationException) {
                 runCatching { targetFile.delete() }
-                return@withContext UpdateDownloadState.ChecksumMismatch(expected, actual).also(onState)
+                throw error
+            } catch (error: Exception) {
+                runCatching { targetFile.delete() }
+                val err = UpdateDownloadState.Error(error.message ?: "Не удалось загрузить обновление.")
+                emitState(onState, err)
+                err
             }
-            UpdateDownloadState.ReadyToInstall(targetFile, actual).also(onState)
-        } catch (error: CancellationException) {
-            runCatching { targetFile.delete() }
-            throw error
-        } catch (error: Exception) {
-            runCatching { targetFile.delete() }
-            UpdateDownloadState.Error(error.message ?: "Не удалось загрузить обновление.").also(onState)
         }
     }
 

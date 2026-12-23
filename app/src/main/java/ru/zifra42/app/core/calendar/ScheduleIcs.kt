@@ -3,9 +3,7 @@ package ru.zifra42.app.core.calendar
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.ScheduleDay
 import java.time.Instant
-import java.time.LocalTime
 import java.time.ZoneOffset
-import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /**
@@ -34,16 +32,9 @@ object ScheduleIcs {
             day.lessons
                 .filter { !it.isCancelled && it.startMinutes > 0 && it.endMinutes > it.startMinutes }
                 .forEach { lesson ->
-                    val start = ZonedDateTime.of(
-                        day.date,
-                        LocalTime.of(lesson.startMinutes / 60, lesson.startMinutes % 60),
-                        CollegeTime.zone,
-                    ).withZoneSameInstant(ZoneOffset.UTC)
-                    val end = ZonedDateTime.of(
-                        day.date,
-                        LocalTime.of(lesson.endMinutes / 60, lesson.endMinutes % 60),
-                        CollegeTime.zone,
-                    ).withZoneSameInstant(ZoneOffset.UTC)
+                    val dayStart = day.date.atStartOfDay(CollegeTime.zone)
+                    val start = dayStart.plusMinutes(lesson.startMinutes.toLong()).withZoneSameInstant(ZoneOffset.UTC)
+                    val end = dayStart.plusMinutes(lesson.endMinutes.toLong()).withZoneSameInstant(ZoneOffset.UTC)
                     val uid = "zifra-${day.date}-${lesson.key.hashCode().toUInt().toString(16)}@zifra42"
                     val description = listOfNotNull(
                         lesson.pairNumber.takeIf { it > 0 }?.let { "Пара $it" },

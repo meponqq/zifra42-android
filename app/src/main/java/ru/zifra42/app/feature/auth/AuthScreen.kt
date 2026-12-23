@@ -114,6 +114,7 @@ fun AuthRoute(
     LaunchedEffect(authRepository) {
         authRepository.authEvents.collect { result ->
             busy = false
+            lastTelegramUri = null
             when (result) {
                 is AuthResult.Success -> onAuthenticated()
                 AuthResult.ServerNotReady -> {
@@ -132,21 +133,25 @@ fun AuthRoute(
         infoMessage = infoMessage,
         modifier = modifier,
         onClose = {
-            authRepository.cancelTelegramWait()
+            lastTelegramUri = null
+            scope.launch { authRepository.cancelTelegramWaitAndClear() }
             onClose()
         },
         onTelegramLogin = {
             errorMessage = null
             infoMessage = null
-            val uri = lastTelegramUri ?: authRepository.createTelegramBotAuthUri().also { lastTelegramUri = it }
-            if (!openTelegramUri(context, uri)) {
-                authRepository.cancelTelegramWait()
-                errorMessage = "Не удалось открыть Telegram. Проверьте, что приложение установлено."
+            scope.launch {
+                val uri = lastTelegramUri ?: authRepository.createAndPersistTelegramBotAuthUri().also { lastTelegramUri = it }
+                if (!openTelegramUri(context, uri)) {
+                    lastTelegramUri = null
+                    authRepository.cancelTelegramWaitAndClear()
+                    errorMessage = "Не удалось открыть Telegram. Проверьте, что приложение установлено."
+                }
             }
         },
         onCancelTelegramWait = {
-            authRepository.cancelTelegramWait()
             lastTelegramUri = null
+            scope.launch { authRepository.cancelTelegramWaitAndClear() }
         },
         onEiosLogin = { login, password ->
             errorMessage = null

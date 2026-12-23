@@ -72,8 +72,6 @@ import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
@@ -85,10 +83,21 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.roundToInt
 
 private const val MAX_IMAGE_DIMENSION = 4096
 private const val PDF_CACHE_MAX_PAGES = 5
+
+internal fun sanitizeMaterialFileName(raw: String, fallback: String = "material.pdf"): String {
+    val base = raw.substringAfterLast('/').substringAfterLast('\\')
+        .replace(Regex("[\\u0000-\\u001F<>:\"|?*]"), "_")
+        .trim()
+        .trimStart('.')
+    if (base.isEmpty() || base == "." || base == "..") return fallback
+    return base.take(120)
+}
 
 sealed interface MaterialSource {
     val displayName: String
@@ -111,15 +120,15 @@ private class PdfDocumentSession(
     private val descriptor: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
 ) : Closeable {
-    private val mutex = Mutex()
+    private val lock = ReentrantLock()
     private val cache = LruCache<Int, ImageBitmap>(PDF_CACHE_MAX_PAGES)
     @Volatile private var closed = false
-    val pageCount: Int get() = renderer.pageCount
+    val pageCount: Int = renderer.pageCount
 
     suspend fun renderPage(index: Int): ImageBitmap = withContext(Dispatchers.IO) {
-        mutex.withLock {
+        lock.withLock {
             if (closed) throw IOException("PDF session closed")
-            val clamped = index.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
+            val clamped = index.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
             cache.get(clamped)?.let { return@withLock it }
             renderer.openPage(clamped).use { page ->
                 val width = 1400
@@ -135,11 +144,13 @@ private class PdfDocumentSession(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
-        cache.evictAll()
-        runCatching { renderer.close() }
-        runCatching { descriptor.close() }
+        lock.withLock {
+            if (closed) return
+            closed = true
+            cache.evictAll()
+            runCatching { renderer.close() }
+            runCatching { descriptor.close() }
+        }
     }
 }
 
@@ -501,8 +512,11 @@ private suspend fun loadMaterial(context: Context, source: MaterialSource): Load
 
 private fun materialAssetFile(context: Context, source: MaterialSource.Asset): File {
     val directory = File(context.cacheDir, "materials").apply { mkdirs() }
-    val fileName = source.path.substringAfterLast('/').ifBlank { "material.pdf" }
+    val fileName = sanitizeMaterialFileName(source.path, fallback = "material.pdf")
     val file = File(directory, fileName)
+    if (file.canonicalFile.parentFile != directory.canonicalFile) {
+        throw IOException("Unsafe material cache path")
+    }
     // Всегда обновляем копию: иначе после обновления APK пользователь увидит
     // старый встроенный файл из cacheDir.
     context.assets.open(source.path).use { input ->
@@ -611,8 +625,9 @@ private suspend fun saveToDownloads(context: Context, source: MaterialSource): S
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
+            val safeName = sanitizeMaterialFileName(source.displayName, fallback = "material.pdf")
             val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, source.displayName)
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
                 put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Zifra 42")
                 put(MediaStore.Downloads.IS_PENDING, 1)
@@ -637,7 +652,11 @@ private suspend fun saveToDownloads(context: Context, source: MaterialSource): S
                 context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
                 "Zifra 42",
             ).apply { mkdirs() }
-            val target = File(directory, source.displayName)
+            val safeName = sanitizeMaterialFileName(source.displayName, fallback = "material.pdf")
+            val target = File(directory, safeName)
+            if (target.canonicalFile.parentFile != directory.canonicalFile) {
+                throw IOException("Unsafe download destination")
+            }
             openMaterialInput(context, source).use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
             }

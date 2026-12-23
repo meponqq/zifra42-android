@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.network.AppAuthResponse
 import ru.zifra42.app.core.network.EiosLoginRequest
+import ru.zifra42.app.core.network.RefreshRequest
 import ru.zifra42.app.core.network.TelegramExchangeRequest
 import ru.zifra42.app.core.network.ZifraApi
 import ru.zifra42.app.core.security.AuthMethod
@@ -71,7 +72,53 @@ class AuthRepository(
     fun currentAccessToken(): String? = sessionStore.currentAccessToken()
 
     suspend fun restoreSession() {
-        _session.value = sessionStore.restore()
+        val restored = sessionStore.restore()
+        if (restored.method != null &&
+            restored.method != AuthMethod.DEMO &&
+            restored.accessToken.isNullOrBlank()
+        ) {
+            val (refresh, deviceId) = sessionStore.storedRefreshToken()
+            if (!refresh.isNullOrBlank()) {
+                try {
+                    val response = api.refreshSession(
+                        RefreshRequest(refresh_token = refresh, device_id = deviceId),
+                    )
+                    when {
+                        response.code() == 401 || response.code() == 403 -> {
+                            sessionStore.clear()
+                            _session.value = AuthSession()
+                            return
+                        }
+                        response.isSuccessful -> {
+                            val body = response.body()
+                            if (body != null && body.access_token.isNotBlank()) {
+                                val refreshed = AuthSession(
+                                    isAuthenticated = true,
+                                    method = restored.method,
+                                    displayName = body.display_name?.takeIf(String::isNotBlank) ?: restored.displayName,
+                                    eiosLogin = body.eios_login ?: restored.eiosLogin,
+                                    telegramUsername = body.telegram_username ?: restored.telegramUsername,
+                                    deviceId = body.device_id ?: restored.deviceId,
+                                    eiosLinked = body.eios_linked || restored.eiosLinked,
+                                    telegramLinked = body.telegram_linked || restored.telegramLinked,
+                                    accessToken = body.access_token,
+                                )
+                                sessionStore.save(refreshed, refreshToken = body.refresh_token ?: refresh)
+                                _session.value = refreshed
+                                return
+                            }
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Throwable) {
+                    // Offline or app-auth not deployed yet: avoid leaving a fake authenticated tokenless session.
+                }
+                _session.value = restored.copy(isAuthenticated = false, accessToken = null)
+                return
+            }
+        }
+        _session.value = restored
     }
 
     /** Генерирует безопасный одноразовый state и ссылку на вход через Telegram-бота. */
@@ -83,8 +130,23 @@ class AuthRepository(
         return "https://t.me/${BuildConfig.TELEGRAM_BOT_USERNAME}?start=android_auth_$state".toUri()
     }
 
+    /** Версия с сохранением state в DataStore на случай убийства процесса во время перехода в Telegram. */
+    suspend fun createAndPersistTelegramBotAuthUri(): Uri {
+        val uri = createTelegramBotAuthUri()
+        val state = _pendingTelegramState.value
+        if (!state.isNullOrBlank()) {
+            sessionStore.savePendingTelegramState(state, System.currentTimeMillis() + TELEGRAM_STATE_TTL_MS)
+        }
+        return uri
+    }
+
     fun cancelTelegramWait() {
         _pendingTelegramState.value = null
+    }
+
+    suspend fun cancelTelegramWaitAndClear() {
+        _pendingTelegramState.value = null
+        sessionStore.clearPendingTelegramState()
     }
 
     suspend fun handleDeepLink(uri: Uri): AuthResult? {
@@ -96,8 +158,10 @@ class AuthRepository(
 
         val code = uri.getQueryParameter("code").orEmpty().trim()
         val state = uri.getQueryParameter("state").orEmpty().trim()
-        val expectedState = _pendingTelegramState.value
+        val memoryState = _pendingTelegramState.value
         _pendingTelegramState.value = null
+        val persistedState = sessionStore.consumePendingTelegramState()
+        val expectedState = memoryState ?: persistedState
 
         if (code.isBlank() || expectedState.isNullOrBlank() || state != expectedState) {
             val result = AuthResult.Error("Сессия входа через Telegram устарела или не совпала. Попробуйте снова.")
@@ -177,6 +241,7 @@ class AuthRepository(
             runCatching { api.revokeSession(token) }
         }
         _pendingTelegramState.value = null
+        sessionStore.clearPendingTelegramState()
         sessionStore.clear()
         runCatching { onClearCache() }
         _session.value = AuthSession()
@@ -219,4 +284,8 @@ class AuthRepository(
             Build.MANUFACTURER?.takeIf(String::isNotBlank)?.replaceFirstChar(Char::titlecase),
             Build.MODEL?.takeIf(String::isNotBlank),
         ).joinToString(" ").ifBlank { "Android" }
+
+    companion object {
+        private const val TELEGRAM_STATE_TTL_MS = 10 * 60 * 1000L
+    }
 }
