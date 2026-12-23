@@ -5,6 +5,25 @@
 пикселей, плотность 420 dpi, около 411dp ширины), без физического
 устройства и без production-данных.
 
+## Раунд 15: Story-онбординг и оптимизация анимаций, 23.12.2026
+
+**OBSERVED.** На `emulator-5582` (`ZifraAndroidQA`, Android 35) проверены все
+4 переработанных экрана 3D-онбординга на Google Filament `1.82.0` +
+`cockpit.glb` + оптимизированном `PhoneScreenCanvas`:
+
+| Экран | Что проверено | Снимок |
+|---|---|---|
+| Intro (1/4) | Реальный логотип `Ц42`, доминирующий 3D-телефон, живой таймер `Осталось 12:21` синхронно на 3D-экране и в нижней карточке, 4 круглые кнопки пар `2..5` | [onboarding-intro.png](screenshots/onboarding-intro.png) |
+| Group + Bells (2/4) | Нажатие `Посмотреть звонки` мгновенно открывает официальную сетку из 6 звонков внутри 3D-экрана | [onboarding-group.png](screenshots/onboarding-group.png) |
+| EIOS (3/4) | Чистый отступ `ЭИОС` от скругления экрана, вкладки `Оценки/Задания/Курсы/Чат`, нижний 4-сегментный переключатель 1:1 | [onboarding-eios.png](screenshots/onboarding-eios.png) |
+| Appearance (4/4) | Палитра `Сапфир` окрашивает атмосферный фон и ореол; все 6 свотчей различимы после правки `Графит` на `preview.accent` | [onboarding-appearance.png](screenshots/onboarding-appearance.png) |
+
+**OBSERVED.** `logcat -d -s AndroidRuntime:E Filament:E` пустой. В debug APK
+на программном AVD `dumpsys gfxinfo ru.zifra42.app` после прохода онбординга и
+свайпов в расписании зафиксировал: 356 кадров, 141 janky (39.61%), 50p 34ms,
+90p 61ms, 95p 101ms, 99p 300ms (debuggable + SwiftShader; аппаратный GPU и
+release R8 не измерялись).
+
 ## Graphite UI Refinement, 23.12.2026
 
 **OBSERVED.** В `LessonDetailSheet` дисциплина стала заголовком. Номер пары и дата

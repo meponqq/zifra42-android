@@ -40,6 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
+import ru.zifra42.app.core.designsystem.PerformanceTier
 import ru.zifra42.app.core.designsystem.ZifraCard
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraShapes
@@ -101,23 +106,25 @@ fun ZifraLessonCard(
         isCancelled -> colors.surface
         else -> colors.surface
     }
-    val borderBrush = when {
-        isCurrent -> Brush.verticalGradient(
-            colors = listOf(
-                colors.scheduleAccent.copy(alpha = 0.72f),
-                colors.scheduleAccent.copy(alpha = 0.34f),
-            ),
-        )
-        isNext && embedded -> Brush.verticalGradient(
-            colors = listOf(
-                colors.scheduleAccent.copy(alpha = 0.42f),
-                colors.scheduleAccent.copy(alpha = 0.18f),
-            ),
-        )
-        isCancelled -> Brush.verticalGradient(
-            colors = listOf(colors.error.copy(alpha = 0.42f), colors.error.copy(alpha = 0.22f)),
-        )
-        else -> null
+    val borderBrush = remember(isCurrent, isNext, isCancelled, embedded, colors.scheduleAccent, colors.error) {
+        when {
+            isCurrent -> Brush.verticalGradient(
+                colors = listOf(
+                    colors.scheduleAccent.copy(alpha = 0.72f),
+                    colors.scheduleAccent.copy(alpha = 0.34f),
+                ),
+            )
+            isNext && embedded -> Brush.verticalGradient(
+                colors = listOf(
+                    colors.scheduleAccent.copy(alpha = 0.42f),
+                    colors.scheduleAccent.copy(alpha = 0.18f),
+                ),
+            )
+            isCancelled -> Brush.verticalGradient(
+                colors = listOf(colors.error.copy(alpha = 0.42f), colors.error.copy(alpha = 0.22f)),
+            )
+            else -> null
+        }
     }
     val border = colors.border
     val verticalPadding = if (density == CardDensity.COMPACT) ZifraSpacing.sm else ZifraSpacing.md
@@ -433,10 +440,11 @@ private fun BadgeView(badge: Badge) {
     val colors = LocalZifraColors.current
     val isLive = badge.text == "Сейчас"
     val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val perfProfile = LocalZifraPerformanceProfile.current
     val inspection = LocalInspectionMode.current
     val dotScale: Float
     val dotAlpha: Float
-    if (isLive && animationsEnabled && !inspection) {
+    if (isLive && animationsEnabled && perfProfile.tier != PerformanceTier.LOW_POWER && !inspection) {
         val infinite = rememberInfiniteTransition(label = "liveBadge")
         val s by infinite.animateFloat(
             initialValue = 0.78f,
@@ -518,40 +526,36 @@ private fun LessonProgressBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZifraColors.current
-    val duration = (lesson.endMinutes - lesson.startMinutes).coerceAtLeast(1)
-    var progress by remember(lesson.key) {
+    val perfProfile = LocalZifraPerformanceProfile.current
+    val tickMs = if (perfProfile.tier == PerformanceTier.LOW_POWER) 2000L else 1000L
+    val progress = remember(lesson.key) {
         mutableFloatStateOf(if (live) currentProgress(lesson.startMinutes, lesson.endMinutes) else staticProgress)
     }
     if (live && !LocalInspectionMode.current) {
-        LaunchedEffect(lesson.key, lesson.startMinutes, lesson.endMinutes) {
+        LaunchedEffect(lesson.key, lesson.startMinutes, lesson.endMinutes, tickMs) {
             while (true) {
-                progress = currentProgress(lesson.startMinutes, lesson.endMinutes)
-                delay(1000)
+                progress.floatValue = currentProgress(lesson.startMinutes, lesson.endMinutes)
+                delay(tickMs)
             }
         }
     }
+    val trackColor = colors.surfaceSelected
+    val accentStart = colors.scheduleAccent.copy(alpha = 0.72f)
+    val accentEnd = colors.scheduleAccent
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(6.dp)
-            .clip(ZifraShapes.full)
-            .background(colors.surfaceSelected),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(progress.coerceIn(0.02f, 1f))
-                .fillMaxHeight()
-                .clip(ZifraShapes.full)
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            colors.scheduleAccent.copy(alpha = 0.72f),
-                            colors.scheduleAccent,
-                        ),
-                    ),
-                ),
-        )
-    }
+            .drawWithCache {
+                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                val fillBrush = Brush.horizontalGradient(colors = listOf(accentStart, accentEnd))
+                onDrawBehind {
+                    drawRoundRect(color = trackColor, size = size, cornerRadius = radius)
+                    val w = size.width * progress.floatValue.coerceIn(0.02f, 1f)
+                    drawRoundRect(brush = fillBrush, size = Size(w, size.height), cornerRadius = radius)
+                }
+            },
+    )
 }
 
 private fun currentProgress(start: Int, end: Int): Float {

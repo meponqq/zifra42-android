@@ -5,6 +5,18 @@
 скриншотом или Preview. Реальное подключение к серверу не считается
 выполненным, пока для него нет auth и подтверждённого ответа API.
 
+- [x] Раунд 15: Story-онбординг с синхронным 1:1 Filament 3D-экраном,
+  `ZifraHaptics`, `PhoneRaycast` (прямые тапы по 3D-экрану + glass ripple +
+  360° обзор двойным тапом), `DeviceTiltSensor` с `ON_PAUSE`/`ON_RESUME`,
+  адаптивная политика анимаций `ZifraMotionPolicy` (`HIGH`/`BALANCED`/
+  `LOW_POWER`, `ANIMATOR_DURATION_SCALE`, `isPowerSaveMode`, `isLowRamDevice`),
+  3-slot direct `ByteBuffer` ring и on-demand `Choreographer` в Filament,
+  `Path`/`Paint`/`LinearGradient` кэш в `PhoneScreenCanvas`, `snapshotFlow`,
+  `rememberUpdatedState`, `VelocityTracker` flick + peeking chevron в
+  расписании, `drawWithCache`/`graphicsLayer` в `ScheduleCards`/
+  `ZifraComponents`/`EiosScreen`/`MaterialViewer`, исправлен цвет свотча
+  `Графит`. 54 JVM-теста (13 suites), 10 instrumented-тестов, lint 0 errors /
+  5 warnings / 2 hints.
 - [x] Раунд 12-14: реальный изометрический логотип `Ц42` из `zifra_logo.png`
   для уведомлений (`ic_stat_zifra.png` mdpi..xxxhdpi, `#18181B`, без `largeIcon`
   справа, заголовок `2-я пара через 10 мин · 09:55`) и адаптивной иконки

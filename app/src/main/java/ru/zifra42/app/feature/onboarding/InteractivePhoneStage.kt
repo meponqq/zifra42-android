@@ -7,8 +7,11 @@ import android.view.Choreographer
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,7 +33,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,11 +48,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.filament.Camera
@@ -69,17 +77,23 @@ import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import com.google.android.filament.utils.Utils
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
+import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
 import ru.zifra42.app.core.designsystem.ZifraColors
+import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.model.UserSettings
 import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.sign
 import kotlin.math.tan
+import kotlin.math.tanh
 
 private data class PhonePoseRad(
     val x: Float,
@@ -96,6 +110,7 @@ private val introPoses = listOf(
 )
 
 private val hiddenBadgeNodes = setOf("Day", "Schedule", "Journal", "Style")
+private val transitionEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 private fun interpolatePose(pagerOffset: Float): PhonePoseRad {
     val clamped = pagerOffset.coerceIn(0f, (introPoses.size - 1).toFloat())
@@ -111,130 +126,413 @@ private fun interpolatePose(pagerOffset: Float): PhonePoseRad {
     )
 }
 
+/** Rubber-band resistance using remaining angle span (mirrors Mini App gesture.ts). */
+private fun elasticPull(origin: Float, distance: Float, limit: Float): Float {
+    val span = max(0.001f, limit - sign(distance) * origin)
+    return origin + span * tanh(distance / span)
+}
+
 /**
  * Real native 3D smartphone stage rendering `assets/intro/cockpit.glb` via Google Filament (Apache-2.0).
- * Falls back cleanly to a 2D replica bitmap in Compose Preview or if GL init fails.
+ * Uses pooled direct ByteBuffers, on-demand Choreographer scheduling, phase-deferred pose updates,
+ * adaptive texture resolution, lifecycle-safe tilt parallax, and analytical 3D raycast hit-testing.
  */
 @Composable
 fun InteractivePhoneStage(
     step: Int,
     settings: UserSettings,
     modifier: Modifier = Modifier,
-    pagerOffset: Float = step.toFloat(),
+    pagerOffsetProvider: () -> Float = { step.toFloat() },
+    focusedPairIndex: Int = 0,
+    eiosTab: Int = 0,
+    showBells: Boolean = false,
+    countdownSeconds: Int = 12 * 60 + 48,
+    onScreenAction: (PhoneScreenAction, Float, Float) -> Unit = { _, _, _ -> },
+    onEdgeTap: (Int) -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = LocalZifraColors.current
+    val perfProfile = LocalZifraPerformanceProfile.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     val inspection = LocalInspectionMode.current
     val systemDark = isSystemInDarkTheme()
+    val haptics = rememberZifraHaptics()
     val scope = rememberCoroutineScope()
 
     val previewTokens = ZifraColors.tokens(settings.palette, settings.themeMode, systemDark)
     val beamColor = previewTokens.scheduleAccent
 
-    var focusedPairIndex by remember { mutableIntStateOf(0) }
-    var miniEiosTab by remember { mutableIntStateOf(0) }
     var filamentFailed by remember { mutableStateOf(false) }
+    var isHolding by remember { mutableStateOf(false) }
+    var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    var tapOrigin by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    val tapRipple = remember { Animatable(1f) }
 
-    val screenBitmap = remember {
-        Bitmap.createBitmap(PhoneScreenCanvas.BITMAP_W, PhoneScreenCanvas.BITMAP_H, Bitmap.Config.ARGB_8888)
+    val (bmpW, bmpH) = remember {
+        PhoneScreenCanvas.bitmapDimensions(perfProfile.phoneTextureScale)
     }
-    var bitmapVersion by remember { mutableIntStateOf(0) }
+    val screenBitmap = remember(bmpW, bmpH) {
+        Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+    }
+    // Only bumped for the 2D fallback Image so Filament updates never force Compose recomposition.
+    var fallbackBitmapVersion by remember { mutableIntStateOf(0) }
+
+    val currentDisplay = PhoneDisplayState(
+        step = step,
+        settings = settings,
+        focusedPairIndex = focusedPairIndex,
+        eiosTab = eiosTab,
+        showBells = showBells,
+        countdownSeconds = countdownSeconds,
+        systemDark = systemDark,
+    )
+    var previousDisplay by remember { mutableStateOf<PhoneDisplayState?>(null) }
+    var transitionFrom by remember { mutableStateOf<PhoneDisplayState?>(null) }
+    val revealProgress = remember { Animatable(1f) }
+
+    val deviceTilt = rememberDeviceTilt(enabled = perfProfile.allowTiltSensor && !inspection)
+    val smoothTiltX = animateFloatAsState(
+        targetValue = deviceTilt.value.x,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow),
+        label = "tiltX",
+    )
+    val smoothTiltY = animateFloatAsState(
+        targetValue = deviceTilt.value.y,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow),
+        label = "tiltY",
+    )
 
     val dragX = remember { Animatable(0f) }
     val dragY = remember { Animatable(0f) }
+    val spinY = remember { Animatable(0f) }
+    val holdScale = animateFloatAsState(
+        targetValue = if (isHolding && animationsEnabled) 0.976f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "phoneHoldScale",
+    )
 
-    val basePose = interpolatePose(pagerOffset)
-    val totalRotX = (basePose.x + dragY.value).coerceIn(-0.42f, 0.42f)
-    val totalRotY = (basePose.y + dragX.value).coerceIn(-0.62f, 0.62f)
-    val totalRotZ = basePose.z
+    val latestPagerOffset by rememberUpdatedState(pagerOffsetProvider)
+    val latestStep by rememberUpdatedState(step)
+    val latestFocusedPair by rememberUpdatedState(focusedPairIndex)
+    val latestShowBells by rememberUpdatedState(showBells)
+    val latestDisplay by rememberUpdatedState(currentDisplay)
+    val latestAnimationsEnabled by rememberUpdatedState(animationsEnabled)
+    val latestAllow3dTransitions by rememberUpdatedState(perfProfile.allow3dScreenTransitions)
+    val latestMinFrameNanos by rememberUpdatedState(1_000_000_000L / perfProfile.targetScreenFps.coerceAtLeast(15))
+    val latestOnScreenAction by rememberUpdatedState(onScreenAction)
+    val latestOnEdgeTap by rememberUpdatedState(onEdgeTap)
+    val latestStageSize by rememberUpdatedState(stageSize)
 
-    LaunchedEffect(step, settings.group, settings.subgroup, settings.palette, settings.themeMode, systemDark, focusedPairIndex, miniEiosTab) {
-        PhoneScreenCanvas.renderInto(
-            context = context,
-            bitmap = screenBitmap,
-            step = step,
-            settings = settings,
-            focusedPairIndex = focusedPairIndex,
-            eiosTab = miniEiosTab,
-            systemDark = systemDark,
+    val useFilament = !inspection && !filamentFailed
+    val rendererHolder = remember { arrayOfNulls<FilamentCockpitRenderer>(1) }
+
+    fun computePose(): PhonePoseRad {
+        val basePose = interpolatePose(latestPagerOffset())
+        val tx = smoothTiltX.value
+        val ty = smoothTiltY.value
+        val tz = deviceTilt.value.z
+        val dx = dragX.value
+        val dy = dragY.value
+        val sy = spinY.value
+        return PhonePoseRad(
+            x = (basePose.x + tx + dy).coerceIn(-0.48f, 0.48f),
+            y = basePose.y + ty + dx + sy,
+            z = (basePose.z + tz + dx * 0.06f).coerceIn(-0.14f, 0.14f),
         )
-        bitmapVersion += 1
     }
 
-    DisposableEffect(Unit) {
+    fun pushBitmapToRenderer() {
+        val r = rendererHolder[0]
+        if (useFilament && r != null) {
+            r.uploadScreenBitmap(screenBitmap)
+        } else {
+            fallbackBitmapVersion += 1
+        }
+    }
+
+    // Drive Filament pose straight from snapshot reads at native display refresh rate (0 recompositions).
+    LaunchedEffect(useFilament) {
+        if (!useFilament) return@LaunchedEffect
+        snapshotFlow { computePose() }
+            .distinctUntilChanged()
+            .collect { pose ->
+                rendererHolder[0]?.updatePose(pose.x, pose.y, pose.z)
+            }
+    }
+
+    LaunchedEffect(
+        step,
+        settings.group,
+        settings.subgroup,
+        settings.palette,
+        settings.themeMode,
+        systemDark,
+        focusedPairIndex,
+        eiosTab,
+        showBells,
+        animationsEnabled,
+        perfProfile.allow3dScreenTransitions,
+    ) {
+        val prev = previousDisplay
+        previousDisplay = currentDisplay
+        if (
+            prev == null ||
+            !animationsEnabled ||
+            !perfProfile.allow3dScreenTransitions ||
+            inspection ||
+            prev.structurallyEquals(currentDisplay)
+        ) {
+            transitionFrom = null
+            revealProgress.snapTo(1f)
+            PhoneScreenCanvas.renderTransitionInto(
+                context, screenBitmap, currentDisplay, currentDisplay, 1f,
+                tapOrigin = tapOrigin, tapRippleProgress = tapRipple.value,
+            )
+            pushBitmapToRenderer()
+        } else {
+            transitionFrom = prev
+            var lastUploadNs = 0L
+            revealProgress.snapTo(0f)
+            PhoneScreenCanvas.renderTransitionInto(
+                context, screenBitmap, prev, currentDisplay, 0f,
+                tapOrigin = tapOrigin, tapRippleProgress = tapRipple.value,
+            )
+            pushBitmapToRenderer()
+            revealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 270, easing = transitionEase),
+            ) {
+                val now = System.nanoTime()
+                if (value >= 0.999f || now - lastUploadNs >= latestMinFrameNanos) {
+                    lastUploadNs = now
+                    PhoneScreenCanvas.renderTransitionInto(
+                        context, screenBitmap, prev, currentDisplay, value,
+                        tapOrigin = tapOrigin, tapRippleProgress = tapRipple.value,
+                    )
+                    pushBitmapToRenderer()
+                }
+            }
+            PhoneScreenCanvas.renderTransitionInto(
+                context, screenBitmap, currentDisplay, currentDisplay, 1f,
+                tapOrigin = tapOrigin, tapRippleProgress = tapRipple.value,
+            )
+            pushBitmapToRenderer()
+            transitionFrom = null
+        }
+    }
+
+    LaunchedEffect(countdownSeconds) {
+        if (transitionFrom == null && revealProgress.value >= 1f) {
+            PhoneScreenCanvas.renderTransitionInto(
+                context, screenBitmap, latestDisplay, latestDisplay, 1f,
+                tapOrigin = tapOrigin, tapRippleProgress = tapRipple.value,
+            )
+            pushBitmapToRenderer()
+        }
+    }
+
+    DisposableEffect(screenBitmap) {
         onDispose {
             if (!screenBitmap.isRecycled) screenBitmap.recycle()
         }
     }
 
-    val useFilament = !inspection && !filamentFailed
-    val rendererHolder = remember { arrayOfNulls<FilamentCockpitRenderer>(1) }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .onSizeChanged { stageSize = it }
             .drawBehind {
+                val visualYaw = computePose().y - spinY.value
+                val auraShiftX = visualYaw * size.width * 0.14f
+                val primaryCenter = Offset(size.width * 0.48f + auraShiftX, size.height * 0.44f)
+                val primaryRadius = size.minDimension * 0.72f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            beamColor.copy(alpha = 0.24f),
-                            beamColor.copy(alpha = 0.06f),
+                            beamColor.copy(alpha = 0.28f),
+                            beamColor.copy(alpha = 0.08f),
                             Color.Transparent,
                         ),
-                        center = Offset(size.width * 0.50f, size.height * 0.45f),
-                        radius = size.minDimension * 0.72f,
+                        center = primaryCenter,
+                        radius = primaryRadius,
                     ),
-                    radius = size.minDimension * 0.72f,
-                    center = Offset(size.width * 0.50f, size.height * 0.45f),
+                    radius = primaryRadius,
+                    center = primaryCenter,
+                )
+                val secondaryCenter = Offset(size.width * 0.56f - auraShiftX * 0.6f, size.height * 0.56f)
+                val secondaryRadius = size.minDimension * 0.52f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            beamColor.copy(alpha = 0.14f),
+                            Color.Transparent,
+                        ),
+                        center = secondaryCenter,
+                        radius = secondaryRadius,
+                    ),
+                    radius = secondaryRadius,
+                    center = secondaryCenter,
                 )
                 drawOval(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = if (colors.isLight) 0.22f else 0.70f),
+                            Color.Black.copy(alpha = if (colors.isLight) 0.24f else 0.76f),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.50f, size.height * 0.94f),
-                        radius = size.width * 0.30f,
+                        radius = size.width * 0.31f,
                     ),
-                    topLeft = Offset(size.width * 0.24f, size.height * 0.89f),
-                    size = Size(size.width * 0.52f, size.height * 0.08f),
+                    topLeft = Offset(size.width * 0.23f, size.height * 0.89f),
+                    size = Size(size.width * 0.54f, size.height * 0.08f),
                 )
             }
-            .pointerInput(step) {
-                detectTapGestures {
-                    when (step) {
-                        0, 1 -> focusedPairIndex = (focusedPairIndex + 1) % 4
-                        2 -> miniEiosTab = (miniEiosTab + 1) % 4
-                        else -> Unit
-                    }
-                }
+            .graphicsLayer {
+                val s = holdScale.value
+                scaleX = s
+                scaleY = s
             }
-            .pointerInput(animationsEnabled) {
-                detectDragGestures(
-                    onDragEnd = {
+            .pointerInput(Unit) {
+                var rippleJob: Job? = null
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (!latestAnimationsEnabled) return@detectTapGestures
+                        haptics.confirm()
                         scope.launch {
-                            launch { dragX.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)) }
-                            launch { dragY.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)) }
+                            spinY.animateTo(
+                                targetValue = spinY.value + (2.0 * PI).toFloat(),
+                                animationSpec = tween(durationMillis = 780, easing = transitionEase),
+                            )
+                            spinY.snapTo(0f)
+                        }
+                    },
+                    onTap = { offset ->
+                        val sizeNow = latestStageSize
+                        val w = sizeNow.width.toFloat()
+                        val h = sizeNow.height.toFloat()
+                        val pose = computePose()
+                        val camZ = computeCockpitCameraZ(w, h, pose.x, pose.y)
+                        when (val hit = raycastCockpit(offset.x, offset.y, w, h, pose.x, pose.y, pose.z, camZ)) {
+                            is PhoneHit.Screen -> {
+                                haptics.click()
+                                val origin = hit.u to hit.v
+                                tapOrigin = origin
+                                if (latestAnimationsEnabled && latestAllow3dTransitions) {
+                                    rippleJob?.cancel()
+                                    rippleJob = scope.launch {
+                                        var lastRippleNs = 0L
+                                        tapRipple.snapTo(0f)
+                                        tapRipple.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(durationMillis = 320, easing = transitionEase),
+                                        ) {
+                                            val now = System.nanoTime()
+                                            if (value >= 0.999f || now - lastRippleNs >= latestMinFrameNanos) {
+                                                lastRippleNs = now
+                                                val displayNow = latestDisplay
+                                                val from = transitionFrom ?: displayNow
+                                                PhoneScreenCanvas.renderTransitionInto(
+                                                    context, screenBitmap, from, displayNow, revealProgress.value,
+                                                    tapOrigin = origin, tapRippleProgress = value,
+                                                )
+                                                pushBitmapToRenderer()
+                                            }
+                                        }
+                                        tapOrigin = null
+                                    }
+                                }
+                                val action = resolveScreenAction(latestStep, hit.u, hit.v, latestFocusedPair, latestShowBells)
+                                latestOnScreenAction(action, hit.u, hit.v)
+                            }
+                            PhoneHit.Body -> {
+                                haptics.tick()
+                                latestOnScreenAction(PhoneScreenAction.CycleDefault, 0.5f, 0.5f)
+                            }
+                            PhoneHit.Miss -> {
+                                if (w > 0f) latestOnEdgeTap(if (offset.x < w * 0.45f) -1 else 1)
+                            }
+                        }
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                var originX = 0f
+                var originY = 0f
+                var rawDragX = 0f
+                var rawDragY = 0f
+                var settleJob: Job? = null
+                val velocityTracker = VelocityTracker()
+                detectDragGestures(
+                    onDragStart = {
+                        settleJob?.cancel()
+                        isHolding = true
+                        haptics.gestureStart()
+                        velocityTracker.resetTracking()
+                        originX = dragX.value
+                        originY = dragY.value
+                        rawDragX = 0f
+                        rawDragY = 0f
+                    },
+                    onDragEnd = {
+                        isHolding = false
+                        val v = velocityTracker.calculateVelocity()
+                        val scale = (size.width * 0.42f).coerceIn(100f, 165f)
+                        val vx = (v.x * 1.12f / scale).coerceIn(-4.5f, 4.5f)
+                        val vy = (v.y * 0.62f / scale).coerceIn(-4.5f, 4.5f)
+                        rawDragX = 0f
+                        rawDragY = 0f
+                        settleJob = scope.launch {
+                            if (latestAnimationsEnabled) {
+                                launch {
+                                    dragX.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMediumLow),
+                                        initialVelocity = vx,
+                                    )
+                                }
+                                launch {
+                                    dragY.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMediumLow),
+                                        initialVelocity = vy,
+                                    )
+                                }
+                            } else {
+                                dragX.snapTo(0f)
+                                dragY.snapTo(0f)
+                            }
                         }
                     },
                     onDragCancel = {
-                        scope.launch {
-                            launch { dragX.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow)) }
-                            launch { dragY.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow)) }
+                        isHolding = false
+                        rawDragX = 0f
+                        rawDragY = 0f
+                        settleJob = scope.launch {
+                            if (latestAnimationsEnabled) {
+                                launch { dragX.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow)) }
+                                launch { dragY.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow)) }
+                            } else {
+                                dragX.snapTo(0f)
+                                dragY.snapTo(0f)
+                            }
                         }
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        rawDragX += dragAmount.x
+                        rawDragY += dragAmount.y
+                        val scale = (size.width * 0.42f).coerceIn(100f, 165f)
+                        val pulledY = elasticPull(originY, rawDragY * 0.62f / scale, 0.44f)
+                        val pulledX = elasticPull(originX, rawDragX * 1.12f / scale, 0.86f)
                         scope.launch {
-                            dragX.snapTo((dragX.value + dragAmount.x * 0.0042f).coerceIn(-0.48f, 0.48f))
-                            dragY.snapTo((dragY.value + dragAmount.y * 0.0034f).coerceIn(-0.30f, 0.30f))
+                            dragX.snapTo(pulledX)
+                            dragY.snapTo(pulledY)
                         }
                     },
                 )
             }
             .semantics {
-                contentDescription = "Интерактивная 3D-модель смартфона Zifra 42. Потяните, чтобы повернуть, или нажмите на экран."
+                contentDescription = "Интерактивная 3D-модель смартфона Zifra 42. Потяните, чтобы повернуть, дважды нажмите для обзора 360 или нажмите на элемент экрана."
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -246,11 +544,12 @@ fun InteractivePhoneStage(
                         isOpaque = false
                     }
                     runCatching {
-                        val r = FilamentCockpitRenderer(ctx, textureView) {
+                        val r = FilamentCockpitRenderer(ctx, textureView, bmpW, bmpH) {
                             filamentFailed = true
                         }
                         rendererHolder[0] = r
-                        r.updatePose(totalRotX, totalRotY, totalRotZ)
+                        val initialPose = computePose()
+                        r.updatePose(initialPose.x, initialPose.y, initialPose.z)
                         r.updateAccent(beamColor)
                         r.uploadScreenBitmap(screenBitmap)
                     }.onFailure {
@@ -260,11 +559,7 @@ fun InteractivePhoneStage(
                 },
                 update = {
                     val r = rendererHolder[0] ?: return@AndroidView
-                    r.updatePose(totalRotX, totalRotY, totalRotZ)
                     r.updateAccent(beamColor)
-                    if (bitmapVersion >= 0) {
-                        r.uploadScreenBitmap(screenBitmap)
-                    }
                 },
             )
             DisposableEffect(Unit) {
@@ -274,17 +569,17 @@ fun InteractivePhoneStage(
                 }
             }
         } else {
-            // Safe 2D fallback replica matching the same 786x1572 canvas output.
             val frameShape = RoundedCornerShape(24.dp)
             Box(
                 modifier = Modifier
                     .fillMaxHeight(0.92f)
                     .aspectRatio(0.50f)
                     .graphicsLayer {
+                        val pose = computePose()
                         cameraDistance = 14f * this.density
-                        rotationX = -(totalRotX * 180f / PI.toFloat())
-                        rotationY = (totalRotY * 180f / PI.toFloat())
-                        rotationZ = -(totalRotZ * 180f / PI.toFloat())
+                        rotationX = -(pose.x * 180f / PI.toFloat())
+                        rotationY = (pose.y * 180f / PI.toFloat())
+                        rotationZ = -(pose.z * 180f / PI.toFloat())
                     }
                     .clip(frameShape)
                     .background(lerp(Color(0xFF1A1D24), beamColor, 0.16f))
@@ -292,7 +587,7 @@ fun InteractivePhoneStage(
                     .padding(4.dp)
                     .clip(RoundedCornerShape(20.dp)),
             ) {
-                if (bitmapVersion >= 0 && !screenBitmap.isRecycled) {
+                if (fallbackBitmapVersion >= 0 && !screenBitmap.isRecycled) {
                     Image(
                         bitmap = screenBitmap.asImageBitmap(),
                         contentDescription = null,
@@ -308,6 +603,8 @@ fun InteractivePhoneStage(
 private class FilamentCockpitRenderer(
     context: Context,
     private val textureView: TextureView,
+    private val texWidth: Int,
+    private val texHeight: Int,
     private val onFailure: () -> Unit,
 ) : Choreographer.FrameCallback {
     private val choreographer = Choreographer.getInstance()
@@ -331,6 +628,10 @@ private class FilamentCockpitRenderer(
     private var fillLightEntity: Int = 0
     private var cameraEntity: Int = 0
 
+    // Pre-allocated 3-slot direct ByteBuffer ring to eliminate per-frame ~5MB native allocations.
+    private val uploadBuffers = Array(3) { ByteBuffer.allocateDirect(texWidth * texHeight * 4) }
+    private var uploadSlot = 0
+
     private var rotX = -0.065f
     private var rotY = -0.16f
     private var rotZ = -0.038f
@@ -341,6 +642,7 @@ private class FilamentCockpitRenderer(
     private var baseDistance = 8.4f
     private var destroyed = false
     private var dirty = true
+    private var frameScheduled = false
 
     private val screenSampler = TextureSampler(
         TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
@@ -365,7 +667,6 @@ private class FilamentCockpitRenderer(
         val cam = eng.createCamera(cameraEntity)
         camera = cam
 
-        // Transparent clear so the Compose background and glow shine behind the 3D handset.
         ren.clearOptions = ren.clearOptions.apply {
             clear = true
             clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
@@ -385,7 +686,7 @@ private class FilamentCockpitRenderer(
                 val e = engine ?: return
                 swapChain?.let { e.destroySwapChain(it) }
                 swapChain = e.createSwapChain(surface)
-                dirty = true
+                markDirty()
             }
 
             override fun onDetachedFromSurface() {
@@ -403,23 +704,30 @@ private class FilamentCockpitRenderer(
                 viewHeight = height
                 view?.viewport = Viewport(0, 0, width, height)
                 updateCameraProjection()
-                dirty = true
+                markDirty()
             }
         }
         uiHelper.attachTo(textureView)
+        scheduleFrame()
+    }
+
+    private fun markDirty() {
+        dirty = true
+        scheduleFrame()
+    }
+
+    private fun scheduleFrame() {
+        if (destroyed || frameScheduled || swapChain == null) return
+        frameScheduled = true
         choreographer.postFrameCallback(this)
     }
 
     private fun setupLighting(eng: Engine, sc: Scene) {
-        // Soft studio spherical harmonics for realistic metallic graphite & titanium highlights.
         val bands = floatArrayOf(
-            // L00
             0.52f, 0.54f, 0.58f,
-            // L1-1, L10, L11
             0.18f, 0.19f, 0.22f,
             0.26f, 0.27f, 0.30f,
             0.15f, 0.16f, 0.20f,
-            // L2
             0.06f, 0.06f, 0.08f,
             0.08f, 0.08f, 0.10f,
             0.05f, 0.05f, 0.07f,
@@ -480,17 +788,15 @@ private class FilamentCockpitRenderer(
         loaded.releaseSourceData()
 
         sc.addEntities(loaded.entities)
-        // Remove baked floating side badges, matching cockpit.ts.
         for (badgeName in hiddenBadgeNodes) {
             val entity = loaded.getFirstEntityByName(badgeName)
             if (entity != 0) sc.remove(entity)
         }
 
-        // Create dynamic display texture.
         val tex = Texture.Builder()
-            .width(PhoneScreenCanvas.BITMAP_W)
-            .height(PhoneScreenCanvas.BITMAP_H)
-            .levels(4)
+            .width(texWidth)
+            .height(texHeight)
+            .levels(3)
             .sampler(Texture.Sampler.SAMPLER_2D)
             .format(Texture.InternalFormat.SRGB8_A8)
             .build(eng)
@@ -549,7 +855,7 @@ private class FilamentCockpitRenderer(
         rotZ = z
         applyTransform()
         updateCameraDistance()
-        dirty = true
+        markDirty()
     }
 
     fun updateAccent(color: Color) {
@@ -576,18 +882,20 @@ private class FilamentCockpitRenderer(
                 runCatching { mi.setParameter("emissiveFactor", color.red * 0.34f, color.green * 0.34f, color.blue * 0.34f) }
             }
         }
-        dirty = true
+        markDirty()
     }
 
     fun uploadScreenBitmap(bitmap: Bitmap) {
         if (destroyed || bitmap.isRecycled) return
+        if (bitmap.width != texWidth || bitmap.height != texHeight) return
         val gen = bitmap.generationId
         val hash = System.identityHashCode(bitmap) xor gen
         if (hash == currentBitmapHash && lastUploadedGeneration == gen) return
         currentBitmapHash = hash
         lastUploadedGeneration = gen
-        val byteCount = bitmap.allocationByteCount
-        val buf = ByteBuffer.allocateDirect(byteCount)
+        val buf = uploadBuffers[uploadSlot]
+        uploadSlot = (uploadSlot + 1) % uploadBuffers.size
+        buf.clear()
         bitmap.copyPixelsToBuffer(buf)
         buf.rewind()
         val tex = screenTexture ?: return
@@ -600,7 +908,7 @@ private class FilamentCockpitRenderer(
             )
             tex.setImage(eng, 0, descriptor)
             tex.generateMipmaps(eng)
-            dirty = true
+            markDirty()
         }
     }
 
@@ -611,7 +919,6 @@ private class FilamentCockpitRenderer(
         val rootInstance = tm.getInstance(loaded.root)
         if (rootInstance == 0) return
 
-        // Match Three.js YXZ Euler order: R = Ry * Rx * Rz.
         val degX = (rotX * 180.0 / PI).toFloat()
         val degY = (rotY * 180.0 / PI).toFloat()
         val degZ = (rotZ * 180.0 / PI).toFloat()
@@ -625,10 +932,7 @@ private class FilamentCockpitRenderer(
         if (keyLightEntity != 0) {
             val ki = lm.getInstance(keyLightEntity)
             if (ki != 0) {
-                val lx = -(3.2f + rotY * 3.0f)
-                val ly = -5.0f
-                val lz = -3.0f
-                lm.setDirection(ki, lx, ly, lz)
+                lm.setDirection(ki, -(3.2f + rotY * 3.0f), -5.0f, -3.0f)
             }
         }
         if (rimLightEntity != 0) {
@@ -662,17 +966,20 @@ private class FilamentCockpitRenderer(
     }
 
     override fun doFrame(frameTimeNanos: Long) {
+        frameScheduled = false
         if (destroyed) return
-        choreographer.postFrameCallback(this)
         val sc = swapChain ?: return
         val ren = renderer ?: return
         val vw = view ?: return
         if (!dirty || !uiHelper.isReadyToRender) return
-        dirty = false
         try {
             if (ren.beginFrame(sc, frameTimeNanos)) {
+                dirty = false
                 ren.render(vw)
                 ren.endFrame()
+            } else {
+                // Renderer busy; retry on next vsync without losing dirty state.
+                scheduleFrame()
             }
         } catch (_: Throwable) {
             destroyed = true
@@ -683,6 +990,7 @@ private class FilamentCockpitRenderer(
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        frameScheduled = false
         choreographer.removeFrameCallback(this)
         uiHelper.detach()
         runCatching {

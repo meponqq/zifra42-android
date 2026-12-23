@@ -11,8 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -29,6 +27,7 @@ import ru.zifra42.app.core.designsystem.ZifraAdaptiveScaffold
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraNavItem
 import ru.zifra42.app.core.designsystem.ZifraTheme
+import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.model.UserSettings
 import ru.zifra42.app.feature.auth.AuthRoute
 import ru.zifra42.app.feature.eios.EiosScreen
@@ -87,7 +86,7 @@ fun ZifraApp(container: AppContainer) {
 
         val backStack = rememberNavBackStack(HomeRoute)
         val snackbarHostState = remember { SnackbarHostState() }
-        val haptics = LocalHapticFeedback.current
+        val haptics = rememberZifraHaptics()
         val scheduleViewModel: ScheduleViewModel = viewModel(
             factory = viewModelFactory {
                 initializer {
@@ -120,9 +119,7 @@ fun ZifraApp(container: AppContainer) {
                     else -> HomeRoute
                 }
                 if (target != backStack.lastOrNull()) {
-                    if (settings.hapticsEnabled) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
+                    haptics.tick()
                     backStack.clear()
                     backStack.add(target)
                 }

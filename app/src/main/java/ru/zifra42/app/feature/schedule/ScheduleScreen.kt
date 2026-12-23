@@ -68,27 +68,28 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -125,6 +126,7 @@ import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSkeleton
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.model.AcademicStatus
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.CollegeTime
@@ -402,37 +404,49 @@ fun ScheduleScreenContent(
 ) {
     val colors = LocalZifraColors.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberZifraHaptics()
     val scope = rememberCoroutineScope()
     val nowMinuteState = rememberCollegeMinute(enabled = nowMinutesOverride == null)
     val nowMinutes = nowMinutesOverride ?: nowMinuteState.value
     val refreshing = if (state.viewMode == ScheduleViewMode.DAY) state.dayRefreshing else state.weekRefreshing
     val listState = rememberLazyListState()
     val swipeOffsetX = remember { Animatable(0f) }
+    val latestCallbacks by rememberUpdatedState(callbacks)
+    val latestAnimationsEnabled by rememberUpdatedState(animationsEnabled)
+    val latestHaptics by rememberUpdatedState(haptics)
+    val topGlowEndPx = with(LocalDensity.current) { 220.dp.toPx() }
+    val accentGlow = colors.scheduleAccent.copy(alpha = 0.12f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
-            .background(
-                Brush.verticalGradient(
-                    listOf(colors.scheduleAccent.copy(alpha = 0.12f), Color.Transparent),
-                    endY = with(LocalDensity.current) { 220.dp.toPx() },
-                ),
-            )
-            .pointerInput(state.selectedDate, state.viewMode, animationsEnabled) {
+            .drawWithCache {
+                val glowBrush = Brush.verticalGradient(
+                    listOf(accentGlow, Color.Transparent),
+                    endY = topGlowEndPx,
+                )
+                onDrawBehind { drawRect(glowBrush) }
+            }
+            .pointerInput(Unit) {
                 val threshold = 64.dp.toPx()
+                val flickVelocityThreshold = 650f
                 val touchSlop = viewConfiguration.touchSlop
+                val velocityTracker = VelocityTracker()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    velocityTracker.resetTracking()
+                    velocityTracker.addPosition(down.uptimeMillis, down.position)
                     var totalX = 0f
                     var totalY = 0f
                     var lockedHorizontal = false
                     var cancelled = false
+                    var crossedThreshold = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val delta = change.positionChange()
                         totalX += delta.x
                         totalY += delta.y
@@ -449,21 +463,28 @@ fun ScheduleScreenContent(
                         }
                         if (lockedHorizontal) {
                             change.consume()
+                            val isPast = kotlin.math.abs(totalX) >= threshold
+                            if (isPast && !crossedThreshold) {
+                                crossedThreshold = true
+                                latestHaptics.tick()
+                            } else if (!isPast && crossedThreshold) {
+                                crossedThreshold = false
+                            }
                             val damped = 96f * kotlin.math.tanh(totalX / 220f)
                             scope.launch { swipeOffsetX.snapTo(damped) }
                         }
                     }
                     if (!cancelled && lockedHorizontal) {
-                        if (totalX > threshold) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            callbacks.onPreviousDay()
-                        } else if (totalX < -threshold) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            callbacks.onNextDay()
+                        val vx = velocityTracker.calculateVelocity().x
+                        when {
+                            totalX > threshold || (totalX > touchSlop * 2f && vx > flickVelocityThreshold) ->
+                                latestCallbacks.onPreviousDay()
+                            totalX < -threshold || (totalX < -touchSlop * 2f && vx < -flickVelocityThreshold) ->
+                                latestCallbacks.onNextDay()
                         }
                     }
                     scope.launch {
-                        if (animationsEnabled) {
+                        if (latestAnimationsEnabled) {
                             swipeOffsetX.animateTo(
                                 0f,
                                 spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
@@ -541,6 +562,46 @@ fun ScheduleScreenContent(
                     }
                 }
             }
+        }
+        SwipeDayPeekIndicator(
+            offsetProvider = { swipeOffsetX.value },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun SwipeDayPeekIndicator(
+    offsetProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZifraColors.current
+    val visible by remember { derivedStateOf { kotlin.math.abs(offsetProvider()) / 64f > 0.08f } }
+    if (!visible) return
+    val goingPrev by remember { derivedStateOf { offsetProvider() > 0f } }
+    val committed by remember { derivedStateOf { (kotlin.math.abs(offsetProvider()) / 64f).coerceIn(0f, 1f) >= 0.85f } }
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .align(if (goingPrev) Alignment.CenterStart else Alignment.CenterEnd)
+                .padding(horizontal = 12.dp)
+                .graphicsLayer {
+                    val progress = (kotlin.math.abs(offsetProvider()) / 64f).coerceIn(0f, 1f)
+                    alpha = progress
+                    scaleX = 0.78f + 0.22f * progress
+                    scaleY = 0.78f + 0.22f * progress
+                }
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(if (committed) colors.scheduleAccent else colors.surfaceElevated)
+                .border(1.dp, if (committed) colors.scheduleAccent else colors.border, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (goingPrev) ZifraIcons.ChevronLeft else ZifraIcons.ChevronRight,
+                contentDescription = null,
+                tint = if (committed) (if (colors.isLight) Color.White else Color(0xFF06090F)) else colors.textSecondary,
+            )
         }
     }
 }
@@ -999,8 +1060,8 @@ private fun LazyListScope.dayContent(
                     Spacer(Modifier.height(ZifraSpacing.xs))
                     AnimatedVisibility(
                         visible = expanded,
-                        enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-                        exit = fadeOut(tween(120)) + shrinkVertically(tween(180)),
+                        enter = fadeIn(tween(if (animationsEnabled) 180 else 0)) + expandVertically(tween(if (animationsEnabled) 220 else 0)),
+                        exit = fadeOut(tween(if (animationsEnabled) 120 else 0)) + shrinkVertically(tween(if (animationsEnabled) 180 else 0)),
                     ) {
                         Column(modifier = Modifier.padding(bottom = ZifraSpacing.xs)) {
                             ScheduleTimeline(
@@ -1028,7 +1089,7 @@ private fun LazyListScope.dayContent(
                         Icon(
                             ZifraIcons.Expand,
                             null,
-                            Modifier.rotate(chevronRotation),
+                            Modifier.graphicsLayer { rotationZ = chevronRotation },
                             tint = colors.textSecondary,
                         )
                     }

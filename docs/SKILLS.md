@@ -110,6 +110,11 @@
   семантика карточек и календаря.
 - `compose-ui-testing-patterns`, `testing-setup`: JVM тесты и план UI-тестов.
 - `openui`: контракт компонентов и UI Gallery; runtime не нужен.
+- Раунд 15 (оптимизация анимаций): применены `jetpack-compose-performance`,
+  `compose-animations`, `compose-performance` и их `references/animation.md`,
+  `references/graphics-performance.md` (`drawWithCache`, `graphicsLayer`,
+  `Path.rewind()`, `rememberUpdatedState`, `derivedStateOf`, `snapshotFlow`,
+  `Animatable` для жестов, пул `ByteBuffer` и on-demand `Choreographer`).
 - Остальные установлены на будущее (адаптивность, формы, focus, Kotlin API,
   concurrency) и не должны считаться применёнными без ссылки в коде/отчёте.
 

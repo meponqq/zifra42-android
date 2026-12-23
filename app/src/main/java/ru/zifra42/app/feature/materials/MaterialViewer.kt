@@ -15,6 +15,9 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -67,6 +70,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraEmptyState
 import ru.zifra42.app.core.designsystem.ZifraIconButton
@@ -287,21 +291,43 @@ private fun ZoomablePage(
     page: ImageBitmap,
     modifier: Modifier = Modifier,
 ) {
-    var scale by remember(page) { mutableFloatStateOf(1f) }
-    var offset by remember(page) { mutableStateOf(Offset.Zero) }
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val scope = rememberCoroutineScope()
+    val scale = remember(page) { Animatable(1f) }
+    val offsetX = remember(page) { Animatable(0f) }
+    val offsetY = remember(page) { Animatable(0f) }
     val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
-        val next = (scale * zoomChange).coerceIn(1f, 5f)
-        scale = next
-        offset = if (next <= 1f) Offset.Zero else offset + panChange
+        val next = (scale.value * zoomChange).coerceIn(1f, 5f)
+        scope.launch {
+            scale.snapTo(next)
+            if (next <= 1f) {
+                offsetX.snapTo(0f)
+                offsetY.snapTo(0f)
+            } else {
+                offsetX.snapTo(offsetX.value + panChange.x)
+                offsetY.snapTo(offsetY.value + panChange.y)
+            }
+        }
     }
     Box(
         modifier = modifier
             .clipToBounds()
-            .pointerInput(page) {
+            .pointerInput(page, animationsEnabled) {
                 detectTapGestures(
                     onDoubleTap = {
-                        scale = if (scale > 1f) 1f else 2.5f
-                        offset = Offset.Zero
+                        val targetScale = if (scale.value > 1f) 1f else 2.5f
+                        scope.launch {
+                            if (animationsEnabled) {
+                                val spec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+                                launch { scale.animateTo(targetScale, spec) }
+                                launch { offsetX.animateTo(0f, spec) }
+                                launch { offsetY.animateTo(0f, spec) }
+                            } else {
+                                scale.snapTo(targetScale)
+                                offsetX.snapTo(0f)
+                                offsetY.snapTo(0f)
+                            }
+                        }
                     },
                 )
             }
@@ -315,10 +341,11 @@ private fun ZoomablePage(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+                    val s = scale.value
+                    scaleX = s
+                    scaleY = s
+                    translationX = offsetX.value
+                    translationY = offsetY.value
                 }
                 .padding(8.dp),
         )

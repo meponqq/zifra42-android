@@ -34,6 +34,7 @@ fun ZifraTheme(
         font = settings.font,
         textScale = settings.textScale,
         animationsEnabled = settings.animationsEnabled,
+        hapticsEnabled = settings.hapticsEnabled,
     ) {
         // Only the app theme owns the window. A nested gallery theme is local.
         val view = LocalView.current
@@ -58,14 +59,18 @@ fun ZifraTheme(
     font: ZifraFont = ZifraFont.ONEST,
     textScale: Float = 1f,
     animationsEnabled: Boolean = true,
+    hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
     val tokens = ZifraColors.tokens(palette, themeMode, systemDark)
     val currentDensity = LocalDensity.current
+    val perfProfile = rememberZifraPerformanceProfile(animationsEnabled)
     CompositionLocalProvider(
         LocalZifraColors provides tokens,
-        LocalZifraAnimationsEnabled provides animationsEnabled,
+        LocalZifraPerformanceProfile provides perfProfile,
+        LocalZifraAnimationsEnabled provides perfProfile.animationsEnabled,
+        LocalZifraHapticsEnabled provides hapticsEnabled,
         LocalDensity provides Density(
             density = currentDensity.density,
             fontScale = currentDensity.fontScale * textScale.coerceIn(0.8f, 1.4f),

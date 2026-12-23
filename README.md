@@ -67,8 +67,15 @@ Node.js не нужен.
   пружинным индикатором (<600dp) и вертикальный `ZifraNavigationRail` (>=600dp).
 - `MaterialViewer`: полноэкранный просмотр PDF (`PdfRenderer`) и локальных
   изображений, zoom/double tap, скачивание в `Downloads/Zifra 42` и Share.
-- Тесты: **44 JVM unit-теста** (11 suites) + **9 instrumented-тестов**
-  (2 Room DAO + 5 Compose UI расписания + 2 Compose UI onboarding).
+- Тесты: **54 JVM unit-теста** (13 suites) + **10 instrumented-тестов**
+  (2 Room DAO + 5 Compose UI расписания + 3 Compose UI onboarding).
+- Оптимизация анимаций для любых Android-устройств: `ZifraMotionPolicy`
+  (`HIGH`/`BALANCED`/`LOW_POWER`, системный `ANIMATOR_DURATION_SCALE`, режим
+  энергосбережения и `isLowRamDevice`), пул из 3 direct `ByteBuffer` и
+  on-demand `Choreographer` в Filament, переиспользование `Path`/`Paint`/
+  `LinearGradient` в `PhoneScreenCanvas`, `ON_PAUSE`/`ON_RESUME` для датчика
+  наклона, `snapshotFlow` и `graphicsLayer`/`drawWithCache` для 0 лишних
+  рекомпозиций при свайпах и переходах.
 
 Реальные пользовательские данные требуют активации серверных `/api/app-auth/*`;
 см. [KNOWN_ISSUES](docs/KNOWN_ISSUES.md) и [API_MAPPING](docs/API_MAPPING.md).

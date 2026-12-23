@@ -70,4 +70,18 @@ class OnboardingScreenUiTest {
 
         assertEquals(1, finished)
     }
+
+    @Test
+    fun interactivePairAndEiosTabsUpdateDisplayedDetails() {
+        show()
+
+        composeRule.onNodeWithText("Математический анализ").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("3-я пара: Базы данных").performClick()
+        composeRule.onNodeWithText("Базы данных").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Далее").performClick()
+        composeRule.onNodeWithText("Далее").performClick()
+        composeRule.onNodeWithText("Задания").performClick()
+        composeRule.onNodeWithText("Пример ЭИОС · Что сдать на этой неделе").assertIsDisplayed()
+    }
 }

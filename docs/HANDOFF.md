@@ -25,6 +25,24 @@ Debug UI Gallery открывает встроенный 2-страничный 
 страницы 1/2 -> 2/2 и скачивание в `Downloads/Zifra 42`; zoom, Share и
 image-путь не UI-тестированы. Реальные EIOS-вложения и remote URL не подключены.
 
+**Дополнение, раунд 15.** Завершены story-онбординг, нативная физика касаний
+(`ZifraHaptics`, `PhoneRaycast`, `DeviceTiltSensor` с `ON_PAUSE`/`ON_RESUME`)
+и оптимизация анимаций под все классы Android-устройств по `docs/UI_REFERENCES.md`
+и скиллам `jetpack-compose-performance`, `compose-animations`,
+`compose-performance`: `ZifraMotionPolicy` (`HIGH`/`BALANCED`/`LOW_POWER`,
+`ANIMATOR_DURATION_SCALE`, `isPowerSaveMode`, `isLowRamDevice`), 3-slot direct
+`ByteBuffer` ring и on-demand `Choreographer` в Filament, переиспользование
+`Path`/`Paint`/`LinearGradient` в `PhoneScreenCanvas`, `snapshotFlow` и
+`rememberUpdatedState`, `drawWithCache`/`graphicsLayer` в расписании,
+карточках, доке, ЭИОС и `MaterialViewer`. Исправлен цвет свотча `Графит`
+(`preview.accent`). Итог: 54 JVM-теста (13 suites), 10 instrumented-тестов
+(2 Room + 5 Schedule UI + 3 Onboarding UI), lint 0 errors / 5 warnings /
+2 hints, APK 51 723 115 байт, SHA-256
+`4c4c3890aa6519943ceddef87caf30d7a564eb4ee35331e5c597daa0ac6d74c6`.
+В debug на программном AVD `dumpsys gfxinfo` (356 кадров) показал 50p 34ms /
+90p 61ms / 95p 101ms / 99p 300ms (141 janky); аппаратный GPU и release R8
+требуют проверки на физическом устройстве.
+
 **Дополнение, раунд 12-14.** Для уведомлений (`drawable-mdpi..xxxhdpi/ic_stat_zifra.png`)
 и адаптивной иконки (`ic_launcher_foreground.png`, `ic_launcher_monochrome.png`)
 используется настоящий изометрический логотип `Ц42`, вырезанный из

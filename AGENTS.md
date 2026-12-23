@@ -57,10 +57,20 @@
   download в `Downloads/Zifra 42`, ShareSheet через FileProvider. В debug
   Gallery открывается demo-PDF `assets/demo/lecture_04.pdf`; реальные
   EIOS-вложения и remote URL пока не подключены.
-- JVM unit-тесты: 44 в 11 suites (модель расписания, цвета, Settings,
-  RemoteRepository, напоминания, Room-кэш, кодек, ICS, layout-fixer,
-  детектор изменений и Keystore session store); плюс 9 instrumented-
-  тестов (2 Room DAO + 5 Compose UI расписания + 2 Compose UI onboarding).
+- JVM unit-тесты: 54 в 13 suites (включая `PhoneRaycastTest` и
+  `ZifraMotionPolicyTest`); плюс 10 instrumented-тестов (2 Room DAO +
+  5 Compose UI расписания + 3 Compose UI onboarding).
+- Раунд 15 (Story-онбординг, нативные касания и адаптивная оптимизация
+  анимаций): `ZifraMotionPolicy.kt` (`HIGH`/`BALANCED`/`LOW_POWER`,
+  `ANIMATOR_DURATION_SCALE`, `PowerManager.isPowerSaveMode`, `isLowRamDevice`),
+  `ZifraHaptics.kt` (`HapticFeedbackConstants`), lifecycle-safe
+  `DeviceTiltSensor.kt` (`ON_PAUSE`/`ON_RESUME`), аналитический 3D-raycast
+  `PhoneRaycast.kt`, пул из 3 прямых `ByteBuffer` и on-demand `Choreographer`
+  в Filament, `rememberUpdatedState` + `snapshotFlow` + `drawWithCache` +
+  `graphicsLayer` в `InteractivePhoneStage`/`OnboardingScreen`/`ScheduleScreen`/
+  `ScheduleCards`/`ZifraComponents`/`EiosScreen`/`MaterialViewer`.
+  Визуально проверены все 4 экрана онбординга; исправлен цвет свотча `Графит`
+  (`preview.accent`).
 - Раунд 12-14: реальный изометрический логотип `Ц42` в уведомлениях
   (`res/drawable-mdpi..xxxhdpi/ic_stat_zifra.png`) и адаптивной иконке
   (`ic_launcher_foreground.png`, `ic_launcher_monochrome.png`),

@@ -67,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -206,26 +207,37 @@ fun ZifraBottomNavigation(
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     val largeText = LocalDensity.current.fontScale >= 1.6f
     val selectedIndex = items.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
-    val dockBorderBrush = Brush.verticalGradient(
-        colors = if (colors.isLight) {
-            listOf(Color.Black.copy(alpha = 0.08f), colors.border)
-        } else {
-            listOf(Color.White.copy(alpha = 0.16f), colors.border.copy(alpha = 0.65f))
-        },
-    )
+    val dockBorderBrush = remember(colors.isLight, colors.border) {
+        Brush.verticalGradient(
+            colors = if (colors.isLight) {
+                listOf(Color.Black.copy(alpha = 0.08f), colors.border)
+            } else {
+                listOf(Color.White.copy(alpha = 0.16f), colors.border.copy(alpha = 0.65f))
+            },
+        )
+    }
+    val scrimBrush = remember(colors.background) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                colors.background.copy(alpha = 0.72f),
+                colors.background.copy(alpha = 0.96f),
+            ),
+        )
+    }
+    val indicatorBrush = remember(colors.surface, colors.scheduleAccent, colors.isLight) {
+        Brush.verticalGradient(
+            colors = listOf(
+                lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.17f else 0.28f),
+                lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.12f else 0.16f),
+            ),
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        colors.background.copy(alpha = 0.72f),
-                        colors.background.copy(alpha = 0.96f),
-                    ),
-                ),
-            )
+            .background(scrimBrush)
             .navigationBarsPadding()
             .padding(
                 start = ZifraSpacing.md,
@@ -260,14 +272,7 @@ fun ZifraBottomNavigation(
                         .width(itemWidth)
                         .height(ZifraSpacing.floatingDockHeight)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.17f else 0.28f),
-                                    lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.12f else 0.16f),
-                                ),
-                            ),
-                        )
+                        .background(indicatorBrush)
                         .border(
                             width = 1.dp,
                             color = colors.scheduleAccent.copy(alpha = if (colors.isLight) 0.22f else 0.28f),
@@ -665,7 +670,7 @@ fun <T> ZifraSegmentedControl(
     ) {
         options.forEach { option ->
             val isSelected = option == selected
-            val background by animateColorAsState(
+            val background = animateColorAsState(
                 targetValue = if (isSelected) colors.surfaceSelected else Color.Transparent,
                 animationSpec = if (animationsEnabled) ZifraMotion.quick() else snap(),
                 label = "segment-background",
@@ -679,7 +684,7 @@ fun <T> ZifraSegmentedControl(
                 modifier = Modifier
                     .heightIn(min = ZifraSpacing.touchTarget)
                     .clip(ZifraShapes.control)
-                    .background(background)
+                    .drawBehind { drawRect(background.value) }
                     .selectable(
                         selected = isSelected,
                         onClick = { if (!isSelected) onSelect(option) },
@@ -809,11 +814,15 @@ fun ZifraCard(
 ) {
     val colors = LocalZifraColors.current
     val useSpecular = !colors.isLight && borderColor == colors.border
-    val borderBrush = if (useSpecular) {
-        Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.13f), borderColor.copy(alpha = 0.8f)),
-        )
-    } else null
+    val borderBrush = remember(useSpecular, borderColor) {
+        if (useSpecular) {
+            Brush.verticalGradient(
+                colors = listOf(Color.White.copy(alpha = 0.13f), borderColor.copy(alpha = 0.8f)),
+            )
+        } else {
+            null
+        }
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,

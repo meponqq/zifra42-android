@@ -45,11 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -68,6 +67,7 @@ import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.feature.materials.MaterialSource
 import ru.zifra42.app.feature.materials.MaterialViewerDialog
 
@@ -195,7 +195,7 @@ fun EiosScreen(
 ) {
     val colors = LocalZifraColors.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberZifraHaptics()
     val scope = rememberCoroutineScope()
     val largeText = LocalDensity.current.fontScale >= 1.25f
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { EiosTab.entries.size })
@@ -215,7 +215,7 @@ fun EiosScreen(
     LaunchedEffect(pagerState.settledPage) {
         if (pagerState.settledPage != lastHapticPage) {
             lastHapticPage = pagerState.settledPage
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            haptics.tick()
         }
     }
 
@@ -227,16 +227,19 @@ fun EiosScreen(
         )
     }
 
+    val topGlowEndPx = with(LocalDensity.current) { 200.dp.toPx() }
+    val glowColor = colors.scheduleAccent.copy(alpha = 0.08f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(colors.scheduleAccent.copy(alpha = 0.08f), Color.Transparent),
-                    endY = with(LocalDensity.current) { 200.dp.toPx() },
-                ),
-            ),
+            .drawWithCache {
+                val glowBrush = Brush.verticalGradient(
+                    colors = listOf(glowColor, Color.Transparent),
+                    endY = topGlowEndPx,
+                )
+                onDrawBehind { drawRect(glowBrush) }
+            },
         contentAlignment = Alignment.TopCenter,
     ) {
         LazyColumn(
@@ -249,7 +252,7 @@ fun EiosScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
         ) {
-            item(key = "title") {
+            item(key = "title", contentType = "title") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("ЭИОС", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
@@ -278,7 +281,7 @@ fun EiosScreen(
                 }
             }
             if (!isDemo) {
-                item(key = "locked") {
+                item(key = "locked", contentType = "locked") {
                     ZifraEmptyState(
                         icon = ZifraIcons.Lock,
                         title = if (isAuthenticated) "ЭИОС пока не привязан" else "Войдите для доступа к ЭИОС",
@@ -288,7 +291,7 @@ fun EiosScreen(
                     )
                 }
             } else {
-                item(key = "tabs") {
+                item(key = "tabs", contentType = "tabs") {
                     if (largeText) {
                         ScrollableChipRow(
                             options = EiosTab.entries,
@@ -306,7 +309,7 @@ fun EiosScreen(
                         )
                     }
                 }
-                item(key = "tab-content") {
+                item(key = "tab-content", contentType = "tab-content") {
                     HorizontalPager(
                         state = pagerState,
                         beyondViewportPageCount = 1,

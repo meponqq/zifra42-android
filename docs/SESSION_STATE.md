@@ -1,5 +1,71 @@
 # Состояние сессии
 
+## 23.12.2026. Раунд 15: Story-онбординг, raycast/haptics и оптимизация анимаций
+
+**OBSERVED.** Выполнена оптимизация анимаций и 3D-пайплайна для любых
+Android-устройств (60/90/120 Гц, бюджетные/low-RAM/power-saver/флагманы) с
+опорой на `docs/UI_REFERENCES.md` (Telegram, Element X, Now in Android,
+Compose Samples, Fossify, Kizitonwose, OpenUI, Svelte Mini App) и скиллы
+`jetpack-compose-performance`, `compose-animations`, `compose-performance`:
+
+- `core/designsystem/ZifraMotionPolicy.kt`: чистая политика
+  `resolvePerformanceProfile(...)` (`HIGH` / `BALANCED` / `LOW_POWER`),
+  автоматически учитывающая `userAnimationsEnabled`, системный
+  `ANIMATOR_DURATION_SCALE`, `PowerManager.isPowerSaveMode` (с подпиской на
+  `ACTION_POWER_SAVE_MODE_CHANGED`), `ActivityManager.isLowRamDevice` и число
+  ядер CPU. Подключена в `ZifraTheme.kt`.
+- `core/designsystem/ZifraHaptics.kt`: единый контракт тактильной отдачи на
+  нативных `HapticFeedbackConstants` (`CLOCK_TICK`, `CONTEXT_CLICK`, API 30+
+  `CONFIRM` и `GESTURE_START`), подключён в `ZifraApp`, онбординге,
+  расписании и ЭИОС.
+- `feature/onboarding/DeviceTiltSensor.kt`: привязка к `LocalLifecycleOwner`
+  (`ON_RESUME`/`ON_PAUSE`), нулевое фоновое потребление датчика.
+- `feature/onboarding/PhoneScreenCanvas.kt`: `bitmapDimensions(scale)` (2.0x ->
+  `786x1572`, 1.5x -> `590x1180`, 1.25x -> `492x982`), переиспользование
+  `Canvas`/`Path`/`Paint`/`RectF` и кэш `LinearGradient`.
+- `feature/onboarding/InteractivePhoneStage.kt`: 3-slot pre-allocated direct
+  `ByteBuffer` ring (убрана аллокация ~4.9 МБ/кадр), on-demand `Choreographer`
+  (0 idle-тиков), `levels(3)`, троттлинг загрузки текстур по
+  `targetScreenFps`, `snapshotFlow` для позы (0 рекомпозиций),
+  `rememberUpdatedState` в `pointerInput(Unit)`, отмена `settleJob` при новом
+  перетаскивании.
+- `feature/onboarding/OnboardingScreen.kt`: `pagerOffsetProvider` и
+  `graphicsLayer { scaleX = ...; transformOrigin = (0, 0.5) }` для верхнего
+  прогресс-бара, `drawBehind` для фонового свечения; исправлен цвет свотча
+  `Графит` (`preview.accent` вместо синего `accentForPalette`).
+- `feature/schedule/ScheduleScreen.kt`: удалён дубль блока peeking pill в
+  `WeekSkeleton()`, `SwipeDayPeekIndicator` вынесен с `derivedStateOf` и
+  `graphicsLayer`, добавлен `VelocityTracker` quick-flick (`>650 px/s`),
+  `drawWithCache` для верхнего градиента, `graphicsLayer { rotationZ = ... }`
+  для шеврона, учёт `animationsEnabled` в `AnimatedVisibility`.
+- `feature/schedule/ScheduleCards.kt`: `LessonProgressBar` переведён на
+  `drawWithCache` + Draw-only обновление (2000ms на `LOW_POWER`, 1000ms иначе),
+  отключён pulsing dot на `LOW_POWER`, мемоизирован `borderBrush`.
+- `core/designsystem/ZifraComponents.kt`, `feature/eios/EiosScreen.kt`,
+  `feature/materials/MaterialViewer.kt`: мемоизация кистей, `drawBehind` в
+  `ZifraSegmentedControl`, `drawWithCache` и `contentType` в `EiosScreen`,
+  пружинный double-tap zoom на `Animatable` в `MaterialViewer`.
+
+Проверки:
+- До финальной 1-строчной правки свотча `Графит` (`OnboardingScreen.kt:791`):
+  `assembleDebug`, `testDebugUnitTest`, `lintDebug`, `connectedDebugAndroidTest`
+  на `emulator-5582` -> `BUILD SUCCESSFUL`; **54/54 JVM-теста** (13 suites,
+  включая `PhoneRaycastTest` и `ZifraMotionPolicyTest`), **10/10
+  instrumented-тестов** (2 Room + 3 Onboarding + 5 Schedule), lint
+  `0 errors, 5 warnings, 2 hints`; `logcat AndroidRuntime:E Filament:E` пустой;
+  `dumpsys gfxinfo ru.zifra42.app` (debug APK на программном AVD, 356 кадров):
+  `Janky frames: 141 (39.61%)`, `50th: 34ms`, `90th: 61ms`, `95th: 101ms`,
+  `99th: 300ms`.
+- После правки свотча `Графит`: `assembleDebug`, `testDebugUnitTest`,
+  `lintDebug` -> `BUILD SUCCESSFUL`, lint `0 errors, 5 warnings, 2 hints`,
+  APK `51 723 115` байт, SHA-256
+  `4c4c3890aa6519943ceddef87caf30d7a564eb4ee35331e5c597daa0ac6d74c6`.
+  Визуально перепроверены все 4 скриншота в `docs/screenshots/onboarding-*.png`
+  (на `onboarding-appearance.png` все 6 свотчей различимы).
+
+**UNKNOWN.** Производительность release-сборки с R8 на физическом устройстве
+(60/90/120 Гц GPU), а также серверные `/api/app-auth/*` остаются непроверенными.
+
 ## 23.12.2026. Graphite UI Refinement
 
 **OBSERVED.** Приоритет владельца в этом раунде - качество интерфейса.
