@@ -20,6 +20,7 @@ import ru.zifra42.app.core.network.EiosLoginRequest
 import ru.zifra42.app.core.network.RefreshRequest
 import ru.zifra42.app.core.network.TelegramExchangeRequest
 import ru.zifra42.app.core.network.ZifraApi
+import ru.zifra42.app.core.telemetry.TelemetryBatchPayload
 import java.io.IOException
 import java.time.LocalDate
 
@@ -60,6 +61,7 @@ private class FakeApi(
     override suspend fun refreshSession(request: RefreshRequest): Response<AppAuthResponse> =
         Response.error(404, "".toResponseBody())
     override suspend fun revokeSession(sessionToken: String): Response<Unit> = Response.success(Unit)
+    override suspend fun sendTelemetry(payload: TelemetryBatchPayload): Response<Unit> = Response.success(Unit)
 }
 
 private class FakeScheduleCache : ScheduleCache {

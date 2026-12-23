@@ -61,6 +61,7 @@ data class UserSettings(
     val liveLessonNotification: Boolean = false,
     val reminderLeadMinutes: Int = 10,
     val updateChannel: UpdateChannel = UpdateChannel.BETA,
+    val telemetryEnabled: Boolean = true,
     val group: String = "",
     val subgroup: Int = 0,
     /** Только debug-сборка может использовать синтетический источник. */

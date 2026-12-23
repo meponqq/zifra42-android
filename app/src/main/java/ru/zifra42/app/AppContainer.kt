@@ -16,6 +16,8 @@ import ru.zifra42.app.core.datastore.SettingsStore
 import ru.zifra42.app.core.network.ZifraApi
 import ru.zifra42.app.core.security.DataStoreSessionPersistence
 import ru.zifra42.app.core.security.SecureSessionStore
+import ru.zifra42.app.core.telemetry.DataStoreTelemetryStorage
+import ru.zifra42.app.core.telemetry.TelemetryRepository
 import ru.zifra42.app.core.update.AppUpdater
 import java.util.concurrent.TimeUnit
 
@@ -67,6 +69,13 @@ class AppContainer(context: Context) {
     val scheduleCache = RoomScheduleCache(appContext)
     val lessonNotesStore = LessonNotesStore(appContext)
     val appUpdater = AppUpdater(appContext, httpClient, json)
+    val telemetryRepository = TelemetryRepository(
+        storage = DataStoreTelemetryStorage(appContext),
+        deviceProfileProvider = { settings, tier ->
+            TelemetryRepository.collectDeviceProfile(appContext, settings, tier)
+        },
+        uploader = { payload -> api.sendTelemetry(payload) },
+    )
 
     private val sessionStore = SecureSessionStore(
         persistence = DataStoreSessionPersistence(appContext),

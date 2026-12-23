@@ -12,6 +12,7 @@ import ru.zifra42.app.core.model.GroupsResponse
 import ru.zifra42.app.core.model.HealthResponse
 import ru.zifra42.app.core.model.ScheduleDayDto
 import ru.zifra42.app.core.model.WeekDto
+import ru.zifra42.app.core.telemetry.TelemetryBatchPayload
 
 @Serializable
 data class EiosLoginRequest(
@@ -106,5 +107,10 @@ interface ZifraApi {
     @POST("api/app-auth/revoke")
     suspend fun revokeSession(
         @Header("X-Session-Token") sessionToken: String,
+    ): Response<Unit>
+
+    @POST("api/app-telemetry")
+    suspend fun sendTelemetry(
+        @Body payload: TelemetryBatchPayload,
     ): Response<Unit>
 }

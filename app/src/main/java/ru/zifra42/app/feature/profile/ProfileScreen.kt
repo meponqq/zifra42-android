@@ -2,6 +2,8 @@ package ru.zifra42.app.feature.profile
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +13,14 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +28,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,10 +70,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,7 +90,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.datastore.SettingsStore
+import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
+import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
 import ru.zifra42.app.core.designsystem.ZifraBrandLogo
 import ru.zifra42.app.core.designsystem.ZifraButton
@@ -83,11 +103,14 @@ import ru.zifra42.app.core.designsystem.ZifraColors
 import ru.zifra42.app.core.designsystem.ZifraDialog
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraListItem
+import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraSwitch
 import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.core.designsystem.zifraPressScale
+import ru.zifra42.app.feature.onboarding.rememberDeviceTilt
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.ThemeMode
 import ru.zifra42.app.core.model.UpdateChannel
@@ -99,6 +122,8 @@ import ru.zifra42.app.core.notifications.LessonReminderScheduler
 import ru.zifra42.app.core.notifications.OngoingLessonNotifier
 import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.AuthSession
+import ru.zifra42.app.core.telemetry.TelemetryRepository
+import ru.zifra42.app.core.telemetry.TelemetrySnapshot
 import ru.zifra42.app.core.update.AppUpdater
 import ru.zifra42.app.core.update.ReleaseInfo
 import ru.zifra42.app.core.update.UpdateCheckResult
@@ -118,20 +143,30 @@ fun ProfileRoute(
     modifier: Modifier = Modifier,
     session: AuthSession = AuthSession(),
     appUpdater: AppUpdater? = null,
+    telemetryRepository: TelemetryRepository? = null,
     onOpenAuth: () -> Unit = {},
     onLogout: suspend () -> Unit = {},
     onClearScheduleCache: suspend () -> Unit = {},
     onOpenGroupPicker: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val perfProfile = LocalZifraPerformanceProfile.current
     val scope = rememberCoroutineScope()
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var showClearCacheDialog by rememberSaveable { mutableStateOf(false) }
     var showLogoutDialog by rememberSaveable { mutableStateOf(false) }
     var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+    var showTelemetrySheet by rememberSaveable { mutableStateOf(false) }
+    var telemetrySnapshot by remember { mutableStateOf<TelemetrySnapshot?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var downloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+
+    LaunchedEffect(showTelemetrySheet, settings, perfProfile.tier) {
+        if (showTelemetrySheet && telemetryRepository != null) {
+            telemetrySnapshot = telemetryRepository.snapshot(settings, perfProfile.tier)
+        }
+    }
 
     fun triggerUpdateCheck(channel: UpdateChannel = settings.updateChannel) {
         val updater = appUpdater ?: return
@@ -204,6 +239,10 @@ fun ProfileRoute(
         onResetAppearance = { showResetDialog = true },
         onOpenNotificationSettings = { openNotificationSettings(context) },
         onClearScheduleCache = { showClearCacheDialog = true },
+        onTelemetryEnabledChange = { value ->
+            scope.launch { settingsStore.setTelemetryEnabled(value) }
+        },
+        onOpenTelemetryDiagnostics = if (telemetryRepository != null) { { showTelemetrySheet = true } } else null,
         onOpenGroupPicker = onOpenGroupPicker,
         onUpdateChannelChange = { value -> scope.launch { settingsStore.setUpdateChannel(value) } },
         onCheckUpdates = if (appUpdater != null) { { triggerUpdateCheck(settings.updateChannel) } } else null,
@@ -272,7 +311,16 @@ fun ProfileRoute(
             },
             onInstall = { file ->
                 try {
-                    context.startActivity(appUpdater.buildInstallIntent(file))
+                    if (!appUpdater.canRequestPackageInstalls()) {
+                        val settingsIntent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            "package:${context.packageName}".toUri(),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(settingsIntent)
+                        Toast.makeText(context, "Разрешите установку обновлений для Zifra 42", Toast.LENGTH_SHORT).show()
+                    } else {
+                        context.startActivity(appUpdater.buildInstallIntent(file))
+                    }
                 } catch (_: ActivityNotFoundException) {
                     Toast.makeText(context, "Не удалось открыть установщик пакетов", Toast.LENGTH_SHORT).show()
                 } catch (_: Throwable) {
@@ -281,6 +329,25 @@ fun ProfileRoute(
             },
             onOpenReleasesPage = { openUrl(context, RELEASES_URL) },
             onDismiss = { showUpdateSheet = false },
+        )
+    }
+    if (showTelemetrySheet && telemetryRepository != null) {
+        TelemetryDiagnosticsSheet(
+            telemetryEnabled = settings.telemetryEnabled,
+            snapshot = telemetrySnapshot,
+            onCopyJson = { jsonText ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("zifra42-diagnostics", jsonText))
+                Toast.makeText(context, "JSON диагностики скопирован", Toast.LENGTH_SHORT).show()
+            },
+            onClearBuffer = {
+                scope.launch {
+                    telemetryRepository.clearLocalData()
+                    telemetrySnapshot = telemetryRepository.snapshot(settings, perfProfile.tier)
+                    Toast.makeText(context, "Буфер событий очищен", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showTelemetrySheet = false },
         )
     }
 }
@@ -311,6 +378,8 @@ fun ProfileScreen(
     onResetAppearance: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onClearScheduleCache: () -> Unit = {},
+    onTelemetryEnabledChange: (Boolean) -> Unit = {},
+    onOpenTelemetryDiagnostics: (() -> Unit)? = null,
     onOpenGroupPicker: (() -> Unit)? = null,
     onUpdateChannelChange: (UpdateChannel) -> Unit = {},
     onCheckUpdates: (() -> Unit)? = null,
@@ -337,7 +406,7 @@ fun ProfileScreen(
         contentAlignment = Alignment.TopCenter,
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().widthIn(max = 840.dp),
+            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
             contentPadding = PaddingValues(
                 start = ZifraSpacing.screenHorizontal,
                 end = ZifraSpacing.screenHorizontal,
@@ -457,10 +526,11 @@ fun ProfileScreen(
                                 checked = settings.notifyClasses,
                                 onCheckedChange = onNotifyClassesChange,
                             )
+                            val animationsEnabled = LocalZifraAnimationsEnabled.current
                             AnimatedVisibility(
                                 visible = settings.notifyClasses,
-                                enter = fadeIn() + expandVertically(),
-                                exit = fadeOut() + shrinkVertically(),
+                                enter = if (animationsEnabled) fadeIn() + expandVertically() else EnterTransition.None,
+                                exit = if (animationsEnabled) fadeOut() + shrinkVertically() else ExitTransition.None,
                             ) {
                                 Column {
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
@@ -536,6 +606,22 @@ fun ProfileScreen(
                                 leadingIcon = ZifraIcons.Delete,
                                 onClick = onClearScheduleCache,
                             )
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                            ToggleRow(
+                                title = "Телеметрия устройства",
+                                subtitle = "Анонимная модель, Android, экран и события без личных данных",
+                                checked = settings.telemetryEnabled,
+                                onCheckedChange = onTelemetryEnabledChange,
+                            )
+                            if (onOpenTelemetryDiagnostics != null) {
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ZifraListItem(
+                                    title = "Диагностика и устройство",
+                                    subtitle = "Посмотреть собираемые данные, скопировать JSON или очистить",
+                                    leadingIcon = ZifraIcons.Info,
+                                    onClick = onOpenTelemetryDiagnostics,
+                                )
+                            }
                         }
                     }
                 }
@@ -704,12 +790,79 @@ private fun LiveAppearancePreview(
 ) {
     val tokens = ZifraColors.tokens(settings.palette, settings.themeMode, systemDark)
     val accent = tokens.scheduleAccent
-    val cardPad = if (settings.density == CardDensity.COMPACT) 10.dp else 14.dp
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val perfProfile = LocalZifraPerformanceProfile.current
+    val tiltSensor = rememberDeviceTilt(enabled = animationsEnabled && perfProfile.allowTiltSensor)
+    val touchTiltX = remember { Animatable(0f) }
+    val touchTiltY = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
+    val containerColor by animateColorAsState(
+        lerp(tokens.surface, accent, if (tokens.isLight) 0.08f else 0.12f),
+        if (animationsEnabled) ZifraMotion.quick() else snap(),
+        label = "previewBg",
+    )
+    val borderColor by animateColorAsState(
+        accent.copy(alpha = 0.48f),
+        if (animationsEnabled) ZifraMotion.quick() else snap(),
+        label = "previewBorder",
+    )
+    val cardPad by animateDpAsState(
+        if (settings.density == CardDensity.COMPACT) 10.dp else 14.dp,
+        if (animationsEnabled) ZifraMotion.settle() else snap(),
+        label = "previewPad",
+    )
+    val sheenTint = if (tokens.isLight) Color.Black.copy(alpha = 0.035f) else Color.White.copy(alpha = 0.085f)
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(animationsEnabled) {
+                if (!animationsEnabled) return@pointerInput
+                detectDragGestures(
+                    onDragEnd = {
+                        scope.launch {
+                            launch { touchTiltX.animateTo(0f, spring(0.65f, Spring.StiffnessMediumLow)) }
+                            launch { touchTiltY.animateTo(0f, spring(0.65f, Spring.StiffnessMediumLow)) }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            launch { touchTiltX.animateTo(0f, spring(0.65f, Spring.StiffnessMediumLow)) }
+                            launch { touchTiltY.animateTo(0f, spring(0.65f, Spring.StiffnessMediumLow)) }
+                        }
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        scope.launch {
+                            touchTiltY.snapTo((touchTiltY.value + amount.x * 0.03f).coerceIn(-6f, 6f))
+                            touchTiltX.snapTo((touchTiltX.value - amount.y * 0.03f).coerceIn(-5f, 5f))
+                        }
+                    },
+                )
+            }
+            .graphicsLayer {
+                cameraDistance = 12f * density
+                rotationX = ((tiltSensor.value.x * 26f) + touchTiltX.value).coerceIn(-6.5f, 6.5f)
+                rotationY = ((tiltSensor.value.y * 26f) + touchTiltY.value).coerceIn(-7.5f, 7.5f)
+            }
+            .drawWithContent {
+                drawContent()
+                if (animationsEnabled) {
+                    val nx = (0.5f - (tiltSensor.value.y * 1.4f + touchTiltY.value * 0.05f)).coerceIn(0.1f, 0.9f)
+                    val ny = (0.35f + (tiltSensor.value.x * 1.4f - touchTiltX.value * 0.05f)).coerceIn(0.1f, 0.9f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(sheenTint, Color.Transparent),
+                            center = Offset(size.width * nx, size.height * ny),
+                            radius = size.maxDimension * 0.72f,
+                        ),
+                    )
+                }
+            },
         shape = ZifraShapes.card,
-        color = lerp(tokens.surface, accent, if (tokens.isLight) 0.08f else 0.12f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.48f)),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Column(
             modifier = Modifier.padding(cardPad),
@@ -817,10 +970,13 @@ private fun PaletteGrid(
         ZifraPalette.entries.forEach { palette ->
             val selected = palette == settings.palette
             val preview = ZifraColors.tokens(palette, settings.themeMode, systemDark)
+            val interaction = remember { MutableInteractionSource() }
             Surface(
                 onClick = { if (!selected) onPaletteChange(palette) },
+                interactionSource = interaction,
                 modifier = Modifier
                     .heightIn(min = 84.dp)
+                    .zifraPressScale(interaction, pressedScale = 0.982f)
                     .semantics {
                         contentDescription = "Палитра ${palette.title}${if (selected) ", выбрана" else ""}"
                     },
@@ -928,10 +1084,13 @@ private fun <T> ChoiceGrid(
     ZifraChoiceGrid(maxColumns = 2, modifier = Modifier.fillMaxWidth()) {
         options.forEach { option ->
             val isSelected = option == selected
+            val interaction = remember { MutableInteractionSource() }
             Surface(
                 onClick = { if (!isSelected) onSelect(option) },
+                interactionSource = interaction,
                 modifier = Modifier
                     .heightIn(min = ZifraSpacing.touchTarget)
+                    .zifraPressScale(interaction, pressedScale = 0.982f)
                     .semantics { contentDescription = "${label(option)}${if (isSelected) ", выбран" else ""}" },
                 shape = ZifraShapes.control,
                 color = if (isSelected) colors.surfaceSelected else colors.surfaceElevated,
@@ -1259,8 +1418,149 @@ private fun UpdateBottomSheet(
                     )
                 }
             }
-            else -> Unit
+            else -> {
+                Text(
+                    text = "Нажмите «Проверить», чтобы получить актуальный релиз с GitHub.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                )
+                Spacer(Modifier.height(ZifraSpacing.md))
+                ZifraButton(
+                    text = "Проверить обновления",
+                    onClick = onRetryCheck,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun TelemetryDiagnosticsSheet(
+    telemetryEnabled: Boolean,
+    snapshot: TelemetrySnapshot?,
+    onCopyJson: (String) -> Unit,
+    onClearBuffer: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    ZifraBottomSheet(onDismissRequest = onDismiss) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Диагностика и устройство", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                Text(
+                    text = if (telemetryEnabled) "Анонимная телеметрия включена" else "Сбор событий приостановлен",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
+            ZifraIconButtonFallbackClose(onDismiss)
+        }
+        Spacer(Modifier.height(ZifraSpacing.md))
+        if (snapshot == null) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = ZifraSpacing.xl),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = colors.accent, strokeWidth = 2.5.dp)
+            }
+        } else {
+            val d = snapshot.device
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+            ) {
+                Surface(
+                    shape = ZifraShapes.small,
+                    color = colors.surfaceElevated,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(ZifraSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TelemetryRow("Устройство", "${d.manufacturer} ${d.model}".trim())
+                        TelemetryRow("Android", "${d.androidRelease} (API ${d.androidSdk})")
+                        TelemetryRow("Экран", "${d.screenWidthDp}x${d.screenHeightDp} dp · ${d.refreshRateHz} Гц")
+                        TelemetryRow("Профиль графики", "${d.performanceTier} · ${d.cpuCores} ядер")
+                        TelemetryRow("ABI / Сборка", "${d.primaryAbi} · ${d.appVersion}")
+                        TelemetryRow("Локаль / Пояс", "${d.locale} · ${d.timezone}")
+                        TelemetryRow("ID установки", snapshot.installId.take(12) + "...")
+                        TelemetryRow("Сессий / Событий", "${snapshot.sessionCount} / ${snapshot.eventCount}")
+                    }
+                }
+                if (snapshot.recentEvents.isNotEmpty()) {
+                    Text(
+                        text = "Последние события",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textPrimary,
+                    )
+                    Surface(
+                        shape = ZifraShapes.small,
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(ZifraSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            snapshot.recentEvents.forEach { ev ->
+                                val meta = if (ev.attributes.isEmpty()) "" else " · " + ev.attributes.entries.joinToString(", ") { "${it.key}=${it.value}" }
+                                Text(
+                                    text = "${ev.name}$meta",
+                                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "Пароли, токены, логины ЭИОС, Telegram ID и IMEI никогда не собираются.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    ZifraButton(
+                        text = "Копировать JSON",
+                        onClick = { onCopyJson(snapshot.diagnosticJson) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ZifraButton(
+                        text = "Очистить",
+                        onClick = onClearBuffer,
+                        style = ZifraButtonStyle.SECONDARY,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryRow(label: String, value: String) {
+    val colors = LocalZifraColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+        Text(
+            text = value,
+            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+            color = colors.textPrimary,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 

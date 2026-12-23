@@ -74,6 +74,7 @@ class SettingsStore(
     private val liveLessonNotificationKey = booleanPreferencesKey("live_lesson_notification")
     private val reminderLeadMinutesKey = intPreferencesKey("reminder_lead_minutes")
     private val updateChannelKey = stringPreferencesKey("update_channel")
+    private val telemetryEnabledKey = booleanPreferencesKey("telemetry_enabled")
     private val groupKey = stringPreferencesKey("group")
     private val subgroupKey = intPreferencesKey("subgroup")
     private val demoModeKey = booleanPreferencesKey("demo_mode")
@@ -99,6 +100,7 @@ class SettingsStore(
                 liveLessonNotification = preferences[liveLessonNotificationKey] ?: false,
                 reminderLeadMinutes = reminderLeadFromStored(preferences[reminderLeadMinutesKey]),
                 updateChannel = updateChannelFromStored(preferences[updateChannelKey]),
+                telemetryEnabled = preferences[telemetryEnabledKey] ?: true,
                 group = preferences[groupKey].orEmpty(),
                 subgroup = (preferences[subgroupKey] ?: 0).coerceIn(0, 2),
                 demoMode = preferences[demoModeKey] ?: defaultDemoMode,
@@ -139,6 +141,9 @@ class SettingsStore(
 
     suspend fun setUpdateChannel(value: UpdateChannel) =
         dataStore.edit { it[updateChannelKey] = value.name }
+
+    suspend fun setTelemetryEnabled(value: Boolean) =
+        dataStore.edit { it[telemetryEnabledKey] = value }
 
     suspend fun setSubgroup(value: Int) = dataStore.edit { it[subgroupKey] = value.coerceIn(0, 2) }
 
