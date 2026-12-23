@@ -28,4 +28,18 @@ class SettingsParsingTest {
         assertEquals(30, reminderLeadFromStored(30))
     }
 
+    @Test
+    fun `favorite groups trim deduplicate drop blanks and cap at twelve`() {
+        assertEquals(emptyList<String>(), favoriteGroupsFromStored(null))
+        assertEquals(
+            listOf("ИС-251", "ПИ-241"),
+            favoriteGroupsFromStored("  ИС-251 | | ПИ-241 | ИС-251  "),
+        )
+        val raw = (1..20).joinToString("|") { "ГР-$it" }
+        val parsed = favoriteGroupsFromStored(raw)
+        assertEquals(12, parsed.size)
+        assertEquals("ГР-1", parsed.first())
+        assertEquals("ГР-12", parsed.last())
+    }
+
 }

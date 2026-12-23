@@ -47,6 +47,14 @@ internal fun updateChannelFromStored(raw: String?, versionName: String = BuildCo
     UpdateChannel.entries.firstOrNull { it.name == raw }
         ?: if (versionName.contains('-')) UpdateChannel.BETA else UpdateChannel.STABLE
 
+internal fun favoriteGroupsFromStored(raw: String?): List<String> =
+    raw.orEmpty()
+        .split('|')
+        .map(String::trim)
+        .filter(String::isNotBlank)
+        .distinct()
+        .take(12)
+
 /**
  * Локальные настройки на DataStore Preferences.
  *
@@ -75,6 +83,8 @@ class SettingsStore(
     private val reminderLeadMinutesKey = intPreferencesKey("reminder_lead_minutes")
     private val updateChannelKey = stringPreferencesKey("update_channel")
     private val telemetryEnabledKey = booleanPreferencesKey("telemetry_enabled")
+    private val biometricLockEnabledKey = booleanPreferencesKey("biometric_lock_enabled")
+    private val favoriteGroupsKey = stringPreferencesKey("favorite_groups")
     private val groupKey = stringPreferencesKey("group")
     private val subgroupKey = intPreferencesKey("subgroup")
     private val demoModeKey = booleanPreferencesKey("demo_mode")
@@ -101,6 +111,8 @@ class SettingsStore(
                 reminderLeadMinutes = reminderLeadFromStored(preferences[reminderLeadMinutesKey]),
                 updateChannel = updateChannelFromStored(preferences[updateChannelKey]),
                 telemetryEnabled = preferences[telemetryEnabledKey] ?: true,
+                biometricLockEnabled = preferences[biometricLockEnabledKey] ?: false,
+                favoriteGroups = favoriteGroupsFromStored(preferences[favoriteGroupsKey]),
                 group = preferences[groupKey].orEmpty(),
                 subgroup = (preferences[subgroupKey] ?: 0).coerceIn(0, 2),
                 demoMode = preferences[demoModeKey] ?: defaultDemoMode,
@@ -144,6 +156,23 @@ class SettingsStore(
 
     suspend fun setTelemetryEnabled(value: Boolean) =
         dataStore.edit { it[telemetryEnabledKey] = value }
+
+    suspend fun setBiometricLockEnabled(value: Boolean) =
+        dataStore.edit { it[biometricLockEnabledKey] = value }
+
+    suspend fun toggleFavoriteGroup(group: String) {
+        val clean = group.trim()
+        if (clean.isEmpty()) return
+        dataStore.edit { preferences ->
+            val current = favoriteGroupsFromStored(preferences[favoriteGroupsKey])
+            val updated = if (clean in current) {
+                current.filterNot { it == clean }
+            } else {
+                (listOf(clean) + current).take(12)
+            }
+            preferences[favoriteGroupsKey] = updated.joinToString("|")
+        }
+    }
 
     suspend fun setSubgroup(value: Int) = dataStore.edit { it[subgroupKey] = value.coerceIn(0, 2) }
 

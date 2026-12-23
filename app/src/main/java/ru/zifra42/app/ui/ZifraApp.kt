@@ -14,20 +14,39 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import android.os.SystemClock
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -43,13 +62,18 @@ import ru.zifra42.app.AppContainer
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.data.DemoData
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
 import ru.zifra42.app.core.designsystem.ZifraAdaptiveScaffold
+import ru.zifra42.app.core.designsystem.ZifraBrandLogo
+import ru.zifra42.app.core.designsystem.ZifraButton
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.ZifraNavItem
+import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
+import ru.zifra42.app.core.security.BiometricGate
 import ru.zifra42.app.feature.auth.AuthRoute
 import ru.zifra42.app.feature.eios.EiosScreen
 import ru.zifra42.app.feature.gallery.UIGalleryScreen
@@ -96,6 +120,27 @@ fun ZifraApp(
     val loadedSettings by container.settingsStore.settings.collectAsStateWithLifecycle(initialValue = null)
     val session by container.authRepository.session.collectAsStateWithLifecycle()
     var showAuth by rememberSaveable { mutableStateOf(false) }
+    var unlockedThisSession by rememberSaveable { mutableStateOf(false) }
+    var backgroundedAtMs by rememberSaveable { mutableLongStateOf(0L) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> backgroundedAtMs = SystemClock.elapsedRealtime()
+                Lifecycle.Event.ON_START -> {
+                    if (backgroundedAtMs > 0L && SystemClock.elapsedRealtime() - backgroundedAtMs >= 30_000L) {
+                        unlockedThisSession = false
+                    }
+                    backgroundedAtMs = 0L
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(container) {
         container.authRepository.restoreSession()
@@ -110,6 +155,7 @@ fun ZifraApp(
     ZifraTheme(settings = settings) {
         val animationsEnabled = LocalZifraAnimationsEnabled.current
         val perfProfile = LocalZifraPerformanceProfile.current
+        val locked = settings.biometricLockEnabled && !unlockedThisSession && BiometricGate.isDeviceAuthAvailable(context)
 
         LaunchedEffect(settings.telemetryEnabled, perfProfile.tier) {
             if (settings.telemetryEnabled) {
@@ -126,6 +172,7 @@ fun ZifraApp(
             }
         }
 
+        Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = settings.onboardingCompleted,
             transitionSpec = {
@@ -267,6 +314,10 @@ fun ZifraApp(
                                         reminderLeadMinutes = settings.reminderLeadMinutes,
                                         autoDayReminders = settings.autoDayReminders,
                                         liveLessonNotification = settings.liveLessonNotification,
+                                        favoriteGroups = settings.favoriteGroups,
+                                        onToggleFavoriteGroup = { group ->
+                                            scope.launch { container.settingsStore.toggleFavoriteGroup(group) }
+                                        },
                                         lessonNotesStore = container.lessonNotesStore,
                                         initialOpenBells = openBellsFromShortcut,
                                         onOpenBellsConsumed = { openBellsFromShortcut = false },
@@ -326,6 +377,10 @@ fun ZifraApp(
                         },
                         selectedGroup = settings.group,
                         selectedSubgroup = settings.subgroup,
+                        favoriteGroups = settings.favoriteGroups,
+                        onToggleFavorite = { group ->
+                            scope.launch { container.settingsStore.toggleFavoriteGroup(group) }
+                        },
                         onGroupSelected = { group ->
                             scope.launch { container.settingsStore.selectGroup(group) }
                             showProfileGroupPicker = false
@@ -338,6 +393,85 @@ fun ZifraApp(
                     )
                 }
             }
+        }
+
+        if (locked) {
+            BiometricLockOverlay(
+                onUnlocked = { unlockedThisSession = true },
+            )
+        }
+        }
+    }
+}
+
+@Composable
+private fun BiometricLockOverlay(
+    onUnlocked: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = LocalZifraColors.current
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun prompt() {
+        errorMessage = null
+        BiometricGate.requestDeviceAuth(
+            context = context,
+            title = "Вход в Zifra 42",
+            subtitle = "Подтвердите личность для доступа к расписанию",
+            onSuccess = onUnlocked,
+            onError = { msg -> errorMessage = msg },
+        )
+    }
+
+    LaunchedEffect(Unit) { prompt() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            }
+            .padding(ZifraSpacing.xl),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 360.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+        ) {
+            ZifraBrandLogo(size = 56.dp, cornerRadius = 16.dp)
+            Text(
+                text = "Zifra 42 защищён",
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "Подтвердите личность по отпечатку, лицу или системному PIN.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.error,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(ZifraSpacing.xs))
+            ZifraButton(
+                text = "Разблокировать",
+                onClick = ::prompt,
+                modifier = Modifier.fillMaxWidth(),
+                leadingIcon = ZifraIcons.Fingerprint,
+            )
         }
     }
 }

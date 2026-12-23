@@ -77,6 +77,7 @@ import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.model.CollegeBells
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.Lesson
+import ru.zifra42.app.core.model.ScheduleDay
 import ru.zifra42.app.core.model.formatClock
 import java.time.LocalDate
 
@@ -194,10 +195,18 @@ fun GroupPickerSheet(
     onGroupSelected: (String) -> Unit,
     onSubgroupSelected: (Int) -> Unit,
     onDismiss: () -> Unit,
+    favoriteGroups: List<String> = emptyList(),
+    onToggleFavorite: ((String) -> Unit)? = null,
 ) {
     val colors = LocalZifraColors.current
+    val haptics = rememberZifraHaptics()
     var query by rememberSaveable { mutableStateOf("") }
-    val filtered = groups.filter { it.contains(query.trim(), ignoreCase = true) }
+    val trimmed = query.trim()
+    val filtered = groups.filter { it.contains(trimmed, ignoreCase = true) }
+    val favoriteSet = favoriteGroups.toSet()
+    val showSections = trimmed.isEmpty() && filtered.any { it in favoriteSet }
+    val favRows = if (showSections) filtered.filter { it in favoriteSet } else emptyList()
+    val otherRows = if (showSections) filtered.filterNot { it in favoriteSet } else filtered
 
     ZifraBottomSheet(onDismissRequest = onDismiss) {
         SheetTitle(
@@ -245,22 +254,214 @@ fun GroupPickerSheet(
                     )
                 }
             } else {
-                items(items = filtered, key = { it }) { group ->
-                    val selected = group == selectedGroup
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        shape = ZifraShapes.small,
-                        color = if (selected) colors.surfaceSelected else Color.Transparent,
-                        contentColor = colors.textPrimary,
-                    ) {
-                        ZifraListItem(
-                            title = group,
-                            subtitle = if (selected) "Выбранная группа" else null,
-                            trailing = if (selected) {
-                                { Icon(ZifraIcons.Check, contentDescription = "Выбрана", tint = colors.accent, modifier = Modifier.size(20.dp)) }
-                            } else null,
-                            onClick = { onGroupSelected(group) },
+                if (showSections) {
+                    item(key = "section-fav") {
+                        Text(
+                            text = "Избранные",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(top = ZifraSpacing.sm, bottom = ZifraSpacing.xs, start = ZifraSpacing.xs),
                         )
+                    }
+                    items(items = favRows, key = { "fav-$it" }) { group ->
+                        GroupPickerRow(
+                            group = group,
+                            selected = group == selectedGroup,
+                            isFavorite = true,
+                            onSelect = { onGroupSelected(group) },
+                            onToggleFavorite = onToggleFavorite?.let { toggle ->
+                                {
+                                    haptics.tick()
+                                    toggle(group)
+                                }
+                            },
+                        )
+                    }
+                    if (otherRows.isNotEmpty()) {
+                        item(key = "section-all") {
+                            Text(
+                                text = "Все группы",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(top = ZifraSpacing.md, bottom = ZifraSpacing.xs, start = ZifraSpacing.xs),
+                            )
+                        }
+                    }
+                }
+                items(items = otherRows, key = { it }) { group ->
+                    GroupPickerRow(
+                        group = group,
+                        selected = group == selectedGroup,
+                        isFavorite = group in favoriteSet,
+                        onSelect = { onGroupSelected(group) },
+                        onToggleFavorite = onToggleFavorite?.let { toggle ->
+                            {
+                                haptics.tick()
+                                toggle(group)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupPickerRow(
+    group: String,
+    selected: Boolean,
+    isFavorite: Boolean,
+    onSelect: () -> Unit,
+    onToggleFavorite: (() -> Unit)?,
+) {
+    val colors = LocalZifraColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        shape = ZifraShapes.small,
+        color = if (selected) colors.surfaceSelected else Color.Transparent,
+        contentColor = colors.textPrimary,
+    ) {
+        ZifraListItem(
+            title = group,
+            subtitle = if (selected) "Выбранная группа" else null,
+            trailing = if (selected || onToggleFavorite != null) {
+                {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (selected) {
+                            Icon(
+                                ZifraIcons.Check,
+                                contentDescription = "Выбрана",
+                                tint = colors.accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        if (onToggleFavorite != null) {
+                            ZifraIconButton(
+                                icon = if (isFavorite) ZifraIcons.StarFilled else ZifraIcons.Star,
+                                contentDescription = if (isFavorite) "Убрать из избранного" else "Добавить в избранное",
+                                onClick = onToggleFavorite,
+                                tint = if (isFavorite) colors.scheduleAccent else colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+            } else null,
+            onClick = onSelect,
+        )
+    }
+}
+
+@Composable
+fun ScheduleSearchSheet(
+    day: ScheduleDay?,
+    weekDays: List<ScheduleDay>,
+    weekLoading: Boolean,
+    onHitClick: (LocalDate, Lesson) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    var query by rememberSaveable { mutableStateOf("") }
+    val hits = remember(query, day, weekDays) {
+        searchScheduleLessons(query = query, day = day, weekDays = weekDays)
+    }
+    ZifraBottomSheet(onDismissRequest = onDismiss) {
+        SheetTitle(
+            title = "Поиск по расписанию",
+            subtitle = "Предмет, преподаватель или кабинет",
+            onClose = onDismiss,
+        )
+        Spacer(Modifier.height(ZifraSpacing.md))
+        ZifraTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = "Запрос",
+            placeholder = "Например, анализ, 312 или Волкова",
+            leadingIcon = ZifraIcons.Search,
+        )
+        if (weekLoading) {
+            Spacer(Modifier.height(ZifraSpacing.xs))
+            Text(
+                text = "Догружаем неделю для полного поиска...",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+        Spacer(Modifier.height(ZifraSpacing.md))
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+        ) {
+            when {
+                query.isBlank() -> {
+                    item {
+                        Text(
+                            text = "Введите название пары, фамилию преподавателя или номер кабинета.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(vertical = ZifraSpacing.lg),
+                        )
+                    }
+                }
+                hits.isEmpty() -> {
+                    item {
+                        Text(
+                            text = "Ничего не найдено среди загруженных дней.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(vertical = ZifraSpacing.lg),
+                        )
+                    }
+                }
+                else -> {
+                    items(
+                        items = hits,
+                        key = { "${it.date}-${it.lesson.key}-${it.lesson.pairNumber}" },
+                    ) { hit ->
+                        val time = if (hit.lesson.startMinutes > 0 && hit.lesson.endMinutes > hit.lesson.startMinutes) {
+                            "${formatClock(hit.lesson.startMinutes)}-${formatClock(hit.lesson.endMinutes)}"
+                        } else {
+                            hit.lesson.timeLabel
+                        }
+                        val meta = listOfNotNull(
+                            CollegeTime.formatDayMonthWeekday(hit.date).replaceFirstChar(Char::titlecase),
+                            hit.lesson.pairNumber.takeIf { it > 0 }?.let { "$it пара" },
+                            time.takeIf(String::isNotBlank),
+                        ).joinToString(" · ")
+                        val detail = listOfNotNull(
+                            hit.lesson.teacher.takeIf(String::isNotBlank),
+                            hit.lesson.room.takeIf(String::isNotBlank),
+                        ).joinToString(" · ")
+                        Surface(
+                            onClick = { onHitClick(hit.date, hit.lesson) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = ZifraShapes.control,
+                            color = colors.surfaceElevated,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = ZifraSpacing.md, vertical = ZifraSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = meta,
+                                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                    color = colors.scheduleAccent,
+                                )
+                                Text(
+                                    text = hit.lesson.discipline,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                )
+                                if (detail.isNotBlank()) {
+                                    Text(
+                                        text = detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -277,6 +478,37 @@ fun LessonDetailSheet(
     onCopyRoom: () -> Unit,
     onDismiss: () -> Unit,
     onRemind: (() -> Unit)? = null,
+    onAddToCalendar: (() -> Unit)? = null,
+    reminderLeadMinutes: Int = 10,
+    note: String = "",
+    onSaveNote: ((String) -> Unit)? = null,
+) {
+    ZifraBottomSheet(onDismissRequest = onDismiss) {
+        LessonDetailContent(
+            lesson = lesson,
+            date = date,
+            onShare = onShare,
+            onCopyRoom = onCopyRoom,
+            onDismiss = onDismiss,
+            onRemind = onRemind,
+            onAddToCalendar = onAddToCalendar,
+            reminderLeadMinutes = reminderLeadMinutes,
+            note = note,
+            onSaveNote = onSaveNote,
+        )
+    }
+}
+
+@Composable
+fun LessonDetailContent(
+    lesson: Lesson,
+    date: LocalDate,
+    onShare: () -> Unit,
+    onCopyRoom: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDismiss: (() -> Unit)? = null,
+    onRemind: (() -> Unit)? = null,
+    onAddToCalendar: (() -> Unit)? = null,
     reminderLeadMinutes: Int = 10,
     note: String = "",
     onSaveNote: ((String) -> Unit)? = null,
@@ -291,119 +523,122 @@ fun LessonDetailSheet(
         lesson.timeLabel
     }
     val group = if (lesson.subgroup > 0) "${lesson.subgroup}-я\u00A0подгруппа" else "Вся\u00A0группа"
-    ZifraBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+    Column(
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+            verticalAlignment = Alignment.Top,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
-                    Text(
-                        text = lesson.discipline,
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = "${lesson.pairNumber}-я пара · ${CollegeTime.formatDayMonthWeekday(date)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
-                    )
-                }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
+                Text(
+                    text = lesson.discipline,
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "${lesson.pairNumber}-я пара · ${CollegeTime.formatDayMonthWeekday(date)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                )
+            }
+            if (onDismiss != null) {
                 ZifraIconButton(ZifraIcons.Close, "Закрыть", onDismiss, tint = colors.textSecondary)
             }
-            if (lesson.isCancelled) {
-                LessonStatus("Пара отменена", colors.error)
-            }
-            if (lesson.isSubstitution) {
-                LessonStatus("Замена в расписании", colors.warning)
-                val old = listOfNotNull(lesson.originalDiscipline, lesson.originalTeacher).joinToString(" · ")
-                if (old.isNotBlank()) {
-                    Text("Было: $old", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                }
-            }
-
-            Spacer(Modifier.height(ZifraSpacing.lg))
-            LessonInfo(ZifraIcons.Clock, "Время", listOf(time, group).filter(String::isNotBlank).joinToString(" · "))
-            if (lesson.teacher.isNotBlank()) {
-                LessonInfo(ZifraIcons.Profile, "Преподаватель", lesson.teacher)
-            }
-            val selfStudy = "Самостоятельная работа"
-            if (lesson.isSelfStudy && !lesson.discipline.trim().equals(selfStudy, ignoreCase = true)) {
-                LessonInfo(ZifraIcons.Task, "Формат", selfStudy)
-            }
-            LessonLocation(lesson, onCopyRoom)
-            if (onSaveNote != null) {
-                Spacer(Modifier.height(ZifraSpacing.sm))
-                if (editingNote) {
-                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
-                        ZifraTextField(
-                            value = draftNote,
-                            onValueChange = { draftNote = it.take(500) },
-                            label = "Личная заметка",
-                            placeholder = "Что задали или взять на пару",
-                            singleLine = false,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm, Alignment.End),
-                        ) {
-                            if (note.isNotBlank()) {
-                                TextButton(onClick = {
-                                    onSaveNote("")
-                                    draftNote = ""
-                                    editingNote = false
-                                    haptics.tick()
-                                }) {
-                                    Text("Удалить", color = colors.error)
-                                }
-                            }
-                            TextButton(onClick = {
-                                draftNote = note
-                                editingNote = false
-                            }) {
-                                Text("Отмена", color = colors.textSecondary)
-                            }
-                            ZifraButton(
-                                text = "Сохранить",
-                                onClick = {
-                                    onSaveNote(draftNote)
-                                    editingNote = false
-                                    haptics.confirm()
-                                },
-                            )
-                        }
-                    }
-                } else {
-                    LessonInfo(
-                        icon = ZifraIcons.Task,
-                        label = "Личная заметка",
-                        value = note.ifBlank { "Добавить заметку к паре" },
-                        modifier = Modifier
-                            .clip(ZifraShapes.control)
-                            .clickable(role = Role.Button) { editingNote = true }
-                            .heightIn(min = ZifraSpacing.touchTarget),
-                        trailing = {
-                            Icon(
-                                ZifraIcons.ChevronRight,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                    )
-                }
-            }
-            Spacer(Modifier.height(ZifraSpacing.lg))
-            LessonActions(
-                onShare = onShare,
-                onRemind = onRemind?.takeIf { !lesson.isCancelled && lesson.startMinutes > 0 },
-                reminderLeadMinutes = reminderLeadMinutes,
-            )
         }
+        if (lesson.isCancelled) {
+            LessonStatus("Пара отменена", colors.error)
+        }
+        if (lesson.isSubstitution) {
+            LessonStatus("Замена в расписании", colors.warning)
+            val old = listOfNotNull(lesson.originalDiscipline, lesson.originalTeacher).joinToString(" · ")
+            if (old.isNotBlank()) {
+                Text("Было: $old", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            }
+        }
+
+        Spacer(Modifier.height(ZifraSpacing.lg))
+        LessonInfo(ZifraIcons.Clock, "Время", listOf(time, group).filter(String::isNotBlank).joinToString(" · "))
+        if (lesson.teacher.isNotBlank()) {
+            LessonInfo(ZifraIcons.Profile, "Преподаватель", lesson.teacher)
+        }
+        val selfStudy = "Самостоятельная работа"
+        if (lesson.isSelfStudy && !lesson.discipline.trim().equals(selfStudy, ignoreCase = true)) {
+            LessonInfo(ZifraIcons.Task, "Формат", selfStudy)
+        }
+        LessonLocation(lesson, onCopyRoom)
+        if (onSaveNote != null) {
+            Spacer(Modifier.height(ZifraSpacing.sm))
+            if (editingNote) {
+                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
+                    ZifraTextField(
+                        value = draftNote,
+                        onValueChange = { draftNote = it.take(500) },
+                        label = "Личная заметка",
+                        placeholder = "Что задали или взять на пару",
+                        singleLine = false,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm, Alignment.End),
+                    ) {
+                        if (note.isNotBlank()) {
+                            TextButton(onClick = {
+                                onSaveNote("")
+                                draftNote = ""
+                                editingNote = false
+                                haptics.tick()
+                            }) {
+                                Text("Удалить", color = colors.error)
+                            }
+                        }
+                        TextButton(onClick = {
+                            draftNote = note
+                            editingNote = false
+                        }) {
+                            Text("Отмена", color = colors.textSecondary)
+                        }
+                        ZifraButton(
+                            text = "Сохранить",
+                            onClick = {
+                                onSaveNote(draftNote)
+                                editingNote = false
+                                haptics.confirm()
+                            },
+                        )
+                    }
+                }
+            } else {
+                LessonInfo(
+                    icon = ZifraIcons.Task,
+                    label = "Личная заметка",
+                    value = note.ifBlank { "Добавить заметку к паре" },
+                    modifier = Modifier
+                        .clip(ZifraShapes.control)
+                        .clickable(role = Role.Button) { editingNote = true }
+                        .heightIn(min = ZifraSpacing.touchTarget),
+                    trailing = {
+                        Icon(
+                            ZifraIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(ZifraSpacing.lg))
+        LessonActions(
+            onShare = onShare,
+            onRemind = onRemind?.takeIf { !lesson.isCancelled && lesson.startMinutes > 0 },
+            onAddToCalendar = onAddToCalendar?.takeIf {
+                !lesson.isCancelled && lesson.startMinutes > 0 && lesson.endMinutes > lesson.startMinutes
+            },
+            reminderLeadMinutes = reminderLeadMinutes,
+        )
     }
 }
 
@@ -483,6 +718,7 @@ private fun LessonInfo(
 private fun LessonActions(
     onShare: () -> Unit,
     onRemind: (() -> Unit)?,
+    onAddToCalendar: (() -> Unit)?,
     reminderLeadMinutes: Int,
 ) {
     val colors = LocalZifraColors.current
@@ -510,6 +746,9 @@ private fun LessonActions(
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             )
+        }
+        if (onAddToCalendar != null) {
+            ZifraIconButton(ZifraIcons.EventAvailable, "Добавить в календарь", onAddToCalendar)
         }
         if (onRemind != null) {
             ZifraIconButton(ZifraIcons.Share, "Поделиться занятием", onShare)

@@ -6,6 +6,7 @@ import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -17,7 +18,9 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Snooze
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.outlined.Visibility
@@ -89,6 +93,10 @@ object ZifraIcons {
     val Settings: ImageVector = Icons.Outlined.Settings
     val Share: ImageVector = Icons.Outlined.Share
     val Done: ImageVector = Icons.Outlined.TaskAlt
+    val EventAvailable: ImageVector = Icons.Outlined.EventAvailable
+    val Fingerprint: ImageVector = Icons.Outlined.Fingerprint
+    val Star: ImageVector = Icons.Outlined.StarOutline
+    val StarFilled: ImageVector = Icons.Filled.Star
     val Warning: ImageVector = Icons.Outlined.Warning
     val WifiOff: ImageVector = Icons.Outlined.WifiOff
 }

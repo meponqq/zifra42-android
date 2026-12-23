@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -152,7 +153,7 @@ import ru.zifra42.app.core.notifications.ReminderResult
 import java.time.LocalDate
 import java.io.File
 
-private enum class ScheduleSheet { CALENDAR, GROUPS, LESSON, BELLS }
+private enum class ScheduleSheet { CALENDAR, GROUPS, LESSON, BELLS, SEARCH }
 
 /**
  * Колбэки экрана расписания. Простыми функциями отделяем UI от ViewModel и
@@ -161,6 +162,7 @@ private enum class ScheduleSheet { CALENDAR, GROUPS, LESSON, BELLS }
 class ScheduleCallbacks(
     val onGroupClick: () -> Unit = {},
     val onCalendarClick: () -> Unit = {},
+    val onSearchClick: () -> Unit = {},
     val onShareDay: () -> Unit = {},
     val onDateSelected: (LocalDate) -> Unit = {},
     val onPreviousDay: () -> Unit = {},
@@ -183,6 +185,8 @@ fun ScheduleRoute(
     reminderLeadMinutes: Int = 10,
     autoDayReminders: Boolean = false,
     liveLessonNotification: Boolean = false,
+    favoriteGroups: List<String> = emptyList(),
+    onToggleFavoriteGroup: ((String) -> Unit)? = null,
     lessonNotesStore: LessonNotesStore? = null,
     initialOpenBells: Boolean = false,
     onOpenBellsConsumed: () -> Unit = {},
@@ -258,10 +262,13 @@ fun ScheduleRoute(
         ScheduleViewMode.WEEK -> state.week?.days?.firstOrNull { it.date == state.selectedDate }
     }
     val latestCurrentDay by rememberUpdatedState(currentDay)
+    val isExpandedTwoPane = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 840.dp
+    val latestTwoPane by rememberUpdatedState(isExpandedTwoPane)
     val callbacks = remember(viewModel, context, onOpenAuth) {
         ScheduleCallbacks(
             onGroupClick = { sheet = ScheduleSheet.GROUPS },
             onCalendarClick = { sheet = ScheduleSheet.CALENDAR },
+            onSearchClick = { sheet = ScheduleSheet.SEARCH },
             onShareDay = {
                 latestCurrentDay?.let { shareText(context, dayShareText(it), "Поделиться расписанием") }
             },
@@ -277,7 +284,7 @@ fun ScheduleRoute(
             onLessonClick = { lesson, date ->
                 selectedLessonKey = lesson.key
                 selectedLessonDate = date
-                sheet = ScheduleSheet.LESSON
+                if (!latestTwoPane) sheet = ScheduleSheet.LESSON
             },
             onShowWeek = { viewModel.setViewMode(ScheduleViewMode.WEEK) },
             onBellsClick = { sheet = ScheduleSheet.BELLS },
@@ -323,7 +330,104 @@ fun ScheduleRoute(
         }
     }
 
-    ScheduleScreenContent(state = state, callbacks = callbacks, modifier = modifier, notesByKey = notesByKey)
+    fun canRemindFor(lesson: Lesson, date: LocalDate): Boolean {
+        val now = CollegeTime.now()
+        val nowMinutes = now.hour * 60 + now.minute
+        return notificationsEnabled &&
+            !lesson.isCancelled &&
+            lesson.startMinutes > 0 &&
+            (date.isAfter(now.toLocalDate()) || (date == now.toLocalDate() && lesson.startMinutes > nowMinutes))
+    }
+
+    fun requestRemind(lesson: Lesson, date: LocalDate) {
+        val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            pendingReminder = lesson to date
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            scheduleReminder(lesson, date)
+        }
+    }
+
+    fun addToCalendar(lesson: Lesson, date: LocalDate, note: String) {
+        val intent = ScheduleIcs.buildCalendarInsertIntent(
+            lesson = lesson,
+            date = date,
+            group = state.group,
+            note = note,
+        ) ?: return
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                scope.launch { snackbarHostState.showSnackbar("На устройстве нет приложения календаря") }
+            }
+    }
+
+    val paneLessonPair: Pair<Lesson, LocalDate>? = if (isExpandedTwoPane) {
+        if (selectedLesson != null) {
+            selectedLesson to (selectedLessonDate ?: state.selectedDate)
+        } else {
+            val fallbackDay = currentDay
+            val fallbackLesson = fallbackDay?.lessons?.firstOrNull { !it.isCancelled } ?: fallbackDay?.lessons?.firstOrNull()
+            if (fallbackDay != null && fallbackLesson != null) fallbackLesson to fallbackDay.date else null
+        }
+    } else {
+        null
+    }
+
+    val detailPaneComposable: (@Composable (Modifier) -> Unit)? = if (isExpandedTwoPane) {
+        { paneModifier ->
+            ZifraCard(modifier = paneModifier.padding(end = ZifraSpacing.screenHorizontal, top = ZifraSpacing.xs, bottom = ZifraSpacing.xxl)) {
+                if (paneLessonPair != null) {
+                    val (lesson, date) = paneLessonPair
+                    val noteKey = lessonNoteKey(date, lesson.pairNumber, lesson.discipline)
+                    val note = notesByKey[noteKey].orEmpty()
+                    LessonDetailContent(
+                        lesson = lesson,
+                        date = date,
+                        onShare = { shareText(context, lessonShareText(lesson), "Поделиться занятием") },
+                        onCopyRoom = {
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("room", lesson.room))
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Кабинет скопирован: ${lesson.room}")
+                            }
+                        },
+                        onRemind = if (canRemindFor(lesson, date)) {
+                            { requestRemind(lesson, date) }
+                        } else null,
+                        onAddToCalendar = if (!lesson.isCancelled && lesson.startMinutes > 0 && lesson.endMinutes > lesson.startMinutes) {
+                            { addToCalendar(lesson, date, note) }
+                        } else null,
+                        reminderLeadMinutes = reminderLeadMinutes,
+                        note = note,
+                        onSaveNote = if (lessonNotesStore != null) {
+                            { text -> scope.launch { lessonNotesStore.setNote(noteKey, text) } }
+                        } else null,
+                        modifier = Modifier.padding(ZifraSpacing.lg),
+                    )
+                } else {
+                    ZifraEmptyState(
+                        icon = ZifraIcons.Calendar,
+                        title = "Выберите пару",
+                        message = "Нажмите на занятие слева, чтобы открыть кабинет, преподавателя, заметку и напоминания.",
+                    )
+                }
+            }
+        }
+    } else {
+        null
+    }
+
+    ScheduleScreenContent(
+        state = state,
+        callbacks = callbacks,
+        modifier = modifier,
+        notesByKey = notesByKey,
+        detailPane = detailPaneComposable,
+    )
 
     when (sheet) {
         ScheduleSheet.BELLS -> BellsSheet(
@@ -336,6 +440,24 @@ fun ScheduleRoute(
             isToday = state.selectedDate == CollegeTime.now().toLocalDate(),
             onDismiss = { sheet = null },
         )
+        ScheduleSheet.SEARCH -> {
+            LaunchedEffect(Unit) { viewModel.ensureWeekLoaded() }
+            ScheduleSearchSheet(
+                day = state.day,
+                weekDays = state.week?.days.orEmpty(),
+                weekLoading = state.weekLoading,
+                onHitClick = { hitDate, hitLesson ->
+                    viewModel.selectDate(hitDate)
+                    if (state.viewMode != ScheduleViewMode.DAY) {
+                        viewModel.setViewMode(ScheduleViewMode.DAY)
+                    }
+                    selectedLessonKey = hitLesson.key
+                    selectedLessonDate = hitDate
+                    sheet = if (isExpandedTwoPane) null else ScheduleSheet.LESSON
+                },
+                onDismiss = { sheet = null },
+            )
+        }
         ScheduleSheet.CALENDAR -> {
             val exportDays = when (state.viewMode) {
                 ScheduleViewMode.DAY -> listOfNotNull(state.day)
@@ -370,6 +492,8 @@ fun ScheduleRoute(
             groups = state.groups,
             selectedGroup = state.group,
             selectedSubgroup = state.subgroup,
+            favoriteGroups = favoriteGroups,
+            onToggleFavorite = onToggleFavoriteGroup,
             onGroupSelected = {
                 viewModel.selectGroup(it)
                 sheet = null
@@ -382,15 +506,8 @@ fun ScheduleRoute(
         )
         ScheduleSheet.LESSON -> if (selectedLesson != null) {
             val reminderDate = selectedLessonDate ?: state.selectedDate
-            val now = CollegeTime.now()
-            val nowMinutes = now.hour * 60 + now.minute
-            val canRemind = notificationsEnabled &&
-                !selectedLesson.isCancelled &&
-                selectedLesson.startMinutes > 0 &&
-                (
-                    reminderDate.isAfter(now.toLocalDate()) ||
-                        (reminderDate == now.toLocalDate() && selectedLesson.startMinutes > nowMinutes)
-                    )
+            val noteKey = lessonNoteKey(reminderDate, selectedLesson.pairNumber, selectedLesson.discipline)
+            val note = notesByKey[noteKey].orEmpty()
             LessonDetailSheet(
                 lesson = selectedLesson,
                 date = reminderDate,
@@ -403,32 +520,22 @@ fun ScheduleRoute(
                         snackbarHostState.showSnackbar("Кабинет скопирован: ${selectedLesson.room}")
                     }
                 },
-                onRemind = if (canRemind) {
-                    {
-                        val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.POST_NOTIFICATIONS,
-                            ) != PackageManager.PERMISSION_GRANTED
-                        if (needsPermission) {
-                            pendingReminder = selectedLesson to reminderDate
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            scheduleReminder(selectedLesson, reminderDate)
-                        }
-                    }
+                onRemind = if (canRemindFor(selectedLesson, reminderDate)) {
+                    { requestRemind(selectedLesson, reminderDate) }
+                } else {
+                    null
+                },
+                onAddToCalendar = if (!selectedLesson.isCancelled && selectedLesson.startMinutes > 0 && selectedLesson.endMinutes > selectedLesson.startMinutes) {
+                    { addToCalendar(selectedLesson, reminderDate, note) }
                 } else {
                     null
                 },
                 reminderLeadMinutes = reminderLeadMinutes,
-                note = notesByKey[lessonNoteKey(reminderDate, selectedLesson.pairNumber, selectedLesson.discipline)].orEmpty(),
+                note = note,
                 onSaveNote = if (lessonNotesStore != null) {
                     { text ->
                         scope.launch {
-                            lessonNotesStore.setNote(
-                                lessonNoteKey(reminderDate, selectedLesson.pairNumber, selectedLesson.discipline),
-                                text,
-                            )
+                            lessonNotesStore.setNote(noteKey, text)
                         }
                     }
                 } else {
@@ -454,6 +561,7 @@ fun ScheduleScreenContent(
     nowMinutesOverride: Int? = null,
     density: CardDensity = CardDensity.COMFORTABLE,
     notesByKey: Map<String, String> = emptyMap(),
+    detailPane: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val colors = LocalZifraColors.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
@@ -554,73 +662,84 @@ fun ScheduleScreenContent(
                 }
             },
     ) {
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = callbacks.onRefresh,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.TopCenter,
+        val listContent: @Composable (Modifier) -> Unit = { listModifier ->
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = callbacks.onRefresh,
+                modifier = listModifier,
             ) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 840.dp)
-                        .graphicsLayer { translationX = swipeOffsetX.value },
-                    contentPadding = PaddingValues(
-                        start = ZifraSpacing.screenHorizontal,
-                        end = ZifraSpacing.screenHorizontal,
-                        top = ZifraSpacing.xs,
-                        bottom = ZifraSpacing.xxl,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    item(key = "header", contentType = "header") {
-                        TopBrandRow(
-                            state = state,
-                            onGroupClick = callbacks.onGroupClick,
-                            onToday = callbacks.onToday,
-                            onCalendarClick = callbacks.onCalendarClick,
-                            onBellsClick = callbacks.onBellsClick,
-                        )
-                    }
-                    item(key = "date", contentType = "date") {
-                        ScheduleControlsRow(state.selectedDate, state.viewMode, callbacks.onCalendarClick, callbacks.onModeChange)
-                    }
-                    item(key = "strip", contentType = "strip") {
-                        WeekCalendar(
-                            selectedDate = state.selectedDate,
-                            onDateSelected = callbacks.onDateSelected,
-                        )
-                    }
-                    item(key = "summary", contentType = "summary") {
-                        ScheduleSummaryRow(
-                            state = state,
-                            refreshing = refreshing,
-                            onPreviousDay = callbacks.onPreviousDay,
-                            onNextDay = callbacks.onNextDay,
-                            onShareDay = callbacks.onShareDay,
-                        )
-                    }
-                    if (state.viewMode == ScheduleViewMode.DAY) {
-                        dayContent(
-                            state = state,
-                            today = if (nowMinutesOverride != null) state.selectedDate else CollegeTime.now().toLocalDate(),
-                            nowMinutes = nowMinutes,
-                            density = density,
-                            notesByKey = notesByKey,
-                            callbacks = callbacks,
-                        )
-                    } else {
-                        weekContent(
-                            state = state,
-                            callbacks = callbacks,
-                        )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 840.dp)
+                            .graphicsLayer { translationX = swipeOffsetX.value },
+                        contentPadding = PaddingValues(
+                            start = ZifraSpacing.screenHorizontal,
+                            end = ZifraSpacing.screenHorizontal,
+                            top = ZifraSpacing.xs,
+                            bottom = ZifraSpacing.xxl,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        item(key = "header", contentType = "header") {
+                            TopBrandRow(
+                                state = state,
+                                onGroupClick = callbacks.onGroupClick,
+                                onToday = callbacks.onToday,
+                                onCalendarClick = callbacks.onCalendarClick,
+                                onBellsClick = callbacks.onBellsClick,
+                            )
+                        }
+                        item(key = "date", contentType = "date") {
+                            ScheduleControlsRow(state.selectedDate, state.viewMode, callbacks.onCalendarClick, callbacks.onModeChange)
+                        }
+                        item(key = "strip", contentType = "strip") {
+                            WeekCalendar(
+                                selectedDate = state.selectedDate,
+                                onDateSelected = callbacks.onDateSelected,
+                            )
+                        }
+                        item(key = "summary", contentType = "summary") {
+                            ScheduleSummaryRow(
+                                state = state,
+                                refreshing = refreshing,
+                                onPreviousDay = callbacks.onPreviousDay,
+                                onNextDay = callbacks.onNextDay,
+                                onSearchClick = callbacks.onSearchClick,
+                                onShareDay = callbacks.onShareDay,
+                            )
+                        }
+                        if (state.viewMode == ScheduleViewMode.DAY) {
+                            dayContent(
+                                state = state,
+                                today = if (nowMinutesOverride != null) state.selectedDate else CollegeTime.now().toLocalDate(),
+                                nowMinutes = nowMinutes,
+                                density = density,
+                                notesByKey = notesByKey,
+                                callbacks = callbacks,
+                            )
+                        } else {
+                            weekContent(
+                                state = state,
+                                callbacks = callbacks,
+                            )
+                        }
                     }
                 }
             }
+        }
+        if (detailPane != null) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                listContent(Modifier.weight(1.05f).fillMaxHeight())
+                detailPane(Modifier.weight(0.95f).fillMaxHeight())
+            }
+        } else {
+            listContent(Modifier.fillMaxSize())
         }
         SwipeDayPeekIndicator(
             offsetProvider = { swipeOffsetX.value },
@@ -926,6 +1045,7 @@ private fun ScheduleSummaryRow(
     refreshing: Boolean,
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
+    onSearchClick: () -> Unit,
     onShareDay: () -> Unit,
 ) {
     val colors = LocalZifraColors.current
@@ -975,6 +1095,9 @@ private fun ScheduleSummaryRow(
     ) {
         SummaryText(summary, updateLabel, refreshing, Modifier.weight(1f))
         DayArrows(onPreviousDay, onNextDay)
+        if (state.day != null || state.week != null) {
+            ZifraIconButton(ZifraIcons.Search, "Поиск по расписанию", onSearchClick, tint = colors.textSecondary)
+        }
         if (dayForSummary?.dataAvailable == true) {
             ZifraIconButton(ZifraIcons.Share, "Поделиться расписанием", onShareDay, tint = colors.textSecondary)
         }

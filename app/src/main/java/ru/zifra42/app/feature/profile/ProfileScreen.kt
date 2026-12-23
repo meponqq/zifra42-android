@@ -122,6 +122,7 @@ import ru.zifra42.app.core.notifications.LessonReminderScheduler
 import ru.zifra42.app.core.notifications.OngoingLessonNotifier
 import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.AuthSession
+import ru.zifra42.app.core.security.BiometricGate
 import ru.zifra42.app.core.telemetry.TelemetryRepository
 import ru.zifra42.app.core.telemetry.TelemetrySnapshot
 import ru.zifra42.app.core.update.AppUpdater
@@ -241,6 +242,33 @@ fun ProfileRoute(
         onClearScheduleCache = { showClearCacheDialog = true },
         onTelemetryEnabledChange = { value ->
             scope.launch { settingsStore.setTelemetryEnabled(value) }
+        },
+        onBiometricLockChange = { enabled ->
+            if (enabled) {
+                if (!BiometricGate.isDeviceAuthAvailable(context)) {
+                    Toast.makeText(context, "Настройте отпечаток, лицо или PIN в настройках Android", Toast.LENGTH_SHORT).show()
+                } else {
+                    BiometricGate.requestDeviceAuth(
+                        context = context,
+                        title = "Включить блокировку Zifra 42",
+                        subtitle = "Подтвердите личность для защиты входа",
+                        onSuccess = { scope.launch { settingsStore.setBiometricLockEnabled(true) } },
+                        onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+                    )
+                }
+            } else {
+                if (BiometricGate.isDeviceAuthAvailable(context)) {
+                    BiometricGate.requestDeviceAuth(
+                        context = context,
+                        title = "Отключить блокировку",
+                        subtitle = "Подтвердите личность, чтобы снять защиту",
+                        onSuccess = { scope.launch { settingsStore.setBiometricLockEnabled(false) } },
+                        onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+                    )
+                } else {
+                    scope.launch { settingsStore.setBiometricLockEnabled(false) }
+                }
+            }
         },
         onOpenTelemetryDiagnostics = if (telemetryRepository != null) { { showTelemetrySheet = true } } else null,
         onOpenGroupPicker = onOpenGroupPicker,
@@ -379,6 +407,7 @@ fun ProfileScreen(
     onOpenNotificationSettings: () -> Unit = {},
     onClearScheduleCache: () -> Unit = {},
     onTelemetryEnabledChange: (Boolean) -> Unit = {},
+    onBiometricLockChange: (Boolean) -> Unit = {},
     onOpenTelemetryDiagnostics: (() -> Unit)? = null,
     onOpenGroupPicker: (() -> Unit)? = null,
     onUpdateChannelChange: (UpdateChannel) -> Unit = {},
@@ -605,6 +634,13 @@ fun ProfileScreen(
                                 subtitle = "Удалить локальные копии загруженных дней и недель",
                                 leadingIcon = ZifraIcons.Delete,
                                 onClick = onClearScheduleCache,
+                            )
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                            ToggleRow(
+                                title = "Блокировка биометрией",
+                                subtitle = "Запрашивать отпечаток, лицо или PIN при входе в приложение",
+                                checked = settings.biometricLockEnabled,
+                                onCheckedChange = onBiometricLockChange,
                             )
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                             ToggleRow(

@@ -80,4 +80,14 @@ class ScheduleIcsTest {
         assertTrue(ics.contains("SUMMARY:Анализ\\, часть\\; 1\\\\2"))
         assertTrue(ics.endsWith("END:VCALENDAR\r\n"))
     }
+
+    @Test
+    fun `lessonEpochRangeMillis converts Novokuznetsk time accurately and rejects invalid ranges`() {
+        val range = lessonEpochRangeMillis(date, 9 * 60 + 55, 11 * 60 + 10)
+        assertEquals(Instant.parse("2026-12-23T02:55:00Z").toEpochMilli(), range?.first)
+        assertEquals(Instant.parse("2026-12-23T04:10:00Z").toEpochMilli(), range?.second)
+        assertEquals(null, lessonEpochRangeMillis(date, 0, 600))
+        assertEquals(null, lessonEpochRangeMillis(date, 600, 600))
+        assertEquals(null, lessonEpochRangeMillis(date, 650, 600))
+    }
 }

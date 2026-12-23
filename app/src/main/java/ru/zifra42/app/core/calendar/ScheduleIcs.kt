@@ -1,10 +1,26 @@
 package ru.zifra42.app.core.calendar
 
+import android.content.Intent
+import android.provider.CalendarContract
 import ru.zifra42.app.core.model.CollegeTime
+import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.ScheduleDay
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+
+internal fun lessonEpochRangeMillis(
+    date: LocalDate,
+    startMinutes: Int,
+    endMinutes: Int,
+): Pair<Long, Long>? {
+    if (startMinutes <= 0 || endMinutes <= startMinutes) return null
+    val dayStart = date.atStartOfDay(CollegeTime.zone)
+    val startMillis = dayStart.plusMinutes(startMinutes.toLong()).toInstant().toEpochMilli()
+    val endMillis = dayStart.plusMinutes(endMinutes.toLong()).toInstant().toEpochMilli()
+    return startMillis to endMillis
+}
 
 /**
  * Генератор переносимого ICS-календаря из загруженных дней расписания.
@@ -60,6 +76,32 @@ object ScheduleIcs {
         }
         lines += "END:VCALENDAR"
         return lines.joinToString("\r\n") { foldLine(it) } + "\r\n"
+    }
+
+    fun buildCalendarInsertIntent(
+        lesson: Lesson,
+        date: LocalDate,
+        group: String = "",
+        note: String = "",
+    ): Intent? {
+        if (lesson.isCancelled) return null
+        val (beginMillis, endMillis) = lessonEpochRangeMillis(date, lesson.startMinutes, lesson.endMinutes) ?: return null
+        val description = listOfNotNull(
+            group.takeIf(String::isNotBlank)?.let { "Группа: $it" },
+            lesson.pairNumber.takeIf { it > 0 }?.let { "Пара $it" },
+            lesson.teacher.takeIf(String::isNotBlank),
+            lesson.subgroup.takeIf { it > 0 }?.let { "$it-я подгруппа" },
+            "Замена".takeIf { lesson.isSubstitution },
+            note.trim().takeIf(String::isNotBlank)?.let { "Заметка: $it" },
+        ).joinToString("\n")
+        return Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginMillis)
+            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMillis)
+            putExtra(CalendarContract.Events.TITLE, lesson.discipline)
+            if (lesson.room.isNotBlank()) putExtra(CalendarContract.Events.EVENT_LOCATION, lesson.room)
+            if (description.isNotBlank()) putExtra(CalendarContract.Events.DESCRIPTION, description)
+        }
     }
 
     private fun escapeText(value: String): String =

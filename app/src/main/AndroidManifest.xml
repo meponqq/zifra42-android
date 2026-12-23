@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Установка скачанных и проверенных по SHA-256 релизов с GitHub. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Необязательная блокировка приложения по биометрии или системному PIN. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- allowBackup=false: refresh-токены не должны уезжать в облако. -->
     <application

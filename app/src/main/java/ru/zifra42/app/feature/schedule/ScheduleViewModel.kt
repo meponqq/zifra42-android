@@ -204,6 +204,13 @@ class ScheduleViewModel(
         viewModelScope.launch { settingsStore.setSubgroup(safe) }
     }
 
+    fun ensureWeekLoaded() {
+        val snapshot = _state.value
+        if (snapshot.week == null && !snapshot.weekLoading && snapshot.group.isNotBlank()) {
+            loadWeek(force = false)
+        }
+    }
+
     fun retry() = refresh()
 
     private fun loadDay(force: Boolean) {
