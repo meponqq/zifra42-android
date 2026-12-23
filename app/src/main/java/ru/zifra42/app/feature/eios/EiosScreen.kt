@@ -1,10 +1,17 @@
 package ru.zifra42.app.feature.eios
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,6 +57,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -65,11 +74,13 @@ import ru.zifra42.app.core.designsystem.ZifraCard
 import ru.zifra42.app.core.designsystem.ZifraEmptyState
 import ru.zifra42.app.core.designsystem.ZifraIconButton
 import ru.zifra42.app.core.designsystem.ZifraIcons
+import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
+import ru.zifra42.app.core.designsystem.zifraPressScale
 import ru.zifra42.app.feature.materials.MaterialSource
 import ru.zifra42.app.feature.materials.MaterialViewerDialog
 
@@ -311,6 +322,10 @@ fun EiosScreen(
                             label = { it.label },
                             onSelect = ::selectTab,
                             modifier = Modifier.fillMaxWidth(),
+                            continuousPositionProvider = {
+                                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                    .coerceIn(0f, EiosTab.entries.lastIndex.toFloat())
+                            },
                         )
                     }
                 }
@@ -516,8 +531,12 @@ private fun GradesSection(onOpenTasks: () -> Unit) {
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.894f)
+                            .fillMaxWidth()
                             .fillMaxHeight()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = 0.894f
+                            }
                             .clip(ZifraShapes.full)
                             .background(colors.scheduleAccent),
                     )
@@ -631,45 +650,61 @@ private fun TasksSection(
         label = { it.label },
         onSelect = onFilterChange,
     )
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
     val visible = if (filter == TaskFilter.ALL) demoTasks else demoTasks.filter { it.status == filter }
-    if (visible.isEmpty()) {
-        ZifraEmptyState(
-            icon = ZifraIcons.Task,
-            title = "Заданий нет",
-            message = "В этой выборке пока ничего нет. Выберите другой фильтр.",
-        )
-    } else {
-        visible.forEach { task ->
-            val colors = LocalZifraColors.current
-            ZifraCard {
-                Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = task.title.replace("№ ", "№\u00A0"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                    )
-                    Text(task.subject, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
-                    ) {
-                        Text(task.due, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                        Text(
-                            when (task.status) {
-                                TaskFilter.SOON -> "Скоро"
-                                TaskFilter.OVERDUE -> "Просрочено"
-                                TaskFilter.ACTIVE -> "Активно"
-                                TaskFilter.ALL -> task.due
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = when (task.status) {
-                                TaskFilter.OVERDUE -> colors.error
-                                TaskFilter.SOON -> colors.warning
-                                else -> colors.scheduleAccent
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                        )
+    AnimatedContent(
+        targetState = Pair(filter, visible),
+        transitionSpec = {
+            if (!animationsEnabled) {
+                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+            } else {
+                (fadeIn(tween(180)) + slideInVertically(ZifraMotion.settle()) { it / 12 }) togetherWith
+                    fadeOut(tween(110))
+            }
+        },
+        label = "eiosTaskFilter",
+    ) { (_, list) ->
+        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
+            if (list.isEmpty()) {
+                ZifraEmptyState(
+                    icon = ZifraIcons.Task,
+                    title = "Заданий нет",
+                    message = "В этой выборке пока ничего нет. Выберите другой фильтр.",
+                )
+            } else {
+                list.forEach { task ->
+                    val colors = LocalZifraColors.current
+                    ZifraCard {
+                        Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = task.title.replace("№ ", "№\u00A0"),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textPrimary,
+                            )
+                            Text(task.subject, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+                            ) {
+                                Text(task.due, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                                Text(
+                                    when (task.status) {
+                                        TaskFilter.SOON -> "Скоро"
+                                        TaskFilter.OVERDUE -> "Просрочено"
+                                        TaskFilter.ACTIVE -> "Активно"
+                                        TaskFilter.ALL -> task.due
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when (task.status) {
+                                        TaskFilter.OVERDUE -> colors.error
+                                        TaskFilter.SOON -> colors.warning
+                                        else -> colors.scheduleAccent
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -681,9 +716,11 @@ private fun TasksSection(
 private fun CoursesSection(onOpenMaterial: (String) -> Unit) {
     demoCourses.forEach { course ->
         val colors = LocalZifraColors.current
+        val interaction = remember { MutableInteractionSource() }
         Surface(
             onClick = { onOpenMaterial(course.sampleFile) },
-            modifier = Modifier.fillMaxWidth(),
+            interactionSource = interaction,
+            modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.982f),
             shape = ZifraShapes.card,
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
@@ -713,8 +750,12 @@ private fun CoursesSection(onOpenMaterial: (String) -> Unit) {
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(course.progress)
+                            .fillMaxWidth()
                             .fillMaxHeight()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = course.progress
+                            }
                             .clip(ZifraShapes.full)
                             .background(colors.scheduleAccent),
                     )
@@ -739,9 +780,11 @@ private fun CoursesSection(onOpenMaterial: (String) -> Unit) {
 private fun ChatSection(onOpenChat: (DemoChat) -> Unit) {
     demoChats.forEach { chat ->
         val colors = LocalZifraColors.current
+        val interaction = remember { MutableInteractionSource() }
         Surface(
             onClick = { onOpenChat(chat) },
-            modifier = Modifier.fillMaxWidth(),
+            interactionSource = interaction,
+            modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.982f),
             shape = ZifraShapes.card,
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),

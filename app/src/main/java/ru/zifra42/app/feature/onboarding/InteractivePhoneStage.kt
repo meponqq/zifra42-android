@@ -15,8 +15,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -40,12 +42,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -61,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
-import androidx.core.graphics.createBitmap
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.filament.Camera
@@ -205,24 +207,35 @@ fun InteractivePhoneStage(
     val revealProgress = remember { Animatable(1f) }
 
     val deviceTilt = rememberDeviceTilt(enabled = perfProfile.allowTiltSensor && !inspection)
-    val smoothTiltX = animateFloatAsState(
-        targetValue = deviceTilt.value.x,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow),
-        label = "tiltX",
-    )
-    val smoothTiltY = animateFloatAsState(
-        targetValue = deviceTilt.value.y,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow),
-        label = "tiltY",
-    )
+    val smoothTiltX = remember { Animatable(0f) }
+    val smoothTiltY = remember { Animatable(0f) }
+    LaunchedEffect(perfProfile.allowTiltSensor, inspection) {
+        if (!perfProfile.allowTiltSensor || inspection) {
+            smoothTiltX.snapTo(0f)
+            smoothTiltY.snapTo(0f)
+            return@LaunchedEffect
+        }
+        snapshotFlow { deviceTilt.value }
+            .distinctUntilChanged()
+            .collect { tilt ->
+                launch { smoothTiltX.animateTo(tilt.x, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow)) }
+                launch { smoothTiltY.animateTo(tilt.y, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow)) }
+            }
+    }
 
     val dragX = remember { Animatable(0f) }
     val dragY = remember { Animatable(0f) }
     val spinY = remember { Animatable(0f) }
+    var spinJob by remember { mutableStateOf<Job?>(null) }
     val holdScale = animateFloatAsState(
         targetValue = if (isHolding && animationsEnabled) 0.976f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "phoneHoldScale",
+    )
+    val holdLiftY = animateFloatAsState(
+        targetValue = if (isHolding && animationsEnabled) 0.032f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "phoneHoldLift",
     )
 
     val latestPagerOffset by rememberUpdatedState(pagerOffsetProvider)
@@ -273,10 +286,10 @@ fun InteractivePhoneStage(
     // Drive Filament pose straight from snapshot reads at native display refresh rate (0 recompositions).
     LaunchedEffect(useFilament) {
         if (!useFilament) return@LaunchedEffect
-        snapshotFlow { computePose() }
+        snapshotFlow { computePose() to holdLiftY.value }
             .distinctUntilChanged()
-            .collect { pose ->
-                rendererHolder[0]?.updatePose(pose.x, pose.y, pose.z)
+            .collect { (pose, liftY) ->
+                rendererHolder[0]?.updatePose(pose.x, pose.y, pose.z, liftY)
             }
     }
 
@@ -361,50 +374,61 @@ fun InteractivePhoneStage(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { stageSize = it }
-            .drawBehind {
-                val visualYaw = computePose().y - spinY.value
-                val auraShiftX = visualYaw * size.width * 0.14f
-                val primaryCenter = Offset(size.width * 0.48f + auraShiftX, size.height * 0.44f)
+            .drawWithCache {
                 val primaryRadius = size.minDimension * 0.66f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            beamColor.copy(alpha = 0.14f),
-                            beamColor.copy(alpha = 0.04f),
-                            Color.Transparent,
-                        ),
-                        center = primaryCenter,
-                        radius = primaryRadius,
-                    ),
-                    radius = primaryRadius,
-                    center = primaryCenter,
-                )
-                val secondaryCenter = Offset(size.width * 0.56f - auraShiftX * 0.6f, size.height * 0.56f)
                 val secondaryRadius = size.minDimension * 0.46f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            beamColor.copy(alpha = 0.07f),
-                            Color.Transparent,
-                        ),
-                        center = secondaryCenter,
-                        radius = secondaryRadius,
+                val primaryBrush = Brush.radialGradient(
+                    colors = listOf(
+                        beamColor.copy(alpha = 0.14f),
+                        beamColor.copy(alpha = 0.04f),
+                        Color.Transparent,
                     ),
+                    center = Offset(size.width * 0.48f, size.height * 0.44f),
+                    radius = primaryRadius,
+                )
+                val secondaryBrush = Brush.radialGradient(
+                    colors = listOf(
+                        beamColor.copy(alpha = 0.07f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.56f, size.height * 0.56f),
                     radius = secondaryRadius,
-                    center = secondaryCenter,
                 )
-                drawOval(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = if (colors.isLight) 0.24f else 0.76f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.50f, size.height * 0.94f),
-                        radius = size.width * 0.31f,
-                    ),
-                    topLeft = Offset(size.width * 0.23f, size.height * 0.89f),
-                    size = Size(size.width * 0.54f, size.height * 0.08f),
+                val shadowAlpha = if (colors.isLight) 0.24f else 0.76f
+                val shadowBrush = Brush.radialGradient(
+                    colors = listOf(Color.Black.copy(alpha = shadowAlpha), Color.Transparent),
+                    center = Offset(size.width * 0.50f, size.height * 0.94f),
+                    radius = size.width * 0.31f,
                 )
+                onDrawBehind {
+                    val visualYaw = computePose().y - spinY.value
+                    val auraShiftX = visualYaw * size.width * 0.14f
+                    withTransform({ translate(left = auraShiftX) }) {
+                        drawCircle(
+                            brush = primaryBrush,
+                            radius = primaryRadius,
+                            center = Offset(size.width * 0.48f, size.height * 0.44f),
+                        )
+                    }
+                    withTransform({ translate(left = -auraShiftX * 0.6f) }) {
+                        drawCircle(
+                            brush = secondaryBrush,
+                            radius = secondaryRadius,
+                            center = Offset(size.width * 0.56f, size.height * 0.56f),
+                        )
+                    }
+                    val shadowScale = 1f + (1f - holdScale.value) * 2.2f
+                    withTransform({
+                        translate(left = visualYaw * size.width * 0.06f)
+                        scale(scaleX = shadowScale, scaleY = 1f, pivot = Offset(size.width * 0.50f, size.height * 0.93f))
+                    }) {
+                        drawOval(
+                            brush = shadowBrush,
+                            topLeft = Offset(size.width * 0.23f, size.height * 0.89f),
+                            size = Size(size.width * 0.54f, size.height * 0.08f),
+                        )
+                    }
+                }
             }
             .graphicsLayer {
                 val s = holdScale.value
@@ -413,66 +437,85 @@ fun InteractivePhoneStage(
             }
             .pointerInput(Unit) {
                 var rippleJob: Job? = null
-                detectTapGestures(
-                    onDoubleTap = {
-                        if (!latestAnimationsEnabled) return@detectTapGestures
+                var lastTapTimeMs = 0L
+                var lastTapPos = Offset.Zero
+                val doubleTapSlopPx = viewConfiguration.touchSlop * 2f
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    val moveDist = (up.position - down.position).getDistance()
+                    if (moveDist > viewConfiguration.touchSlop) return@awaitEachGesture
+                    val nowMs = up.uptimeMillis
+                    val isDoubleTap = (nowMs - lastTapTimeMs) in 1..260 &&
+                        (up.position - lastTapPos).getDistance() <= doubleTapSlopPx
+                    lastTapTimeMs = nowMs
+                    lastTapPos = up.position
+
+                    if (isDoubleTap && latestAnimationsEnabled) {
+                        lastTapTimeMs = 0L
                         haptics.confirm()
-                        scope.launch {
-                            spinY.animateTo(
-                                targetValue = spinY.value + (2.0 * PI).toFloat(),
-                                animationSpec = tween(durationMillis = 780, easing = transitionEase),
-                            )
-                            spinY.snapTo(0f)
+                        spinJob?.cancel()
+                        spinJob = scope.launch {
+                            try {
+                                spinY.animateTo(
+                                    targetValue = spinY.value + (2.0 * PI).toFloat(),
+                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 95f),
+                                )
+                            } finally {
+                                val twoPi = (2.0 * PI).toFloat()
+                                spinY.snapTo(spinY.value % twoPi)
+                            }
                         }
-                    },
-                    onTap = { offset ->
-                        val sizeNow = latestStageSize
-                        val w = sizeNow.width.toFloat()
-                        val h = sizeNow.height.toFloat()
-                        val pose = computePose()
-                        val camZ = computeCockpitCameraZ(w, h, pose.x, pose.y)
-                        when (val hit = raycastCockpit(offset.x, offset.y, w, h, pose.x, pose.y, pose.z, camZ)) {
-                            is PhoneHit.Screen -> {
-                                haptics.click()
-                                val origin = hit.u to hit.v
-                                tapOrigin = origin
-                                if (latestAnimationsEnabled && latestAllow3dTransitions) {
-                                    rippleJob?.cancel()
-                                    rippleJob = scope.launch {
-                                        var lastRippleNs = 0L
-                                        tapRipple.snapTo(0f)
-                                        tapRipple.animateTo(
-                                            targetValue = 1f,
-                                            animationSpec = tween(durationMillis = 320, easing = transitionEase),
-                                        ) {
-                                            val now = System.nanoTime()
-                                            if (value >= 0.999f || now - lastRippleNs >= latestMinFrameNanos) {
-                                                lastRippleNs = now
-                                                val displayNow = latestDisplay
-                                                val from = transitionFrom ?: displayNow
-                                                PhoneScreenCanvas.renderTransitionInto(
-                                                    context, screenBitmap, from, displayNow, revealProgress.value,
-                                                    tapOrigin = origin, tapRippleProgress = value,
-                                                )
-                                                pushBitmapToRenderer()
-                                            }
+                        return@awaitEachGesture
+                    }
+
+                    val offset = up.position
+                    val sizeNow = latestStageSize
+                    val w = sizeNow.width.toFloat()
+                    val h = sizeNow.height.toFloat()
+                    val pose = computePose()
+                    val camZ = computeCockpitCameraZ(w, h, pose.x, pose.y)
+                    when (val hit = raycastCockpit(offset.x, offset.y, w, h, pose.x, pose.y, pose.z, camZ)) {
+                        is PhoneHit.Screen -> {
+                            haptics.click()
+                            val origin = hit.u to hit.v
+                            tapOrigin = origin
+                            if (latestAnimationsEnabled && latestAllow3dTransitions) {
+                                rippleJob?.cancel()
+                                rippleJob = scope.launch {
+                                    var lastRippleNs = 0L
+                                    tapRipple.snapTo(0f)
+                                    tapRipple.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 320, easing = transitionEase),
+                                    ) {
+                                        val now = System.nanoTime()
+                                        if (value >= 0.999f || now - lastRippleNs >= latestMinFrameNanos) {
+                                            lastRippleNs = now
+                                            val displayNow = latestDisplay
+                                            val from = transitionFrom ?: displayNow
+                                            PhoneScreenCanvas.renderTransitionInto(
+                                                context, screenBitmap, from, displayNow, revealProgress.value,
+                                                tapOrigin = origin, tapRippleProgress = value,
+                                            )
+                                            pushBitmapToRenderer()
                                         }
-                                        tapOrigin = null
                                     }
+                                    tapOrigin = null
                                 }
-                                val action = resolveScreenAction(latestStep, hit.u, hit.v, latestFocusedPair, latestShowBells)
-                                latestOnScreenAction(action, hit.u, hit.v)
                             }
-                            PhoneHit.Body -> {
-                                haptics.tick()
-                                latestOnScreenAction(PhoneScreenAction.CycleDefault, 0.5f, 0.5f)
-                            }
-                            PhoneHit.Miss -> {
-                                if (w > 0f) latestOnEdgeTap(if (offset.x < w * 0.45f) -1 else 1)
-                            }
+                            val action = resolveScreenAction(latestStep, hit.u, hit.v, latestFocusedPair, latestShowBells)
+                            latestOnScreenAction(action, hit.u, hit.v)
                         }
-                    },
-                )
+                        PhoneHit.Body -> {
+                            haptics.tick()
+                            latestOnScreenAction(PhoneScreenAction.CycleDefault, 0.5f, 0.5f)
+                        }
+                        PhoneHit.Miss -> {
+                            if (w > 0f) latestOnEdgeTap(if (offset.x < w * 0.45f) -1 else 1)
+                        }
+                    }
+                }
             }
             .pointerInput(Unit) {
                 var originX = 0f
@@ -484,6 +527,7 @@ fun InteractivePhoneStage(
                 detectDragGestures(
                     onDragStart = {
                         settleJob?.cancel()
+                        spinJob?.cancel()
                         isHolding = true
                         haptics.gestureStart()
                         velocityTracker.resetTracking()
@@ -683,65 +727,72 @@ private class FilamentCockpitRenderer(
         TextureSampler.WrapMode.CLAMP_TO_EDGE,
     )
     private val coolTint = Color(0xFFD8DFEA)
+    private val neutralTitaniumTint = Color(0xFFE6E6E9)
     private val modelMatrix = FloatArray(16)
     private var currentBitmapHash = 0
+    private var rotLiftY = 0f
 
     init {
-        Utils.init()
-        val eng = Engine.create()
-        engine = eng
-        val ren = eng.createRenderer()
-        renderer = ren
-        val sc = eng.createScene()
-        scene = sc
-        val vw = eng.createView()
-        view = vw
-        cameraEntity = EntityManager.get().create()
-        val cam = eng.createCamera(cameraEntity)
-        camera = cam
+        try {
+            Utils.init()
+            val eng = Engine.create()
+            engine = eng
+            val ren = eng.createRenderer()
+            renderer = ren
+            val sc = eng.createScene()
+            scene = sc
+            val vw = eng.createView()
+            view = vw
+            cameraEntity = EntityManager.get().create()
+            val cam = eng.createCamera(cameraEntity)
+            camera = cam
 
-        ren.clearOptions = ren.clearOptions.apply {
-            clear = true
-            clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
-        }
-        sc.skybox = null
-        vw.scene = sc
-        vw.camera = cam
-        vw.blendMode = View.BlendMode.TRANSLUCENT
-        vw.isShadowingEnabled = false
-
-        setupLighting(eng, sc)
-        loadCockpitGlb(glbBytes, eng, sc)
-
-        uiHelper.isOpaque = false
-        uiHelper.renderCallback = object : UiHelper.RendererCallback {
-            override fun onNativeWindowChanged(surface: Surface) {
-                val e = engine ?: return
-                swapChain?.let { e.destroySwapChain(it) }
-                swapChain = e.createSwapChain(surface)
-                markDirty()
+            ren.clearOptions = ren.clearOptions.apply {
+                clear = true
+                clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
             }
+            sc.skybox = null
+            vw.scene = sc
+            vw.camera = cam
+            vw.blendMode = View.BlendMode.TRANSLUCENT
+            vw.isShadowingEnabled = false
 
-            override fun onDetachedFromSurface() {
-                val e = engine ?: return
-                swapChain?.let {
-                    e.destroySwapChain(it)
-                    e.flushAndWait()
+            setupLighting(eng, sc)
+            loadCockpitGlb(glbBytes, eng, sc)
+
+            uiHelper.isOpaque = false
+            uiHelper.renderCallback = object : UiHelper.RendererCallback {
+                override fun onNativeWindowChanged(surface: Surface) {
+                    val e = engine ?: return
+                    swapChain?.let { e.destroySwapChain(it) }
+                    swapChain = e.createSwapChain(surface)
+                    markDirty()
                 }
-                swapChain = null
-            }
 
-            override fun onResized(width: Int, height: Int) {
-                if (width <= 0 || height <= 0) return
-                viewWidth = width
-                viewHeight = height
-                view?.viewport = Viewport(0, 0, width, height)
-                updateCameraProjection()
-                markDirty()
+                override fun onDetachedFromSurface() {
+                    val e = engine ?: return
+                    swapChain?.let {
+                        e.destroySwapChain(it)
+                        e.flushAndWait()
+                    }
+                    swapChain = null
+                }
+
+                override fun onResized(width: Int, height: Int) {
+                    if (width <= 0 || height <= 0) return
+                    viewWidth = width
+                    viewHeight = height
+                    view?.viewport = Viewport(0, 0, width, height)
+                    updateCameraProjection()
+                    markDirty()
+                }
             }
+            uiHelper.attachTo(textureView)
+            scheduleFrame()
+        } catch (error: Throwable) {
+            destroy()
+            throw error
         }
-        uiHelper.attachTo(textureView)
-        scheduleFrame()
     }
 
     private fun markDirty() {
@@ -892,12 +943,13 @@ private class FilamentCockpitRenderer(
         }
     }
 
-    fun updatePose(x: Float, y: Float, z: Float) {
+    fun updatePose(x: Float, y: Float, z: Float, liftY: Float = 0f) {
         if (destroyed) return
-        if (rotX == x && rotY == y && rotZ == z) return
+        if (rotX == x && rotY == y && rotZ == z && rotLiftY == liftY) return
         rotX = x
         rotY = y
         rotZ = z
+        rotLiftY = liftY
         applyTransform()
         updateCameraDistance()
         markDirty()
@@ -908,8 +960,10 @@ private class FilamentCockpitRenderer(
         currentAccentColor = color
         val eng = engine ?: return
         val lm = eng.lightManager
-        val rim = lerp(color, coolTint, 0.66f)
-        val edge = lerp(color, coolTint, 0.82f)
+        val chroma = maxOf(color.red, color.green, color.blue) - minOf(color.red, color.green, color.blue)
+        val tint = if (chroma < 0.04f) neutralTitaniumTint else coolTint
+        val rim = lerp(color, tint, 0.66f)
+        val edge = lerp(color, tint, 0.82f)
         if (rimLightEntity != 0) {
             val ri = lm.getInstance(rimLightEntity)
             if (ri != 0) lm.setColor(ri, rim.red, rim.green, rim.blue)
@@ -968,6 +1022,7 @@ private class FilamentCockpitRenderer(
         val degY = (rotY * 180.0 / PI).toFloat()
         val degZ = (rotZ * 180.0 / PI).toFloat()
         Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0f, rotLiftY, 0f)
         Matrix.rotateM(modelMatrix, 0, degY, 0f, 1f, 0f)
         Matrix.rotateM(modelMatrix, 0, degX, 1f, 0f, 0f)
         Matrix.rotateM(modelMatrix, 0, degZ, 0f, 0f, 1f)
@@ -1027,7 +1082,7 @@ private class FilamentCockpitRenderer(
                 scheduleFrame()
             }
         } catch (_: Throwable) {
-            destroyed = true
+            destroy()
             onFailure()
         }
     }

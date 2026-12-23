@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +41,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -65,7 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import ru.zifra42.app.core.designsystem.LocalZifraColors
+import ru.zifra42.app.core.designsystem.LiveBreathingDot
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.zifraPressScale
 import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
 import ru.zifra42.app.core.designsystem.PerformanceTier
 import ru.zifra42.app.core.designsystem.ZifraCard
@@ -130,15 +128,8 @@ fun ZifraLessonCard(
     val startLabel = if (lesson.startMinutes > 0) formatClock(lesson.startMinutes) else lesson.timeLabel
     val endLabel = if (lesson.endMinutes > 0) formatClock(lesson.endMinutes) else ""
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val animationsEnabled = LocalZifraAnimationsEnabled.current
     val largeText = LocalDensity.current.fontScale >= 1.4f
     val timeWidth = 60.dp
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && animationsEnabled) 0.985f else 1f,
-        animationSpec = tween(durationMillis = 100),
-        label = "lessonPress",
-    )
     val cardAccentBar = colors.scheduleAccent
 
     Surface(
@@ -146,10 +137,7 @@ fun ZifraLessonCard(
         interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
+            .zifraPressScale(interactionSource, pressedScale = 0.982f)
             .semantics { contentDescription = "${lesson.discipline}, ${lesson.timeLabel}" },
         shape = if (embedded) ZifraShapes.small else ZifraShapes.card,
         color = container,
@@ -478,31 +466,6 @@ private data class Badge(val text: String, val color: Color)
 private fun BadgeView(badge: Badge) {
     val colors = LocalZifraColors.current
     val isLive = badge.text == "Сейчас"
-    val animationsEnabled = LocalZifraAnimationsEnabled.current
-    val perfProfile = LocalZifraPerformanceProfile.current
-    val inspection = LocalInspectionMode.current
-    val dotScale: Float
-    val dotAlpha: Float
-    if (isLive && animationsEnabled && perfProfile.tier != PerformanceTier.LOW_POWER && !inspection) {
-        val infinite = rememberInfiniteTransition(label = "liveBadge")
-        val s by infinite.animateFloat(
-            initialValue = 0.78f,
-            targetValue = 1.18f,
-            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-            label = "liveDotScale",
-        )
-        val a by infinite.animateFloat(
-            initialValue = 0.55f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-            label = "liveDotAlpha",
-        )
-        dotScale = s
-        dotAlpha = a
-    } else {
-        dotScale = 1f
-        dotAlpha = 1f
-    }
     Row(
         modifier = Modifier
             .clip(ZifraShapes.tiny)
@@ -515,20 +478,10 @@ private fun BadgeView(badge: Badge) {
             )
             .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (isLive) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .graphicsLayer {
-                        scaleX = dotScale
-                        scaleY = dotScale
-                        alpha = dotAlpha
-                    }
-                    .clip(CircleShape)
-                    .background(badge.color),
-            )
+            LiveBreathingDot(color = badge.color, size = 5.5.dp)
         }
         Text(
             text = badge.text,
@@ -581,6 +534,12 @@ private fun LessonProgressBar(
             }
         }
     }
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.floatValue.coerceIn(0.02f, 1f),
+        animationSpec = tween(durationMillis = if (animationsEnabled) 320 else 0, easing = ru.zifra42.app.core.designsystem.ZifraMotion.standardEase),
+        label = "lessonProgressSmooth",
+    )
     val trackColor = colors.surfaceSelected
     val accentStart = colors.scheduleAccent.copy(alpha = 0.72f)
     val accentEnd = colors.scheduleAccent
@@ -593,7 +552,7 @@ private fun LessonProgressBar(
                 val fillBrush = Brush.horizontalGradient(colors = listOf(accentStart, accentEnd))
                 onDrawBehind {
                     drawRoundRect(color = trackColor, size = size, cornerRadius = radius)
-                    val w = size.width * progress.floatValue.coerceIn(0.02f, 1f)
+                    val w = size.width * animatedProgress
                     drawRoundRect(brush = fillBrush, size = Size(w, size.height), cornerRadius = radius)
                 }
             },

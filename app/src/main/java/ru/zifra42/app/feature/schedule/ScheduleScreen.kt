@@ -15,11 +15,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -115,6 +117,10 @@ import ru.zifra42.app.core.data.userMessage
 import ru.zifra42.app.core.calendar.ScheduleIcs
 import ru.zifra42.app.core.datastore.LessonNotesStore
 import ru.zifra42.app.core.datastore.lessonNoteKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBrandLogo
@@ -251,60 +257,69 @@ fun ScheduleRoute(
         ScheduleViewMode.DAY -> state.day
         ScheduleViewMode.WEEK -> state.week?.days?.firstOrNull { it.date == state.selectedDate }
     }
-    val callbacks = ScheduleCallbacks(
-        onGroupClick = { sheet = ScheduleSheet.GROUPS },
-        onCalendarClick = { sheet = ScheduleSheet.CALENDAR },
-        onShareDay = {
-            currentDay?.let { shareText(context, dayShareText(it), "Поделиться расписанием") }
-        },
-        onDateSelected = {
-            viewModel.selectDate(it)
-            sheet = null
-        },
-        onPreviousDay = viewModel::previousDay,
-        onNextDay = viewModel::nextDay,
-        onToday = viewModel::today,
-        onModeChange = viewModel::setViewMode,
-        onRefresh = viewModel::refresh,
-        onLessonClick = { lesson, date ->
-            selectedLessonKey = lesson.key
-            selectedLessonDate = date
-            sheet = ScheduleSheet.LESSON
-        },
-        onShowWeek = { viewModel.setViewMode(ScheduleViewMode.WEEK) },
-        onBellsClick = { sheet = ScheduleSheet.BELLS },
-        onOpenAuth = onOpenAuth,
-    )
+    val latestCurrentDay by rememberUpdatedState(currentDay)
+    val callbacks = remember(viewModel, context, onOpenAuth) {
+        ScheduleCallbacks(
+            onGroupClick = { sheet = ScheduleSheet.GROUPS },
+            onCalendarClick = { sheet = ScheduleSheet.CALENDAR },
+            onShareDay = {
+                latestCurrentDay?.let { shareText(context, dayShareText(it), "Поделиться расписанием") }
+            },
+            onDateSelected = {
+                viewModel.selectDate(it)
+                sheet = null
+            },
+            onPreviousDay = viewModel::previousDay,
+            onNextDay = viewModel::nextDay,
+            onToday = viewModel::today,
+            onModeChange = viewModel::setViewMode,
+            onRefresh = viewModel::refresh,
+            onLessonClick = { lesson, date ->
+                selectedLessonKey = lesson.key
+                selectedLessonDate = date
+                sheet = ScheduleSheet.LESSON
+            },
+            onShowWeek = { viewModel.setViewMode(ScheduleViewMode.WEEK) },
+            onBellsClick = { sheet = ScheduleSheet.BELLS },
+            onOpenAuth = onOpenAuth,
+        )
+    }
 
-    // Автонапоминания на весь загруженный день и живое уведомление текущей пары.
+    // Автонапоминания на весь загруженный день и живое уведомление текущей пары с минутным тиком.
     LaunchedEffect(state.day, autoDayReminders, notificationsEnabled, reminderLeadMinutes) {
         val loadedDay = state.day ?: return@LaunchedEffect
         if (notificationsEnabled && autoDayReminders && loadedDay.date == CollegeTime.now().toLocalDate()) {
             reminderScheduler.scheduleDay(loadedDay, reminderLeadMinutes)
         }
     }
-    LaunchedEffect(state.day, liveLessonNotification) {
+    LaunchedEffect(state.day, state.group, liveLessonNotification) {
         if (!liveLessonNotification) {
             OngoingLessonNotifier.cancel(context)
             return@LaunchedEffect
         }
         val today = CollegeTime.now().toLocalDate()
-        val minute = currentCollegeMinute()
-        val activeLesson = state.day?.takeIf { it.date == today }?.lessons?.firstOrNull {
-            !it.isCancelled && it.startMinutes > 0 && minute in it.startMinutes until it.endMinutes
-        }
-        if (activeLesson != null) {
-            val total = (activeLesson.endMinutes - activeLesson.startMinutes).coerceAtLeast(1)
-            val pct = ((minute - activeLesson.startMinutes) * 100 / total).coerceIn(0, 100)
-            OngoingLessonNotifier.show(
-                context = context,
-                group = state.group,
-                lesson = activeLesson,
-                progressPercent = pct,
-                minutesLeft = (activeLesson.endMinutes - minute).coerceAtLeast(0),
-            )
-        } else {
-            OngoingLessonNotifier.cancel(context)
+        val todaySchedule = state.day?.takeIf { it.date == today } ?: return@LaunchedEffect
+        while (true) {
+            val minute = currentCollegeMinute()
+            val activeLesson = todaySchedule.lessons.firstOrNull {
+                !it.isCancelled && it.startMinutes > 0 && minute in it.startMinutes until it.endMinutes
+            }
+            if (activeLesson != null) {
+                val total = (activeLesson.endMinutes - activeLesson.startMinutes).coerceAtLeast(1)
+                val pct = ((minute - activeLesson.startMinutes) * 100 / total).coerceIn(0, 100)
+                OngoingLessonNotifier.show(
+                    context = context,
+                    group = state.group,
+                    lesson = activeLesson,
+                    progressPercent = pct,
+                    minutesLeft = (activeLesson.endMinutes - minute).coerceAtLeast(0),
+                )
+                val secs = CollegeTime.now().second
+                delay(((60 - secs).coerceAtLeast(1)) * 1000L)
+            } else {
+                OngoingLessonNotifier.cancel(context)
+                break
+            }
         }
     }
 
@@ -338,10 +353,12 @@ fun ScheduleRoute(
                 onDismiss = { sheet = null },
                 onExportIcs = if (canExport) {
                     {
-                        val message = shareScheduleIcs(context, exportDays)
                         sheet = null
-                        if (message != null) {
-                            scope.launch { snackbarHostState.showSnackbar(message) }
+                        scope.launch {
+                            val message = shareScheduleIcs(context, exportDays)
+                            if (message != null) {
+                                snackbarHostState.showSnackbar(message)
+                            }
                         }
                     }
                 } else {
@@ -522,14 +539,16 @@ fun ScheduleScreenContent(
                                 latestCallbacks.onNextDay()
                         }
                     }
-                    scope.launch {
-                        if (latestAnimationsEnabled) {
-                            swipeOffsetX.animateTo(
-                                0f,
-                                spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
-                            )
-                        } else {
-                            swipeOffsetX.snapTo(0f)
+                    if (lockedHorizontal || swipeOffsetX.value != 0f) {
+                        scope.launch {
+                            if (latestAnimationsEnabled) {
+                                swipeOffsetX.animateTo(
+                                    0f,
+                                    spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
+                                )
+                            } else {
+                                swipeOffsetX.snapTo(0f)
+                            }
                         }
                     }
                 }
@@ -616,10 +635,16 @@ private fun SwipeDayPeekIndicator(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
     val visible by remember { derivedStateOf { kotlin.math.abs(offsetProvider()) / 64f > 0.08f } }
     if (!visible) return
     val goingPrev by remember { derivedStateOf { offsetProvider() > 0f } }
     val committed by remember { derivedStateOf { (kotlin.math.abs(offsetProvider()) / 64f).coerceIn(0f, 1f) >= 0.85f } }
+    val commitPop by animateFloatAsState(
+        targetValue = if (committed && animationsEnabled) 1.12f else 1f,
+        animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
+        label = "swipeCommitPop",
+    )
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -628,8 +653,9 @@ private fun SwipeDayPeekIndicator(
                 .graphicsLayer {
                     val progress = (kotlin.math.abs(offsetProvider()) / 64f).coerceIn(0f, 1f)
                     alpha = progress
-                    scaleX = 0.78f + 0.22f * progress
-                    scaleY = 0.78f + 0.22f * progress
+                    val s = (0.78f + 0.22f * progress) * commitPop
+                    scaleX = s
+                    scaleY = s
                 }
                 .size(40.dp)
                 .clip(CircleShape)
@@ -798,23 +824,56 @@ fun WeekCalendar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
     val fullWeek = CollegeTime.calendarWeek(selectedDate)
     val today = CollegeTime.now().toLocalDate()
     val startIdx = if (fullWeek.indexOf(selectedDate) == 6) 1 else 0
     val days = fullWeek.subList(startIdx, (startIdx + 6).coerceAtMost(fullWeek.size))
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        days.forEach { date ->
-            WeekDayCell(
-                date = date,
-                selected = date == selectedDate,
-                isToday = date == today,
-                colors = colors,
-                onClick = { if (date != selectedDate) onDateSelected(date) },
-                modifier = Modifier.weight(1f),
+    val selectedIdx = days.indexOf(selectedDate).coerceAtLeast(0)
+    val slidePos by animateFloatAsState(
+        targetValue = selectedIdx.toFloat(),
+        animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
+        label = "weekStripPill",
+    )
+    val gap = 4.dp
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val count = days.size.coerceAtLeast(1)
+        val cellWidth = (maxWidth - gap * (count - 1)) / count
+        Box(
+            modifier = Modifier
+                .width(cellWidth)
+                .height(54.dp)
+                .graphicsLayer {
+                    val gapPx = gap.toPx()
+                    translationX = slidePos * (size.width + gapPx)
+                }
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.scheduleAccent.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 6.dp)
+                    .fillMaxWidth(0.54f)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(colors.scheduleAccent),
             )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            days.forEach { date ->
+                WeekDayCell(
+                    date = date,
+                    selected = date == selectedDate,
+                    isToday = date == today,
+                    colors = colors,
+                    onClick = { if (date != selectedDate) onDateSelected(date) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -828,12 +887,10 @@ private fun WeekDayCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val background = if (selected) colors.scheduleAccent.copy(alpha = 0.12f) else Color.Transparent
     Column(
         modifier = modifier
             .heightIn(min = 54.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(background)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -855,16 +912,10 @@ private fun WeekDayCell(
         )
         Box(
             modifier = Modifier
-                .fillMaxWidth(if (selected) 0.54f else 0.24f)
+                .fillMaxWidth(0.24f)
                 .height(3.dp)
                 .clip(CircleShape)
-                .background(
-                    when {
-                        selected -> colors.scheduleAccent
-                        isToday -> colors.textSecondary
-                        else -> Color.Transparent
-                    },
-                ),
+                .background(if (!selected && isToday) colors.textSecondary else Color.Transparent),
         )
     }
 }
@@ -1061,10 +1112,11 @@ private fun LazyListScope.dayContent(
                     fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                 } else {
                     val forward = targetState.date >= initialState.date
-                    val shift: (Int) -> Int = { w -> if (forward) w / 4 else -w / 4 }
-                    val exitShift: (Int) -> Int = { w -> if (forward) -w / 4 else w / 4 }
-                    (slideInHorizontally(tween(240), shift) + fadeIn(tween(200))) togetherWith
-                        (slideOutHorizontally(tween(180), exitShift) + fadeOut(tween(140)))
+                    (slideInHorizontally(ZifraMotion.settle()) { w -> if (forward) w / 5 else -w / 5 } +
+                        scaleIn(ZifraMotion.quick(), initialScale = 0.985f) +
+                        fadeIn(tween(170))) togetherWith
+                        (slideOutHorizontally(tween(130)) { w -> if (forward) -w / 6 else w / 6 } +
+                            fadeOut(tween(110)))
                 }
             },
             label = "dayTimelineTransition",
@@ -1078,7 +1130,7 @@ private fun LazyListScope.dayContent(
             val fold = pastCount in 1 until targetDay.lessons.size
             val chevronRotation by animateFloatAsState(
                 targetValue = if (expanded) 180f else 0f,
-                animationSpec = tween(180),
+                animationSpec = if (animationsEnabled) ZifraMotion.settle() else snap(),
                 label = "pastChevron",
             )
             Column(
@@ -1347,19 +1399,24 @@ private fun lessonShareText(lesson: Lesson): String = buildString {
 }
 
 private fun shareText(context: Context, text: String, title: String) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text)
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, title))
     }
-    context.startActivity(Intent.createChooser(intent, title))
 }
 
 /** Возвращает текст ошибки для snackbar или null после открытия Sharesheet. */
-private fun shareScheduleIcs(context: Context, days: List<ScheduleDay>): String? {
+private suspend fun shareScheduleIcs(context: Context, days: List<ScheduleDay>): String? {
     return try {
-        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(exportDir, "zifra-${days.first().date}-${days.last().date}.ics")
-        file.writeText(ScheduleIcs.build(days), Charsets.UTF_8)
+        val file = withContext(Dispatchers.IO) {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val out = File(exportDir, "zifra-${days.first().date}-${days.last().date}.ics")
+            out.writeText(ScheduleIcs.build(days), Charsets.UTF_8)
+            out
+        }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = ScheduleIcs.MIME_TYPE

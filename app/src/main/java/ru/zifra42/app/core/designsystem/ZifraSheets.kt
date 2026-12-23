@@ -16,7 +16,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
 /**
@@ -57,6 +61,22 @@ fun ZifraBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .drawWithCache {
+                    val topRim = if (colors.isLight) colors.border else Color.White.copy(alpha = 0.14f)
+                    val rimBrush = Brush.verticalGradient(
+                        colors = listOf(topRim, Color.Transparent),
+                        endY = 42.dp.toPx(),
+                    )
+                    val stroke = Stroke(width = 1.dp.toPx())
+                    val radius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+                    onDrawBehind {
+                        drawRoundRect(
+                            brush = rimBrush,
+                            cornerRadius = radius,
+                            style = stroke,
+                        )
+                    }
+                }
                 .imePadding()
                 .navigationBarsPadding()
                 .padding(start = ZifraSpacing.xl, end = ZifraSpacing.xl, bottom = ZifraSpacing.xl),

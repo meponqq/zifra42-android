@@ -1,5 +1,13 @@
 package ru.zifra42.app.feature.schedule
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,6 +57,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ru.zifra42.app.core.designsystem.LiveBreathingDot
+import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
 import ru.zifra42.app.core.designsystem.ZifraButton
@@ -57,6 +67,7 @@ import ru.zifra42.app.core.designsystem.ZifraCalendar
 import ru.zifra42.app.core.designsystem.ZifraIconButton
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraListItem
+import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
@@ -620,178 +631,187 @@ fun BellsSheet(
         HorizontalDivider(color = colors.divider)
         Spacer(Modifier.height(4.dp))
 
+        val animationsEnabled = LocalZifraAnimationsEnabled.current
+        val chevronRotation by animateFloatAsState(
+            targetValue = if (expanded) 180f else 0f,
+            animationSpec = if (animationsEnabled) ZifraMotion.settle() else snap(),
+            label = "bellsExpandChevron",
+        )
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .animateContentSize(animationSpec = if (animationsEnabled) ZifraMotion.settle() else snap()),
         ) {
-            rows.forEachIndexed { index, row ->
-                val isLive = isToday && nowMinutes in row.startMinutes until row.endMinutes
-                val nextRow = rows.getOrNull(index + 1)
-                val gap = if (nextRow != null) nextRow.startMinutes - row.endMinutes else 0
-                val rowBg = if (isLive) colors.scheduleAccent.copy(alpha = 0.09f) else Color.Transparent
+            AnimatedContent(
+                targetState = Pair(personal, rows),
+                transitionSpec = {
+                    if (!animationsEnabled) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    else fadeIn(tween(180)) togetherWith fadeOut(tween(110))
+                },
+                label = "bellsRowsTransition",
+            ) { (isPersonal, currentRows) ->
+                Column {
+                    currentRows.forEachIndexed { index, row ->
+                        val isLive = isToday && nowMinutes in row.startMinutes until row.endMinutes
+                        val nextRow = currentRows.getOrNull(index + 1)
+                        val gap = if (nextRow != null) nextRow.startMinutes - row.endMinutes else 0
+                        val rowBg = if (isLive) colors.scheduleAccent.copy(alpha = 0.09f) else Color.Transparent
 
-                if (personal) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(rowBg)
-                            .padding(horizontal = 6.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(modifier = Modifier.width(54.dp)) {
-                            Text(
-                                text = formatClock(row.startMinutes),
-                                style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium).copy(
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = colors.textPrimary,
-                            )
-                            Text(
-                                text = formatClock(row.endMinutes),
-                                style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall).copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = colors.textSecondary,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (isPersonal) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(rowBg)
+                                    .padding(horizontal = 6.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    text = "${row.pair}-я пара",
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = colors.textSecondary,
-                                )
-                                if (isLive) {
+                                Column(modifier = Modifier.width(54.dp)) {
+                                    Text(
+                                        text = formatClock(row.startMinutes),
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium).copy(
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = colors.textPrimary,
+                                    )
+                                    Text(
+                                        text = formatClock(row.endMinutes),
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall).copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(colors.scheduleAccent),
-                                        )
                                         Text(
-                                            text = "Сейчас",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 12.sp,
+                                            text = "${row.pair}-я пара",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = colors.textSecondary,
+                                        )
+                                        if (isLive) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                LiveBreathingDot(color = colors.scheduleAccent, size = 5.5.dp)
+                                                Text(
+                                                    text = "Сейчас",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    ),
+                                                    color = colors.scheduleAccent,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    row.subjects.forEach { subject ->
+                                        Text(
+                                            text = bellSubjectMeta(subject, subgroup),
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = 14.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                             ),
-                                            color = colors.scheduleAccent,
+                                            color = colors.textPrimary,
                                         )
                                     }
                                 }
                             }
-                            row.subjects.forEach { subject ->
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(rowBg)
+                                    .padding(horizontal = 6.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "${row.pair}-я пара",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isLive) FontWeight.SemiBold else FontWeight.Medium,
+                                        ),
+                                        color = if (isLive) colors.textPrimary else colors.textSecondary,
+                                    )
+                                    if (isLive) {
+                                        LiveBreathingDot(color = colors.scheduleAccent, size = 5.5.dp)
+                                    }
+                                }
                                 Text(
-                                    text = bellSubjectMeta(subject, subgroup),
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 14.sp,
+                                    text = "${formatClock(row.startMinutes)} - ${formatClock(row.endMinutes)}",
+                                    style = ZifraTypography.tabular(MaterialTheme.typography.bodyMedium).copy(
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     ),
-                                    color = colors.textPrimary,
+                                    color = if (isLive) colors.scheduleAccent else colors.textPrimary,
                                 )
                             }
                         }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(rowBg)
-                            .padding(horizontal = 6.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "${row.pair}-я пара",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 14.sp,
-                                    fontWeight = if (isLive) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = if (isLive) colors.textPrimary else colors.textSecondary,
-                            )
-                            if (isLive) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.scheduleAccent),
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${formatClock(row.startMinutes)} - ${formatClock(row.endMinutes)}",
-                            style = ZifraTypography.tabular(MaterialTheme.typography.bodyMedium).copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = if (isLive) colors.scheduleAccent else colors.textPrimary,
-                        )
-                    }
-                }
 
-                if (gap > 0) {
-                    val isBig = gap >= 30
-                    val breakLabel = if (isBig) "Большая перемена" else "Перемена"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = if (isBig) 5.dp else 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (isBig) {
-                            Icon(
-                                imageVector = ZifraIcons.Coffee,
-                                contentDescription = null,
-                                tint = colors.scheduleAccent,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "$breakLabel · ${durationLabel(gap)}",
-                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = colors.scheduleAccent,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = "${formatClock(row.endMinutes)} - ${formatClock(nextRow!!.startMinutes)}",
-                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = colors.scheduleAccent,
-                            )
-                        } else {
-                            Box(
+                        if (gap > 0) {
+                            val isBig = gap >= 30
+                            val breakLabel = if (isBig) "Большая перемена" else "Перемена"
+                            Row(
                                 modifier = Modifier
-                                    .then(if (personal) Modifier.width(58.dp) else Modifier.weight(1f))
-                                    .height(1.dp)
-                                    .background(colors.divider),
-                            )
-                            Text(
-                                text = "$breakLabel · ${durationLabel(gap)}",
-                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 12.sp),
-                                color = colors.textSecondary,
-                            )
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = if (isBig) 5.dp else 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (isBig) {
+                                    Icon(
+                                        imageVector = ZifraIcons.Coffee,
+                                        contentDescription = null,
+                                        tint = colors.scheduleAccent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "$breakLabel · ${durationLabel(gap)}",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        color = colors.scheduleAccent,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "${formatClock(row.endMinutes)} - ${formatClock(nextRow!!.startMinutes)}",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = colors.scheduleAccent,
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .then(if (isPersonal) Modifier.width(58.dp) else Modifier.weight(1f))
+                                            .height(1.dp)
+                                            .background(colors.divider),
+                                    )
+                                    Text(
+                                        text = "$breakLabel · ${durationLabel(gap)}",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 12.sp),
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -824,7 +844,7 @@ fun BellsSheet(
                             tint = colors.textSecondary,
                             modifier = Modifier
                                 .size(18.dp)
-                                .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                                .graphicsLayer { rotationZ = chevronRotation },
                         )
                     }
                 }

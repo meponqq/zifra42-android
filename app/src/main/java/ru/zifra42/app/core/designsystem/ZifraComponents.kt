@@ -1,19 +1,19 @@
 package ru.zifra42.app.core.designsystem
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -66,12 +66,14 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -86,6 +88,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import ru.zifra42.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -250,18 +256,30 @@ fun ZifraBottomNavigation(
                     .padding(ZifraSpacing.xs),
             ) {
                 val itemWidth = maxWidth / items.size
-                val indicatorOffset by animateDpAsState(
-                    targetValue = itemWidth * selectedIndex,
-                    animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
-                    label = "dock-indicator",
+                val indicatorPos = animateFloatAsState(
+                    targetValue = selectedIndex.toFloat(),
+                    animationSpec = if (animationsEnabled) {
+                        spring(dampingRatio = 0.74f, stiffness = 420f)
+                    } else {
+                        snap()
+                    },
+                    label = "dock-indicator-pos",
                 )
+                val pillBorder = if (colors.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                         .width(itemWidth)
                         .height(ZifraSpacing.floatingDockHeight)
+                        .graphicsLayer {
+                            val pos = indicatorPos.value
+                            val flight = kotlin.math.abs(selectedIndex - pos).coerceIn(0f, 1f)
+                            translationX = pos * size.width
+                            scaleX = 1f + flight * 0.08f
+                            scaleY = 1f - flight * 0.04f
+                        }
                         .clip(RoundedCornerShape(18.dp))
-                        .background(indicatorFill),
+                        .background(indicatorFill)
+                        .border(1.dp, pillBorder, RoundedCornerShape(18.dp)),
                 )
                 Row(
                     modifier = Modifier
@@ -471,6 +489,86 @@ fun ZifraAdaptiveScaffold(
     }
 }
 
+/** Unified compositor-only tactile press scale (Emil Kowalski / One UI feel). */
+@Composable
+fun Modifier.zifraPressScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.97f,
+    enabled: Boolean = true,
+): Modifier {
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(pressed, animationsEnabled, enabled) {
+        if (!animationsEnabled || !enabled) {
+            scale.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (pressed) {
+            scale.animateTo(
+                targetValue = pressedScale,
+                animationSpec = tween(durationMillis = 90, easing = ZifraMotion.standardEase),
+            )
+        } else {
+            scale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+            )
+        }
+    }
+    return graphicsLayer {
+        val s = scale.value
+        scaleX = s
+        scaleY = s
+    }
+}
+
+/** Calm lifecycle-safe breathing dot that pauses in ON_STOP and under LOW_POWER. */
+@Composable
+fun LiveBreathingDot(
+    color: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 6.dp,
+) {
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val perfProfile = LocalZifraPerformanceProfile.current
+    val inspection = LocalInspectionMode.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val phase = remember { Animatable(0f) }
+
+    val shouldAnimate = animationsEnabled && perfProfile.tier != PerformanceTier.LOW_POWER && !inspection
+    LaunchedEffect(shouldAnimate, lifecycleOwner) {
+        if (!shouldAnimate) {
+            phase.snapTo(0f)
+            return@LaunchedEffect
+        }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                phase.snapTo(0f)
+                phase.animateTo(1f, animationSpec = tween(durationMillis = 1600, easing = ZifraMotion.standardEase))
+                delay(400L)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(size * 2.1f)
+            .drawWithCache {
+                val coreR = size.toPx() * 0.5f
+                onDrawBehind {
+                    val t = phase.value
+                    if (shouldAnimate && t > 0f && t < 1f) {
+                        val haloR = coreR * (1f + 1.1f * t)
+                        drawCircle(color = color.copy(alpha = (1f - t) * 0.34f), radius = haloR)
+                    }
+                    val coreScale = if (shouldAnimate) 1f + 0.10f * kotlin.math.sin(t * Math.PI).toFloat() else 1f
+                    drawCircle(color = color, radius = coreR * coreScale)
+                }
+            },
+    )
+}
+
 /** Минимальный размер интерактивной области - 48dp. */
 @Composable
 fun ZifraIconButton(
@@ -483,11 +581,15 @@ fun ZifraIconButton(
     enabled: Boolean = true,
 ) {
     val colors = LocalZifraColors.current
+    val interaction = remember { MutableInteractionSource() }
     if (filled) {
         Surface(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.size(ZifraSpacing.touchTarget),
+            interactionSource = interaction,
+            modifier = modifier
+                .size(ZifraSpacing.touchTarget)
+                .zifraPressScale(interaction, pressedScale = 0.92f, enabled = enabled),
             shape = CircleShape,
             color = colors.surfaceElevated,
             contentColor = tint,
@@ -501,7 +603,10 @@ fun ZifraIconButton(
         IconButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.size(ZifraSpacing.touchTarget),
+            interactionSource = interaction,
+            modifier = modifier
+                .size(ZifraSpacing.touchTarget)
+                .zifraPressScale(interaction, pressedScale = 0.92f, enabled = enabled),
         ) {
             Icon(
                 imageVector = icon,
@@ -543,11 +648,14 @@ fun ZifraButton(
         }
         Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+    val pressModifier = modifier
+        .heightIn(min = ZifraSpacing.touchTarget)
+        .zifraPressScale(interaction, pressedScale = 0.97f, enabled = enabled && !loading)
     when (style) {
         ZifraButtonStyle.PRIMARY -> Button(
             onClick = onClick,
             enabled = enabled && !loading,
-            modifier = modifier.heightIn(min = ZifraSpacing.touchTarget),
+            modifier = pressModifier,
             shape = shape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = colors.accent,
@@ -562,7 +670,7 @@ fun ZifraButton(
         ZifraButtonStyle.SECONDARY -> OutlinedButton(
             onClick = onClick,
             enabled = enabled && !loading,
-            modifier = modifier.heightIn(min = ZifraSpacing.touchTarget),
+            modifier = pressModifier,
             shape = shape,
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = colors.surfaceElevated,
@@ -578,7 +686,7 @@ fun ZifraButton(
         ZifraButtonStyle.GHOST -> TextButton(
             onClick = onClick,
             enabled = enabled && !loading,
-            modifier = modifier.heightIn(min = ZifraSpacing.touchTarget),
+            modifier = pressModifier,
             shape = shape,
             colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
             contentPadding = padding,
@@ -639,6 +747,7 @@ fun <T> ZifraSegmentedControl(
     label: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    continuousPositionProvider: (() -> Float)? = null,
 ) {
     val colors = LocalZifraColors.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
@@ -706,21 +815,14 @@ fun <T> ZifraSegmentedControl(
         Box(
             modifier = Modifier
                 .width(segmentWidth)
-                .heightIn(min = 38.dp)
-                .matchParentSize()
+                .height(40.dp)
                 .graphicsLayer {
-                    val slotPx = size.width / options.size
-                    translationX = slidePos * slotPx
-                },
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(segmentWidth)
-                    .clip(ZifraShapes.control)
-                    .background(thumbColor),
-            )
-        }
+                    val pos = continuousPositionProvider?.invoke() ?: slidePos
+                    translationX = pos * size.width
+                }
+                .clip(ZifraShapes.control)
+                .background(thumbColor),
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -890,8 +992,17 @@ fun ZifraListItem(
     enabled: Boolean = true,
 ) {
     val colors = LocalZifraColors.current
+    val interaction = remember { MutableInteractionSource() }
     val clickableModifier = if (onClick != null) {
-        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier
+            .zifraPressScale(interaction, pressedScale = 0.988f, enabled = enabled)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
     } else {
         Modifier
     }
@@ -1059,20 +1170,24 @@ fun ZifraSkeleton(
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     val perfProfile = LocalZifraPerformanceProfile.current
     val inspection = LocalInspectionMode.current
-    val shimmerAlpha = if (animationsEnabled && perfProfile.tier != PerformanceTier.LOW_POWER && !inspection) {
-        val infinite = rememberInfiniteTransition(label = "skeletonShimmer")
-        infinite.animateFloat(
-            initialValue = 0.55f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-            label = "skeletonAlpha",
-        )
-    } else {
-        null
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val shimmerAlpha = remember { Animatable(0.85f) }
+    val shouldAnimate = animationsEnabled && perfProfile.tier != PerformanceTier.LOW_POWER && !inspection
+    LaunchedEffect(shouldAnimate, lifecycleOwner) {
+        if (!shouldAnimate) {
+            shimmerAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                shimmerAlpha.animateTo(0.55f, tween(durationMillis = 850, easing = ZifraMotion.standardEase))
+                shimmerAlpha.animateTo(1.0f, tween(durationMillis = 850, easing = ZifraMotion.standardEase))
+            }
+        }
     }
     Box(
         modifier = modifier
-            .graphicsLayer { alpha = shimmerAlpha?.value ?: 1f }
+            .graphicsLayer { alpha = shimmerAlpha.value }
             .clip(shape)
             .background(colors.surfaceElevated),
     )
