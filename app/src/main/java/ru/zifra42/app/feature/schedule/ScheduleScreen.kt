@@ -12,6 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -145,6 +147,7 @@ import ru.zifra42.app.core.designsystem.ZifraToolbarButton
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.designsystem.zifraPressScale
+import ru.zifra42.app.feature.tour.tourTarget
 import ru.zifra42.app.core.model.AcademicStatus
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.CollegeTime
@@ -710,6 +713,7 @@ fun ScheduleScreenContent(
                             WeekCalendar(
                                 selectedDate = state.selectedDate,
                                 onDateSelected = callbacks.onDateSelected,
+                                modifier = Modifier.tourTarget("tour_schedule"),
                             )
                         }
                         item(key = "summary", contentType = "summary") {
@@ -961,6 +965,7 @@ private fun TopBrandRow(
             contentDescription = "Расписание звонков",
             onClick = onBellsClick,
             tint = colors.textSecondary,
+            modifier = Modifier.tourTarget("tour_bells"),
         )
         if (state.day != null || state.week != null) {
             ZifraToolbarButton(
@@ -1351,8 +1356,16 @@ private fun LazyListScope.dayContent(
                 if (fold) {
                     AnimatedVisibility(
                         visible = expanded,
-                        enter = fadeIn(tween(if (animationsEnabled) 180 else 0)) + expandVertically(tween(if (animationsEnabled) 220 else 0)),
-                        exit = fadeOut(tween(if (animationsEnabled) 120 else 0)) + shrinkVertically(tween(if (animationsEnabled) 180 else 0)),
+                        enter = if (animationsEnabled) {
+                            fadeIn(tween(180)) + expandVertically(tween(220))
+                        } else {
+                            EnterTransition.None
+                        },
+                        exit = if (animationsEnabled) {
+                            fadeOut(tween(120)) + shrinkVertically(tween(180))
+                        } else {
+                            ExitTransition.None
+                        },
                     ) {
                         Column(modifier = Modifier.padding(top = 2.dp)) {
                             ScheduleTimeline(
@@ -1699,8 +1712,16 @@ private fun ScheduleChangesBanner(
             if (changed.size > 1) {
                 AnimatedVisibility(
                     visible = expanded,
-                    enter = fadeIn(tween(if (animationsEnabled) 160 else 0)) + expandVertically(tween(if (animationsEnabled) 200 else 0)),
-                    exit = fadeOut(tween(if (animationsEnabled) 120 else 0)) + shrinkVertically(tween(if (animationsEnabled) 160 else 0)),
+                    enter = if (animationsEnabled) {
+                        fadeIn(tween(160)) + expandVertically(tween(200))
+                    } else {
+                        EnterTransition.None
+                    },
+                    exit = if (animationsEnabled) {
+                        fadeOut(tween(120)) + shrinkVertically(tween(160))
+                    } else {
+                        ExitTransition.None
+                    },
                 ) {
                     Column(
                         modifier = Modifier

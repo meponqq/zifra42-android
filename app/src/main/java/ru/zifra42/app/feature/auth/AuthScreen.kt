@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -13,6 +15,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +88,7 @@ import ru.zifra42.app.core.auth.AuthRepository
 import ru.zifra42.app.core.auth.AuthResult
 import ru.zifra42.app.core.auth.fixRussianLayout
 import ru.zifra42.app.core.auth.hasCyrillic
+import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBrandLogo
 import ru.zifra42.app.core.designsystem.ZifraButton
@@ -102,6 +106,8 @@ fun AuthRoute(
     onAuthenticated: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    mandatory: Boolean = false,
+    onReplayOnboarding: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -132,6 +138,8 @@ fun AuthRoute(
         errorMessage = errorMessage,
         infoMessage = infoMessage,
         modifier = modifier,
+        mandatory = mandatory,
+        onReplayOnboarding = onReplayOnboarding,
         onClose = {
             lastTelegramUri = null
             scope.launch { authRepository.cancelTelegramWaitAndClear() }
@@ -198,6 +206,8 @@ fun AuthScreen(
     errorMessage: String?,
     infoMessage: String?,
     modifier: Modifier = Modifier,
+    mandatory: Boolean = false,
+    onReplayOnboarding: (() -> Unit)? = null,
     onClose: () -> Unit = {},
     onTelegramLogin: () -> Unit = {},
     onCancelTelegramWait: () -> Unit = {},
@@ -206,6 +216,7 @@ fun AuthScreen(
     onClearMessage: () -> Unit = {},
 ) {
     val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
     val focusManager = LocalFocusManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -279,12 +290,41 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = ZifraSpacing.sm),
                 horizontalArrangement = Arrangement.End,
             ) {
-                ZifraIconButton(
-                    icon = ZifraIcons.Close,
-                    contentDescription = "Закрыть экран входа",
-                    onClick = onClose,
-                    tint = colors.textSecondary,
-                )
+                if (mandatory) {
+                    if (onReplayOnboarding != null) {
+                        Surface(
+                            onClick = onReplayOnboarding,
+                            shape = ZifraShapes.full,
+                            color = colors.surfaceElevated,
+                            border = BorderStroke(1.dp, colors.border),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = ZifraIcons.Sparkle,
+                                    contentDescription = null,
+                                    tint = colors.scheduleAccent,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "Знакомство",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textPrimary,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    ZifraIconButton(
+                        icon = ZifraIcons.Close,
+                        contentDescription = "Закрыть экран входа",
+                        onClick = onClose,
+                        tint = colors.textSecondary,
+                    )
+                }
             }
 
             Spacer(Modifier.height(ZifraSpacing.sm))
@@ -304,6 +344,27 @@ fun AuthScreen(
                 color = colors.textSecondary,
                 textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(ZifraSpacing.md))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf("Расписание", "ЭИОС", "Пуши").forEach { tag ->
+                    Box(
+                        modifier = Modifier
+                            .clip(ZifraShapes.full)
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.border, ZifraShapes.full)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(ZifraSpacing.xxl))
 
@@ -370,7 +431,11 @@ fun AuthScreen(
                 }
             }
 
-            AnimatedVisibility(visible = waitingForTelegram) {
+            AnimatedVisibility(
+                visible = waitingForTelegram,
+                enter = if (animationsEnabled) fadeIn(tween(160)) + expandVertically(tween(180)) else EnterTransition.None,
+                exit = if (animationsEnabled) fadeOut(tween(120)) + shrinkVertically(tween(160)) else ExitTransition.None,
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = ZifraSpacing.sm),
                     horizontalArrangement = Arrangement.End,
@@ -479,8 +544,8 @@ fun AuthScreen(
 
             AnimatedVisibility(
                 visible = errorMessage != null,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
+                enter = if (animationsEnabled) fadeIn(tween(180)) + expandVertically(tween(200)) else EnterTransition.None,
+                exit = if (animationsEnabled) fadeOut(tween(120)) + shrinkVertically(tween(160)) else ExitTransition.None,
             ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = ZifraSpacing.md),
@@ -505,8 +570,8 @@ fun AuthScreen(
 
             AnimatedVisibility(
                 visible = infoMessage != null,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
+                enter = if (animationsEnabled) fadeIn(tween(180)) + expandVertically(tween(200)) else EnterTransition.None,
+                exit = if (animationsEnabled) fadeOut(tween(120)) + shrinkVertically(tween(160)) else ExitTransition.None,
             ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = ZifraSpacing.md),

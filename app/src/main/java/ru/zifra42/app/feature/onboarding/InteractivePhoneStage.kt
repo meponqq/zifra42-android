@@ -10,6 +10,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -229,12 +230,12 @@ fun InteractivePhoneStage(
     var spinJob by remember { mutableStateOf<Job?>(null) }
     val holdScale = animateFloatAsState(
         targetValue = if (isHolding && animationsEnabled) 0.976f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium) else snap(),
         label = "phoneHoldScale",
     )
     val holdLiftY = animateFloatAsState(
         targetValue = if (isHolding && animationsEnabled) 0.032f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium) else snap(),
         label = "phoneHoldLift",
     )
 

@@ -28,10 +28,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -91,11 +94,19 @@ import ru.zifra42.app.feature.schedule.GroupPickerSheet
 import ru.zifra42.app.feature.schedule.ScheduleRoute
 import ru.zifra42.app.feature.schedule.ScheduleViewModel
 import ru.zifra42.app.feature.schedule.ScheduleViewMode
+import ru.zifra42.app.feature.tour.LocalTourRegistry
+import ru.zifra42.app.feature.tour.TourOverlay
 import ru.zifra42.app.ui.navigation.EiosRoute
 import ru.zifra42.app.ui.navigation.GalleryRoute
 import ru.zifra42.app.ui.navigation.HomeRoute
 import ru.zifra42.app.ui.navigation.ProfileRoute
 import ru.zifra42.app.ui.navigation.tabKey
+
+private enum class RootGate {
+    ONBOARDING,
+    AUTH_GATE,
+    MAIN,
+}
 
 private val navigationItems = listOf(
     ZifraNavItem("home", "Главная", ZifraIcons.Home),
@@ -128,8 +139,11 @@ fun ZifraApp(
     val loadedSettings by container.settingsStore.settings.collectAsStateWithLifecycle(initialValue = null)
     val session by container.authRepository.session.collectAsStateWithLifecycle()
     var showAuth by rememberSaveable { mutableStateOf(false) }
+    var sessionRestored by remember { mutableStateOf(false) }
+    var manualTourOpen by rememberSaveable { mutableStateOf(false) }
     var unlockedThisSession by rememberSaveable { mutableStateOf(false) }
     var backgroundedAtMs by rememberSaveable { mutableLongStateOf(0L) }
+    val tourRegistry = remember { mutableStateMapOf<String, Rect>() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -152,6 +166,7 @@ fun ZifraApp(
 
     LaunchedEffect(container) {
         container.authRepository.restoreSession()
+        sessionRestored = true
     }
 
     LaunchedEffect(
@@ -174,7 +189,7 @@ fun ZifraApp(
     }
 
     val settings = loadedSettings
-    if (settings == null) {
+    if (settings == null || !sessionRestored) {
         Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0D0E11)))
         return
     }
@@ -182,9 +197,15 @@ fun ZifraApp(
     ZifraTheme(settings = settings) {
         val animationsEnabled = LocalZifraAnimationsEnabled.current
         val perfProfile = LocalZifraPerformanceProfile.current
+        val requiresAuthGate = !(BuildConfig.DEBUG && settings.demoMode) && !session.isAuthenticated
+        val rootGate = when {
+            !settings.onboardingCompleted -> RootGate.ONBOARDING
+            requiresAuthGate -> RootGate.AUTH_GATE
+            else -> RootGate.MAIN
+        }
         val locked = settings.biometricLockEnabled && !unlockedThisSession && BiometricGate.isDeviceAuthAvailable(context)
         SyncWindowSecureFlag(
-            secure = settings.privacyScreenEnabled || (!BuildConfig.DEBUG && (showAuth || locked)),
+            secure = settings.privacyScreenEnabled || (!BuildConfig.DEBUG && (showAuth || requiresAuthGate || locked)),
         )
 
         LaunchedEffect(
@@ -258,9 +279,11 @@ fun ZifraApp(
             }
         }
 
+        CompositionLocalProvider(LocalTourRegistry provides tourRegistry) {
         Box(modifier = Modifier.fillMaxSize()) {
+        val rootScope = rememberCoroutineScope()
         AnimatedContent(
-            targetState = settings.onboardingCompleted,
+            targetState = rootGate,
             transitionSpec = {
                 if (!animationsEnabled) {
                     fadeIn(tween(0)) togetherWith fadeOut(tween(0))
@@ -270,14 +293,27 @@ fun ZifraApp(
                 }
             },
             label = "rootOnboardingTransition",
-        ) { completed ->
-            if (!completed) {
-                OnboardingRoute(
-                    settings = settings,
-                    settingsStore = container.settingsStore,
-                    groups = if (BuildConfig.DEBUG && settings.demoMode) DemoData.groups else emptyList(),
-                )
-            } else {
+        ) { gate ->
+            when (gate) {
+                RootGate.ONBOARDING -> {
+                    OnboardingRoute(
+                        settings = settings,
+                        settingsStore = container.settingsStore,
+                        groups = if (BuildConfig.DEBUG && settings.demoMode) DemoData.groups else emptyList(),
+                    )
+                }
+                RootGate.AUTH_GATE -> {
+                    AuthRoute(
+                        authRepository = container.authRepository,
+                        mandatory = true,
+                        onAuthenticated = { showAuth = false },
+                        onClose = {},
+                        onReplayOnboarding = {
+                            rootScope.launch { container.settingsStore.restartOnboarding() }
+                        },
+                    )
+                }
+                RootGate.MAIN -> {
                 val backStack = rememberNavBackStack(HomeRoute)
                 val snackbarHostState = remember { SnackbarHostState() }
                 val haptics = rememberZifraHaptics()
@@ -442,6 +478,10 @@ fun ZifraApp(
                                         },
                                         onClearScheduleCache = { container.scheduleCache.clear() },
                                         onOpenGroupPicker = { showProfileGroupPicker = true },
+                                        onStartTour = {
+                                            manualTourOpen = true
+                                            switchTab(HomeRoute)
+                                        },
                                     )
                                 }
                                 if (BuildConfig.DEBUG) {
@@ -469,32 +509,59 @@ fun ZifraApp(
                     }
                 }
 
-                if (showProfileGroupPicker) {
-                    val pickerState by scheduleViewModel.state.collectAsStateWithLifecycle()
-                    val canChangeGroup = (settings.demoMode && BuildConfig.DEBUG) ||
-                        !session.isAuthenticated ||
-                        session.isAdmin ||
-                        !session.groupLocked
-                    GroupPickerSheet(
-                        groups = pickerState.groups.ifEmpty {
-                            if (BuildConfig.DEBUG && settings.demoMode) DemoData.groups else emptyList()
+                    if (showProfileGroupPicker) {
+                        val pickerState by scheduleViewModel.state.collectAsStateWithLifecycle()
+                        val canChangeGroup = (settings.demoMode && BuildConfig.DEBUG) ||
+                            !session.isAuthenticated ||
+                            session.isAdmin ||
+                            !session.groupLocked
+                        GroupPickerSheet(
+                            groups = pickerState.groups.ifEmpty {
+                                if (BuildConfig.DEBUG && settings.demoMode) DemoData.groups else emptyList()
+                            },
+                            selectedGroup = settings.group,
+                            selectedSubgroup = settings.subgroup,
+                            favoriteGroups = settings.favoriteGroups,
+                            onToggleFavorite = { group ->
+                                scope.launch { container.settingsStore.toggleFavoriteGroup(group) }
+                            },
+                            onGroupSelected = { group ->
+                                scope.launch { container.settingsStore.selectGroup(group) }
+                                showProfileGroupPicker = false
+                            },
+                            onSubgroupSelected = { subgroup ->
+                                scope.launch { container.settingsStore.setSubgroup(subgroup) }
+                                showProfileGroupPicker = false
+                            },
+                            allowGroupSelection = canChangeGroup,
+                            onDismiss = { showProfileGroupPicker = false },
+                        )
+                    }
+
+                    val autoTourVisible = !settings.tourCompleted &&
+                        !(BuildConfig.DEBUG && settings.demoMode) &&
+                        session.isAuthenticated &&
+                        !showAuth &&
+                        !locked
+                    TourOverlay(
+                        visible = manualTourOpen || autoTourVisible,
+                        animationsEnabled = animationsEnabled,
+                        onToggleAnimations = { enabled ->
+                            scope.launch { container.settingsStore.setAnimations(enabled) }
                         },
-                        selectedGroup = settings.group,
-                        selectedSubgroup = settings.subgroup,
-                        favoriteGroups = settings.favoriteGroups,
-                        onToggleFavorite = { group ->
-                            scope.launch { container.settingsStore.toggleFavoriteGroup(group) }
+                        onSelectTab = { tab ->
+                            val target = when (tab) {
+                                "eios" -> EiosRoute
+                                "profile" -> ProfileRoute
+                                else -> HomeRoute
+                            }
+                            switchTab(target)
                         },
-                        onGroupSelected = { group ->
-                            scope.launch { container.settingsStore.selectGroup(group) }
-                            showProfileGroupPicker = false
+                        onFinish = {
+                            manualTourOpen = false
+                            scope.launch { container.settingsStore.completeTour() }
+                            switchTab(HomeRoute)
                         },
-                        onSubgroupSelected = { subgroup ->
-                            scope.launch { container.settingsStore.setSubgroup(subgroup) }
-                            showProfileGroupPicker = false
-                        },
-                        allowGroupSelection = canChangeGroup,
-                        onDismiss = { showProfileGroupPicker = false },
                     )
                 }
             }
@@ -504,6 +571,7 @@ fun ZifraApp(
             BiometricLockOverlay(
                 onUnlocked = { unlockedThisSession = true },
             )
+        }
         }
         }
     }

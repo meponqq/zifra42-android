@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.data.EiosUploadedFile
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -2102,8 +2104,8 @@ private fun ExpandableSubjectCard(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
+                enter = if (animationsEnabled) fadeIn() + expandVertically() else EnterTransition.None,
+                exit = if (animationsEnabled) fadeOut() + shrinkVertically() else ExitTransition.None,
             ) {
                 Column(
                     modifier = Modifier
@@ -2822,10 +2824,11 @@ private fun RealChatSection(
         }
     }
 
+    val peersAnim = LocalZifraAnimationsEnabled.current
     AnimatedVisibility(
         visible = showPeers,
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
+        enter = if (peersAnim) fadeIn() + expandVertically() else EnterTransition.None,
+        exit = if (peersAnim) fadeOut() + shrinkVertically() else ExitTransition.None,
     ) {
         ZifraCard {
             Column(

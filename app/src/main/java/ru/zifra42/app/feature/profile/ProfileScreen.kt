@@ -160,6 +160,7 @@ fun ProfileRoute(
     onLogout: suspend () -> Unit = {},
     onClearScheduleCache: suspend () -> Unit = {},
     onOpenGroupPicker: (() -> Unit)? = null,
+    onStartTour: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val perfProfile = LocalZifraPerformanceProfile.current
@@ -277,6 +278,7 @@ fun ProfileRoute(
             if (BuildConfig.DEBUG) scope.launch { settingsStore.setDemoMode(value) }
         },
         onRestartOnboarding = { scope.launch { settingsStore.restartOnboarding() } },
+        onStartTour = onStartTour,
         onResetAppearance = { showResetDialog = true },
         onOpenNotificationSettings = { openNotificationSettings(context) },
         onClearScheduleCache = { showClearCacheDialog = true },
@@ -456,6 +458,7 @@ fun ProfileScreen(
     onSendTestNotification: () -> Unit = {},
     onDemoModeChange: (Boolean) -> Unit = {},
     onRestartOnboarding: () -> Unit = {},
+    onStartTour: () -> Unit = {},
     onResetAppearance: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onClearScheduleCache: () -> Unit = {},
@@ -791,7 +794,7 @@ fun ProfileScreen(
                             Column {
                                 ToggleRow(
                                     title = "Анимации",
-                                    subtitle = "Плавные переходы и отклик интерфейса",
+                                    subtitle = "Плавные переходы, 3D и эффекты (выкл - убрать везде)",
                                     checked = settings.animationsEnabled,
                                     onCheckedChange = onAnimationsChange,
                                 )
@@ -985,6 +988,13 @@ fun ProfileScreen(
                                         subtitle = "${identity.licenseIdentifier} (GNU General Public License v3.0)",
                                         leadingIcon = ZifraIcons.Task,
                                         onClick = { onOpenUrl(identity.licenseUrl) },
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Экскурсия по приложению",
+                                        subtitle = "5 коротких подсказок по основным экранам",
+                                        leadingIcon = ZifraIcons.Sparkle,
+                                        onClick = onStartTour,
                                     )
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                                     ZifraListItem(

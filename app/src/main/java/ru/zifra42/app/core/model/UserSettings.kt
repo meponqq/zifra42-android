@@ -86,4 +86,6 @@ data class UserSettings(
     val demoMode: Boolean = false,
     /** Первый запуск показывает знакомство; старые установки его не увидят повторно. */
     val onboardingCompleted: Boolean = false,
+    /** Короткая spotlight-экскурсия по основным экранам после входа. */
+    val tourCompleted: Boolean = false,
 )

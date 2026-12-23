@@ -1,6 +1,7 @@
 package ru.zifra42.app.core.designsystem
 
 import androidx.compose.animation.animateColorAsState
+import ru.zifra42.app.feature.tour.tourTarget
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -294,7 +295,7 @@ fun ZifraBottomNavigation(
                         val pressed by interaction.collectIsPressedAsState()
                         val pressScale by animateFloatAsState(
                             targetValue = if (pressed && animationsEnabled) 0.94f else 1f,
-                            animationSpec = tween(durationMillis = ZifraMotion.pressMs),
+                            animationSpec = if (animationsEnabled) tween(durationMillis = ZifraMotion.pressMs) else snap(),
                             label = "dock-press",
                         )
                         val iconLift by animateDpAsState(
@@ -311,6 +312,7 @@ fun ZifraBottomNavigation(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .tourTarget("tour_tab_${item.key}")
                                 .graphicsLayer {
                                     scaleX = pressScale
                                     scaleY = pressScale
@@ -409,6 +411,7 @@ fun ZifraNavigationRail(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = if (compactHeight) 52.dp else 64.dp)
+                            .tourTarget("tour_tab_${item.key}")
                             .clip(ZifraShapes.small)
                             .background(if (selected) colors.surfaceSelected else Color.Transparent)
                             .selectable(

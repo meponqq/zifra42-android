@@ -111,6 +111,7 @@ fun OnboardingRoute(
         onSubgroupSelected = { subgroup -> scope.launch { settingsStore.setSubgroup(subgroup) } },
         onPaletteSelected = { palette -> scope.launch { settingsStore.setPalette(palette) } },
         onThemeModeSelected = { mode -> scope.launch { settingsStore.setThemeMode(mode) } },
+        onAnimationsChange = { enabled -> scope.launch { settingsStore.setAnimations(enabled) } },
         onSkip = { scope.launch { settingsStore.completeOnboarding() } },
         onFinish = { scope.launch { settingsStore.completeOnboarding() } },
     )
@@ -125,6 +126,7 @@ fun OnboardingScreen(
     onSubgroupSelected: (Int) -> Unit = {},
     onPaletteSelected: (ZifraPalette) -> Unit = {},
     onThemeModeSelected: (ThemeMode) -> Unit = {},
+    onAnimationsChange: (Boolean) -> Unit = {},
     onSkip: () -> Unit = {},
     onFinish: () -> Unit = {},
 ) {
@@ -396,6 +398,10 @@ fun OnboardingScreen(
                         },
                         onThemeModeSelected = {
                             onThemeModeSelected(it)
+                            haptics.tick()
+                        },
+                        onAnimationsChange = {
+                            onAnimationsChange(it)
                             haptics.tick()
                         },
                     )
@@ -756,6 +762,7 @@ private fun OnboardingAppearanceDeck(
     settings: UserSettings,
     onPaletteSelected: (ZifraPalette) -> Unit,
     onThemeModeSelected: (ThemeMode) -> Unit,
+    onAnimationsChange: (Boolean) -> Unit,
 ) {
     val colors = LocalZifraColors.current
     val systemDark = isSystemInDarkTheme()
@@ -833,4 +840,28 @@ private fun OnboardingAppearanceDeck(
         onSelect = onThemeModeSelected,
         modifier = Modifier.fillMaxWidth(),
     )
+
+    val animTint = if (settings.animationsEnabled) colors.scheduleAccent else colors.textSecondary
+    Row(
+        modifier = Modifier
+            .clip(ZifraShapes.full)
+            .background(animTint.copy(alpha = 0.14f))
+            .border(1.dp, animTint.copy(alpha = 0.34f), ZifraShapes.full)
+            .clickable(role = Role.Switch) { onAnimationsChange(!settings.animationsEnabled) }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = ZifraIcons.Sparkle,
+            contentDescription = null,
+            tint = animTint,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = if (settings.animationsEnabled) "Анимации: Вкл" else "Без анимаций",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.textPrimary,
+        )
+    }
 }

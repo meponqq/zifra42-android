@@ -110,6 +110,7 @@ class SettingsStore(
     private val subgroupKey = intPreferencesKey("subgroup")
     private val demoModeKey = booleanPreferencesKey("demo_mode")
     private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
+    private val tourCompletedKey = booleanPreferencesKey("tour_completed")
 
     val settings: Flow<UserSettings> = dataStore.data
         .catch { error ->
@@ -148,6 +149,7 @@ class SettingsStore(
                 demoMode = preferences[demoModeKey] ?: defaultDemoMode,
                 // Alpha-установки без нового ключа один раз увидят знакомство.
                 onboardingCompleted = preferences[onboardingCompletedKey] ?: false,
+                tourCompleted = preferences[tourCompletedKey] ?: false,
             )
         }
         .distinctUntilChanged()
@@ -245,6 +247,10 @@ class SettingsStore(
 
     /** Возвращает знакомство по кнопке «Знакомство» в профиле. */
     suspend fun restartOnboarding() = dataStore.edit { it[onboardingCompletedKey] = false }
+
+    suspend fun completeTour() = dataStore.edit { it[tourCompletedKey] = true }
+
+    suspend fun resetTour() = dataStore.edit { it[tourCompletedKey] = false }
 
     /** Выбор новой группы сбрасывает подгруппу на «вся группа» атомарно. */
     suspend fun selectGroup(group: String) = dataStore.edit {
