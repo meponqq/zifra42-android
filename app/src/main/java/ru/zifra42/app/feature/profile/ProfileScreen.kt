@@ -10,8 +10,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -21,10 +23,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,7 +94,10 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import ru.zifra42.app.BuildConfig
+import ru.zifra42.app.core.data.BackendResult
+import ru.zifra42.app.core.data.ProfileBackendRepository
 import ru.zifra42.app.core.datastore.SettingsStore
+import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
@@ -145,6 +153,7 @@ fun ProfileRoute(
     session: AuthSession = AuthSession(),
     appUpdater: AppUpdater? = null,
     telemetryRepository: TelemetryRepository? = null,
+    profileBackendRepository: ProfileBackendRepository? = null,
     onOpenAuth: () -> Unit = {},
     onLogout: suspend () -> Unit = {},
     onClearScheduleCache: suspend () -> Unit = {},
@@ -195,6 +204,7 @@ fun ProfileRoute(
     ProfileScreen(
         settings = settings,
         session = session,
+        profileBackendRepository = profileBackendRepository,
         modifier = modifier,
         onOpenAuth = onOpenAuth,
         onRequestLogout = { showLogoutDialog = true },
@@ -388,6 +398,7 @@ fun ProfileScreen(
     settings: UserSettings,
     modifier: Modifier = Modifier,
     session: AuthSession = AuthSession(),
+    profileBackendRepository: ProfileBackendRepository? = null,
     onOpenAuth: () -> Unit = {},
     onRequestLogout: () -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit = {},
@@ -420,10 +431,42 @@ fun ProfileScreen(
 ) {
     val colors = LocalZifraColors.current
     val systemDark = isSystemInDarkTheme()
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
     val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
         colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
-    val topGlowEndPx = with(androidx.compose.ui.platform.LocalDensity.current) { 200.dp.toPx() }
+    val topGlowEndPx = with(LocalDensity.current) { 200.dp.toPx() }
     val glowColor = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.08f)
+
+    var section by rememberSaveable { mutableStateOf(ProfileSection.HUB) }
+    var unreadNewsCount by remember { mutableIntStateOf(0) }
+    var serverNotifCaption by remember { mutableStateOf("Telegram и телефон") }
+    var calendarCaption by remember { mutableStateOf("Даты сессии и каникул") }
+
+    BackHandler(enabled = section != ProfileSection.HUB) { section = ProfileSection.HUB }
+
+    val effectiveGroup = settings.group.ifBlank {
+        if (settings.demoMode && BuildConfig.DEBUG) "ИС-251" else ""
+    }
+    LaunchedEffect(profileBackendRepository, session.isAuthenticated, session.accessToken, settings.group) {
+        val repo = profileBackendRepository ?: return@LaunchedEffect
+        if (!session.isAuthenticated || session.accessToken.isNullOrBlank()) return@LaunchedEffect
+        unreadNewsCount = repo.loadNewsUnreadCount()
+        when (val res = repo.loadServerNotifications(settings.group)) {
+            is BackendResult.Success -> {
+                val c = res.value.enabledCount(session.eiosLinked)
+                val t = res.value.totalCount(session.eiosLinked)
+                serverNotifCaption = "Telegram: $c из $t"
+            }
+            else -> Unit
+        }
+        if (settings.group.isNotBlank()) {
+            when (val cal = repo.loadAcademicCalendar(settings.group, CollegeTime.now().toLocalDate())) {
+                is BackendResult.Success -> calendarCaption = cal.value.sessionCaption
+                else -> Unit
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -438,347 +481,421 @@ fun ProfileScreen(
             },
         contentAlignment = Alignment.TopCenter,
     ) {
-        LazyColumn(
-            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = ZifraSpacing.screenHorizontal,
-                end = ZifraSpacing.screenHorizontal,
-                top = ZifraSpacing.md,
-                bottom = ZifraSpacing.xxl,
-            ),
-            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
-        ) {
-            item(key = "title", contentType = "title") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Профиль", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
-                    Text(
-                        "Аккаунт, оформление, уведомления и сведения",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                if (!animationsEnabled) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(160)) togetherWith fadeOut(tween(110))
                 }
-            }
-            item(key = "account", contentType = "account") {
-                AccountCard(
+            },
+            label = "profileSectionTransition",
+        ) { activeSection ->
+            when (activeSection) {
+                ProfileSection.HUB -> LazyColumn(
+                    modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = ZifraSpacing.screenHorizontal,
+                        end = ZifraSpacing.screenHorizontal,
+                        top = ZifraSpacing.md,
+                        bottom = ZifraSpacing.xxl,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+                ) {
+                    item(key = "title") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                        ) {
+                            Text(
+                                "Профиль",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = colors.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                onClick = { section = ProfileSection.NEWS },
+                                shape = ZifraShapes.full,
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.border),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(ZifraIcons.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.textPrimary)
+                                    Text(
+                                        "Новости",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textPrimary,
+                                    )
+                                    if (unreadNewsCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(colors.scheduleAccent)
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                if (unreadNewsCount > 99) "99+" else unreadNewsCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = colors.onAccent,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "account") {
+                        AccountCard(
+                            session = session,
+                            group = settings.group,
+                            isDemoMode = settings.demoMode && BuildConfig.DEBUG,
+                            onOpenAuth = onOpenAuth,
+                            onRequestLogout = onRequestLogout,
+                        )
+                    }
+                    if (onOpenGroupPicker != null) {
+                        item(key = "group-picker") {
+                            val subText = when (settings.subgroup) {
+                                1 -> "1-я подгруппа"
+                                2 -> "2-я подгруппа"
+                                else -> "Вся группа"
+                            }
+                            val groupSubtitle = when {
+                                effectiveGroup.isBlank() -> "Не выбрана"
+                                settings.group.isBlank() -> "$effectiveGroup · $subText · демо"
+                                else -> "$effectiveGroup · $subText"
+                            }
+                            ZifraCard {
+                                ZifraListItem(
+                                    title = "Группа и подгруппа",
+                                    subtitle = groupSubtitle,
+                                    leadingIcon = ZifraIcons.School,
+                                    onClick = onOpenGroupPicker,
+                                )
+                            }
+                        }
+                    }
+                    item(key = "hub-menu") {
+                        ZifraCard {
+                            Column {
+                                ZifraListItem(
+                                    title = "Уведомления",
+                                    subtitle = serverNotifCaption,
+                                    leadingIcon = ZifraIcons.Bell,
+                                    onClick = { section = ProfileSection.NOTIFICATIONS },
+                                )
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ZifraListItem(
+                                    title = "Новости и обновления",
+                                    subtitle = if (unreadNewsCount > 0) "Непрочитанных: $unreadNewsCount" else "Журнал изменений и новости",
+                                    leadingIcon = ZifraIcons.Task,
+                                    onClick = { section = ProfileSection.NEWS },
+                                )
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ZifraListItem(
+                                    title = "Учебный календарь",
+                                    subtitle = calendarCaption,
+                                    leadingIcon = ZifraIcons.Calendar,
+                                    onClick = { section = ProfileSection.CALENDAR },
+                                )
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ZifraListItem(
+                                    title = "Оформление и тема",
+                                    subtitle = "${settings.palette.title} · ${settings.font.title}",
+                                    leadingIcon = ZifraIcons.Gallery,
+                                    onClick = { section = ProfileSection.APPEARANCE },
+                                )
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ZifraListItem(
+                                    title = "Приложение и безопасность",
+                                    subtitle = "Версия ${BuildConfig.VERSION_NAME} · кэш, биометрия, обновления",
+                                    leadingIcon = ZifraIcons.Lock,
+                                    onClick = { section = ProfileSection.APP_SECURITY },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ProfileSection.NOTIFICATIONS -> NotificationsSubScreen(
+                    settings = settings,
                     session = session,
-                    group = settings.group,
-                    isDemoMode = settings.demoMode && BuildConfig.DEBUG,
+                    repository = profileBackendRepository,
+                    onBack = { section = ProfileSection.HUB },
                     onOpenAuth = onOpenAuth,
-                    onRequestLogout = onRequestLogout,
+                    onNotifyClassesChange = onNotifyClassesChange,
+                    onNotifyChangesChange = onNotifyChangesChange,
+                    onNotifyDeadlinesChange = onNotifyDeadlinesChange,
+                    onAutoDayRemindersChange = onAutoDayRemindersChange,
+                    onLiveLessonNotificationChange = onLiveLessonNotificationChange,
+                    onReminderLeadMinutesChange = onReminderLeadMinutesChange,
+                    onSendTestNotification = onSendTestNotification,
+                    onOpenNotificationSettings = onOpenNotificationSettings,
+                    onServerSummaryChanged = { serverNotifCaption = it },
                 )
-            }
-            if (onOpenGroupPicker != null) {
-                item(key = "group-picker", contentType = "group") {
-                    val subText = when (settings.subgroup) {
-                        1 -> "1-я подгруппа"
-                        2 -> "2-я подгруппа"
-                        else -> "Вся группа"
+
+                ProfileSection.NEWS -> NewsSubScreen(
+                    repository = profileBackendRepository,
+                    onBack = { section = ProfileSection.HUB },
+                    onCheckUpdates = onCheckUpdates,
+                    onOpenUrl = onOpenUrl,
+                    onUnreadChanged = { unreadNewsCount = it },
+                )
+
+                ProfileSection.CALENDAR -> AcademicCalendarSubScreen(
+                    group = settings.group,
+                    session = session,
+                    repository = profileBackendRepository,
+                    onBack = { section = ProfileSection.HUB },
+                    onOpenAuth = onOpenAuth,
+                    onCaptionLoaded = { calendarCaption = it },
+                )
+
+                ProfileSection.APPEARANCE -> LazyColumn(
+                    modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = ZifraSpacing.screenHorizontal,
+                        end = ZifraSpacing.screenHorizontal,
+                        top = ZifraSpacing.md,
+                        bottom = ZifraSpacing.xxl,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+                ) {
+                    item(key = "header") {
+                        SubScreenHeader(title = "Оформление и тема", onBack = { section = ProfileSection.HUB })
                     }
-                    val effectiveGroup = settings.group.ifBlank {
-                        if (settings.demoMode && BuildConfig.DEBUG) "ИС-251" else ""
+                    item(key = "preview") { LiveAppearancePreview(settings = settings, systemDark = systemDark) }
+                    item(key = "controls") {
+                        ZifraCard {
+                            Column(
+                                modifier = Modifier.padding(ZifraSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+                            ) {
+                                SettingLabel("Тема")
+                                ZifraSegmentedControl(
+                                    options = ThemeMode.entries,
+                                    selected = settings.themeMode,
+                                    label = ::themeLabel,
+                                    onSelect = onThemeModeChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                HorizontalDivider(color = colors.divider)
+                                SettingLabel("Палитра")
+                                PaletteGrid(settings = settings, systemDark = systemDark, onPaletteChange = onPaletteChange)
+                                HorizontalDivider(color = colors.divider)
+                                SettingLabel("Шрифт")
+                                ChoiceGrid(
+                                    options = ZifraFont.entries,
+                                    selected = settings.font,
+                                    label = { it.title },
+                                    onSelect = onFontChange,
+                                )
+                                HorizontalDivider(color = colors.divider)
+                                SettingLabel("Плотность карточек")
+                                ZifraSegmentedControl(
+                                    options = CardDensity.entries,
+                                    selected = settings.density,
+                                    label = { it.title },
+                                    onSelect = onDensityChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                HorizontalDivider(color = colors.divider)
+                                SettingLabel("Размер текста")
+                                ZifraSegmentedControl(
+                                    options = listOf(0.9f, 1f, 1.15f),
+                                    selected = textScaleOption(settings.textScale),
+                                    label = { when (it) { 0.9f -> "Меньше"; 1f -> "Обычный"; else -> "Больше" } },
+                                    onSelect = onTextScaleChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
-                    val groupSubtitle = when {
-                        effectiveGroup.isBlank() -> "Не выбрана"
-                        settings.group.isBlank() -> "$effectiveGroup · $subText · демо"
-                        else -> "$effectiveGroup · $subText"
+                    item(key = "motion") {
+                        ZifraCard {
+                            Column {
+                                ToggleRow(
+                                    title = "Анимации",
+                                    subtitle = "Плавные переходы и отклик интерфейса",
+                                    checked = settings.animationsEnabled,
+                                    onCheckedChange = onAnimationsChange,
+                                )
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ToggleRow(
+                                    title = "Тактильный отклик",
+                                    subtitle = "Короткая вибрация при переключении вкладок",
+                                    checked = settings.hapticsEnabled,
+                                    onCheckedChange = onHapticsChange,
+                                )
+                            }
+                        }
                     }
-                    ZifraCard {
-                        ZifraListItem(
-                            title = "Группа и подгруппа",
-                            subtitle = groupSubtitle,
-                            leadingIcon = ZifraIcons.School,
-                            onClick = onOpenGroupPicker,
+                    item(key = "reset") {
+                        ZifraButton(
+                            text = "Сбросить оформление",
+                            onClick = onResetAppearance,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = ZifraButtonStyle.GHOST,
                         )
                     }
                 }
-            }
-            item(key = "appearance", contentType = "appearance") {
-                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                    SectionLabel("Оформление")
-                    LiveAppearancePreview(settings = settings, systemDark = systemDark)
-                    ZifraCard {
-                        Column(
-                            modifier = Modifier.padding(ZifraSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
-                        ) {
-                            SettingLabel("Тема")
-                            ZifraSegmentedControl(
-                                options = ThemeMode.entries,
-                                selected = settings.themeMode,
-                                label = ::themeLabel,
-                                onSelect = onThemeModeChange,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            HorizontalDivider(color = colors.divider)
-                            SettingLabel("Палитра")
-                            PaletteGrid(settings = settings, systemDark = systemDark, onPaletteChange = onPaletteChange)
-                            HorizontalDivider(color = colors.divider)
-                            SettingLabel("Шрифт")
-                            ChoiceGrid(
-                                options = ZifraFont.entries,
-                                selected = settings.font,
-                                label = { it.title },
-                                onSelect = onFontChange,
-                            )
-                            HorizontalDivider(color = colors.divider)
-                            SettingLabel("Плотность карточек")
-                            ZifraSegmentedControl(
-                                options = CardDensity.entries,
-                                selected = settings.density,
-                                label = { it.title },
-                                onSelect = onDensityChange,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            HorizontalDivider(color = colors.divider)
-                            SettingLabel("Размер текста")
-                            ZifraSegmentedControl(
-                                options = listOf(0.9f, 1f, 1.15f),
-                                selected = textScaleOption(settings.textScale),
-                                label = { when (it) { 0.9f -> "Меньше"; 1f -> "Обычный"; else -> "Больше" } },
-                                onSelect = onTextScaleChange,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+
+                ProfileSection.APP_SECURITY -> LazyColumn(
+                    modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = ZifraSpacing.screenHorizontal,
+                        end = ZifraSpacing.screenHorizontal,
+                        top = ZifraSpacing.md,
+                        bottom = ZifraSpacing.xxl,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+                ) {
+                    item(key = "header") {
+                        SubScreenHeader(title = "Приложение и безопасность", onBack = { section = ProfileSection.HUB })
+                    }
+                    item(key = "security") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Безопасность и приватность")
+                            ZifraCard {
+                                Column {
+                                    ZifraListItem(
+                                        title = "Android Keystore AES-256 · TLS 1.2+",
+                                        subtitle = "Токены зашифрованы аппаратно, cleartext запрещён",
+                                        leadingIcon = ZifraIcons.Lock,
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ToggleRow(
+                                        title = "Блокировка биометрией",
+                                        subtitle = "Запрашивать биометрию при входе в приложение",
+                                        checked = settings.biometricLockEnabled,
+                                        onCheckedChange = onBiometricLockChange,
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ToggleRow(
+                                        title = "Защита экрана",
+                                        subtitle = "Скрывать экран в недавних и блокировать скриншоты",
+                                        checked = settings.privacyScreenEnabled,
+                                        onCheckedChange = onPrivacyScreenChange,
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ToggleRow(
+                                        title = "Телеметрия устройства",
+                                        subtitle = "Анонимная модель, Android и события без личных данных",
+                                        checked = settings.telemetryEnabled,
+                                        onCheckedChange = onTelemetryEnabledChange,
+                                    )
+                                    if (onOpenTelemetryDiagnostics != null) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                        ZifraListItem(
+                                            title = "Диагностика и устройство",
+                                            subtitle = "Посмотреть собираемые данные или очистить буфер",
+                                            leadingIcon = ZifraIcons.Info,
+                                            onClick = onOpenTelemetryDiagnostics,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-            }
-            item(key = "notifications") {
-                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                    SectionLabel("Поведение и уведомления")
-                    ZifraCard {
-                        Column {
-                            ToggleRow(
-                                title = "Анимации",
-                                subtitle = "Плавные переходы и отклик интерфейса",
-                                checked = settings.animationsEnabled,
-                                onCheckedChange = onAnimationsChange,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Тактильный отклик",
-                                subtitle = "Короткая вибрация при переключении вкладок",
-                                checked = settings.hapticsEnabled,
-                                onCheckedChange = onHapticsChange,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Напоминания о парах",
-                                subtitle = "Кнопка «Напомнить за ${settings.reminderLeadMinutes} минут» в карточке занятия",
-                                checked = settings.notifyClasses,
-                                onCheckedChange = onNotifyClassesChange,
-                            )
-                            val animationsEnabled = LocalZifraAnimationsEnabled.current
-                            AnimatedVisibility(
-                                visible = settings.notifyClasses,
-                                enter = if (animationsEnabled) fadeIn() + expandVertically() else EnterTransition.None,
-                                exit = if (animationsEnabled) fadeOut() + shrinkVertically() else ExitTransition.None,
-                            ) {
+                    item(key = "cache") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Данные")
+                            ZifraCard {
+                                ZifraListItem(
+                                    title = "Сохранённый кэш расписания",
+                                    subtitle = "Удалить локальные копии загруженных дней и недель",
+                                    leadingIcon = ZifraIcons.Delete,
+                                    onClick = onClearScheduleCache,
+                                )
+                            }
+                        }
+                    }
+                    if (BuildConfig.DEBUG) {
+                        item(key = "debug") {
+                            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                                SectionLabel("Разработка")
+                                ZifraCard {
+                                    ToggleRow(
+                                        title = "Демо-режим",
+                                        subtitle = "Синтетическое расписание для проверки интерфейса",
+                                        checked = settings.demoMode,
+                                        onCheckedChange = onDemoModeChange,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item(key = "about") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("О приложении")
+                            ZifraCard {
                                 Column {
+                                    ZifraListItem(
+                                        title = "Цифра 42",
+                                        subtitle = "Версия ${BuildConfig.VERSION_NAME}",
+                                        leadingIcon = ZifraIcons.Info,
+                                    )
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
-                                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                                    ) {
-                                        SettingLabel("За сколько напоминать")
-                                        ZifraSegmentedControl(
-                                            options = reminderLeadOptions,
-                                            selected = settings.reminderLeadMinutes,
-                                            label = { "$it мин" },
-                                            onSelect = onReminderLeadMinutesChange,
-                                            modifier = Modifier.fillMaxWidth(),
+                                    ZifraListItem(
+                                        title = "Знакомство",
+                                        subtitle = "Посмотреть 3D-экскурсию и пройти 4 шага настройки",
+                                        leadingIcon = ZifraIcons.Refresh,
+                                        onClick = onRestartOnboarding,
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Исходный код",
+                                        subtitle = "Открытый Android-клиент на GitHub",
+                                        leadingIcon = ZifraIcons.Link,
+                                        onClick = { onOpenUrl(GITHUB_URL) },
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Что нового",
+                                        subtitle = "Список изменений и релизы",
+                                        leadingIcon = ZifraIcons.Task,
+                                        onClick = { section = ProfileSection.NEWS },
+                                    )
+                                    if (onCheckUpdates != null) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
+                                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                                        ) {
+                                            SettingLabel("Канал обновлений")
+                                            ZifraSegmentedControl(
+                                                options = UpdateChannel.entries,
+                                                selected = settings.updateChannel,
+                                                label = { it.title },
+                                                onSelect = onUpdateChannelChange,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                        ZifraListItem(
+                                            title = "Проверить обновления",
+                                            subtitle = "Канал «${settings.updateChannel.title}» · GitHub Releases + SHA-256",
+                                            leadingIcon = ZifraIcons.Download,
+                                            onClick = onCheckUpdates,
                                         )
                                     }
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                    ToggleRow(
-                                        title = "Автонапоминания на день",
-                                        subtitle = "Ставить уведомления на все будущие пары при загрузке дня",
-                                        checked = settings.autoDayReminders,
-                                        onCheckedChange = onAutoDayRemindersChange,
+                                    ZifraListItem(
+                                        title = "Обратная связь",
+                                        subtitle = "Сообщить о проблеме или предложить идею",
+                                        leadingIcon = ZifraIcons.Share,
+                                        onClick = { onOpenUrl(ISSUES_URL) },
                                     )
                                 }
                             }
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Живое уведомление пары",
-                                subtitle = "Тихий индикатор прогресса и времени в шторке",
-                                checked = settings.liveLessonNotification,
-                                onCheckedChange = onLiveLessonNotificationChange,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Изменения и замены",
-                                subtitle = "Оповещать при переносе кабинета, замене или отмене",
-                                checked = settings.notifyChanges,
-                                onCheckedChange = onNotifyChangesChange,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Дедлайны ЭИОС",
-                                subtitle = "Предупреждать о скорых сроках сдачи работ",
-                                checked = settings.notifyDeadlines,
-                                onCheckedChange = onNotifyDeadlinesChange,
-                            )
                         }
                     }
-                }
-            }
-            item(key = "security") {
-                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                    SectionLabel("Безопасность и приватность")
-                    ZifraCard {
-                        Column {
-                            ZifraListItem(
-                                title = "Android Keystore AES-256 · TLS 1.2+",
-                                subtitle = "Токены зашифрованы аппаратно, cleartext запрещён",
-                                leadingIcon = ZifraIcons.Lock,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Блокировка биометрией",
-                                subtitle = "Запрашивать биометрию (Android Keystore) при входе в приложение",
-                                checked = settings.biometricLockEnabled,
-                                onCheckedChange = onBiometricLockChange,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Защита экрана",
-                                subtitle = "Скрывать экран в списке приложений и блокировать скриншоты",
-                                checked = settings.privacyScreenEnabled,
-                                onCheckedChange = onPrivacyScreenChange,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Телеметрия устройства",
-                                subtitle = "Анонимная модель, Android, экран и события без личных данных",
-                                checked = settings.telemetryEnabled,
-                                onCheckedChange = onTelemetryEnabledChange,
-                            )
-                            if (onOpenTelemetryDiagnostics != null) {
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                ZifraListItem(
-                                    title = "Диагностика и устройство",
-                                    subtitle = "Посмотреть собираемые данные, скопировать JSON или очистить",
-                                    leadingIcon = ZifraIcons.Info,
-                                    onClick = onOpenTelemetryDiagnostics,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            item(key = "data") {
-                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                    SectionLabel("Уведомления и кэш")
-                    ZifraCard {
-                        Column {
-                            ZifraListItem(
-                                title = "Проверить уведомление",
-                                subtitle = "Отправить пример напоминания с кнопкой «Отложить»",
-                                leadingIcon = ZifraIcons.NotificationsActive,
-                                onClick = onSendTestNotification,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ZifraListItem(
-                                title = "Системные уведомления",
-                                subtitle = "Разрешения и 4 канала в настройках Android",
-                                leadingIcon = ZifraIcons.Bell,
-                                onClick = onOpenNotificationSettings,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ZifraListItem(
-                                title = "Сохранённый кэш расписания",
-                                subtitle = "Удалить локальные копии загруженных дней и недель",
-                                leadingIcon = ZifraIcons.Delete,
-                                onClick = onClearScheduleCache,
-                            )
-                        }
-                    }
-                }
-            }
-            if (BuildConfig.DEBUG) {
-                item(key = "debug") {
-                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                        SectionLabel("Разработка")
-                        ZifraCard {
-                            ToggleRow(
-                                title = "Демо-режим",
-                                subtitle = "Синтетическое расписание для проверки интерфейса. В release недоступно.",
-                                checked = settings.demoMode,
-                                onCheckedChange = onDemoModeChange,
-                            )
-                        }
-                    }
-                }
-            }
-            item(key = "about") {
-                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                    SectionLabel("О приложении")
-                    ZifraCard {
-                        Column {
-                            ZifraListItem(
-                                title = "Zifra 42",
-                                subtitle = "Версия ${BuildConfig.VERSION_NAME}",
-                                leadingIcon = ZifraIcons.Info,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ZifraListItem(
-                                title = "Знакомство",
-                                subtitle = "Посмотреть 3D-экскурсию и пройти 4 шага настройки",
-                                leadingIcon = ZifraIcons.Refresh,
-                                onClick = onRestartOnboarding,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ZifraListItem(
-                                title = "Исходный код",
-                                subtitle = "Открытый Android-клиент на GitHub",
-                                leadingIcon = ZifraIcons.Link,
-                                onClick = { onOpenUrl(GITHUB_URL) },
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ZifraListItem(
-                                title = "Что нового",
-                                subtitle = "Список изменений и релизы",
-                                leadingIcon = ZifraIcons.Task,
-                                onClick = { onOpenUrl(RELEASES_URL) },
-                            )
-                            if (onCheckUpdates != null) {
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
-                                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                                ) {
-                                    SettingLabel("Канал обновлений")
-                                    ZifraSegmentedControl(
-                                        options = UpdateChannel.entries,
-                                        selected = settings.updateChannel,
-                                        label = { it.title },
-                                        onSelect = onUpdateChannelChange,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                ZifraListItem(
-                                    title = "Проверить обновления",
-                                    subtitle = "Канал «${settings.updateChannel.title}» · GitHub Releases + SHA-256",
-                                    leadingIcon = ZifraIcons.Download,
-                                    onClick = onCheckUpdates,
-                                )
-                            }
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ZifraListItem(
-                                title = "Обратная связь",
-                                subtitle = "Сообщить о проблеме или предложить идею",
-                                leadingIcon = ZifraIcons.Share,
-                                onClick = { onOpenUrl(ISSUES_URL) },
-                            )
-                        }
-                    }
-                    ZifraButton(
-                        text = "Сбросить оформление",
-                        onClick = onResetAppearance,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = ZifraButtonStyle.GHOST,
-                    )
                 }
             }
         }
@@ -1001,7 +1118,7 @@ private fun paletteNote(palette: ZifraPalette): String = when (palette) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(
         text = text,
         modifier = Modifier.padding(start = ZifraSpacing.xs),
@@ -1011,7 +1128,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun SettingLabel(text: String) {
+internal fun SettingLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
@@ -1187,7 +1304,7 @@ private fun <T> ChoiceGrid(
 }
 
 @Composable
-private fun ToggleRow(
+internal fun ToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,

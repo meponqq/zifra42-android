@@ -17,13 +17,17 @@ import ru.zifra42.app.core.model.ScheduleDayDto
 import ru.zifra42.app.core.model.ScheduleLessonDto
 import ru.zifra42.app.core.model.WeekDto
 import ru.zifra42.app.core.network.AppAuthResponse
+import ru.zifra42.app.core.network.DigestDaysRequest
 import ru.zifra42.app.core.network.EiosAnswerRequest
 import ru.zifra42.app.core.network.EiosChatReadRequest
 import ru.zifra42.app.core.network.EiosChatSendRequest
 import ru.zifra42.app.core.network.EiosCourseProgressRequest
 import ru.zifra42.app.core.network.EiosLoginRequest
+import ru.zifra42.app.core.network.NewsReactionRequest
 import ru.zifra42.app.core.network.RefreshRequest
 import ru.zifra42.app.core.network.TelegramExchangeRequest
+import ru.zifra42.app.core.network.TestNotificationRequest
+import ru.zifra42.app.core.network.ToggleNotificationRequest
 import ru.zifra42.app.core.network.ZifraApi
 import ru.zifra42.app.core.telemetry.TelemetryBatchPayload
 import java.io.IOException
@@ -87,6 +91,15 @@ private class FakeApi(
         Response.error(404, "".toResponseBody())
     override suspend fun eiosCourseProgress(sessionToken: String, request: EiosCourseProgressRequest): Response<JsonObject> =
         Response.error(404, "".toResponseBody())
+    override suspend fun userProfile(sessionToken: String, group: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun toggleNotification(sessionToken: String, request: ToggleNotificationRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun updateDigestDays(sessionToken: String, request: DigestDaysRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun testNotification(sessionToken: String, request: TestNotificationRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun academicCalendar(sessionToken: String, group: String, date: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun newsUnread(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun newsFeed(sessionToken: String, kind: String, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun markNewsRead(sessionToken: String, postId: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun setNewsReaction(sessionToken: String, postId: String, request: NewsReactionRequest, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
 }
 
 private class FakeScheduleCache : ScheduleCache {

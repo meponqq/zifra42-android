@@ -1,9 +1,14 @@
 package ru.zifra42.app.feature.eios
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -86,11 +91,14 @@ import ru.zifra42.app.core.data.EiosChatMessage
 import ru.zifra42.app.core.data.EiosChatThread
 import ru.zifra42.app.core.data.EiosCourse
 import ru.zifra42.app.core.data.EiosCourseDetails
+import ru.zifra42.app.core.data.EiosGrade
 import ru.zifra42.app.core.data.EiosLoadResult
+import ru.zifra42.app.core.data.EiosRecentGrade
 import ru.zifra42.app.core.data.EiosRepository
 import ru.zifra42.app.core.data.EiosSnapshot
 import ru.zifra42.app.core.data.EiosTask
 import ru.zifra42.app.core.data.EiosTaskBucket
+import ru.zifra42.app.core.designsystem.ZifraColorTokens
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
@@ -373,7 +381,7 @@ fun EiosScreen(
                         )
                     }
                     if (useRealData) {
-                        ZifraIconButton(
+                        ZifraToolbarButton(
                             icon = ZifraIcons.Refresh,
                             contentDescription = "Обновить данные ЭИОС",
                             onClick = { if (!realLoading) realRefreshKey += 1 },
@@ -464,7 +472,11 @@ fun EiosScreen(
                             val snap = realSnapshot
                             if (snap != null) {
                                 when (EiosTab.entries[page]) {
-                                    EiosTab.GRADES -> RealGradesSection(snap)
+                                    EiosTab.GRADES -> RealGradesSection(
+                                        snapshot = snap,
+                                        onOpenTasks = { selectTab(EiosTab.TASKS) },
+                                        onTaskClick = { activeRealTask = it },
+                                    )
                                     EiosTab.TASKS -> RealTasksSection(snap, taskFilter, onFilterChange = { taskFilter = it }, onTaskClick = { activeRealTask = it })
                                     EiosTab.COURSES -> RealCoursesSection(snap, onCourseClick = { activeRealCourse = it })
                                     EiosTab.CHAT -> RealChatSection(snap, onThreadClick = { activeRealThread = it })
@@ -1008,9 +1020,130 @@ private fun ChatSection(onOpenChat: (DemoChat) -> Unit) {
     }
 }
 
+private enum class GradesSubTab(val label: String) {
+    ALL("Все"),
+    ATTENDANCE("Пропуски"),
+    DEBTS("Долги"),
+}
+
+private fun subjectGpaColor(avg: Double?, colors: ZifraColorTokens): Color = when {
+    avg == null || avg <= 0.0 -> colors.textSecondary
+    avg >= 4.5 -> colors.success
+    avg >= 3.5 -> colors.scheduleAccent
+    avg >= 2.5 -> colors.warning
+    else -> colors.error
+}
+
+private fun singleMarkColor(label: String, colors: ZifraColorTokens): Color {
+    if (label == "Незачёт") return colors.error
+    if (label == "Зачёт") return colors.success
+    val n = label.replace(',', '.').toDoubleOrNull() ?: return colors.textSecondary
+    return when {
+        n >= 4.5 -> colors.success
+        n >= 3.5 -> colors.scheduleAccent
+        n >= 2.5 -> colors.warning
+        else -> colors.error
+    }
+}
+
 @Composable
-private fun RealGradesSection(snapshot: EiosSnapshot) {
+private fun RealGradesSection(
+    snapshot: EiosSnapshot,
+    onOpenTasks: () -> Unit,
+    onTaskClick: (EiosTask) -> Unit,
+) {
     val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    var subTab by rememberSaveable { mutableStateOf(GradesSubTab.ALL) }
+    var expandedSubject by rememberSaveable { mutableStateOf<String?>(null) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+
+    val urgentTask = remember(snapshot.tasks) {
+        snapshot.tasks
+            .filter { !it.completed }
+            .sortedBy {
+                when (it.bucket) {
+                    EiosTaskBucket.OVERDUE -> 0
+                    EiosTaskBucket.SOON -> 1
+                    EiosTaskBucket.ACTIVE -> 2
+                }
+            }
+            .firstOrNull()
+    }
+    if (urgentTask != null) {
+        Surface(
+            onClick = { onTaskClick(urgentTask) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = ZifraShapes.card,
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = ZifraSpacing.lg, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Что делать сегодня",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Все задания",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.scheduleAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(ZifraShapes.tiny)
+                            .clickable(onClick = onOpenTasks)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                Text(
+                    text = urgentTask.subject,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    Text(
+                        text = urgentTask.title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val dueTone = when (urgentTask.bucket) {
+                        EiosTaskBucket.OVERDUE -> colors.error
+                        EiosTaskBucket.SOON -> colors.warning
+                        EiosTaskBucket.ACTIVE -> colors.scheduleAccent
+                    }
+                    Text(
+                        text = urgentTask.dueLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = dueTone,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+
+    val attendanceColor = when {
+        snapshot.attendancePct >= 85 -> colors.success
+        snapshot.attendancePct >= 70 -> colors.warning
+        else -> colors.error
+    }
     ZifraCard {
         Row(
             modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
@@ -1052,6 +1185,13 @@ private fun RealGradesSection(snapshot: EiosSnapshot) {
                             .background(colors.scheduleAccent),
                     )
                 }
+                if (snapshot.groupRank != null && snapshot.groupTotal != null) {
+                    Text(
+                        text = "Место в группе: ${snapshot.groupRank} из ${snapshot.groupTotal}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                }
             }
             VerticalDivider(modifier = Modifier.height(60.dp), color = colors.divider)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1059,7 +1199,7 @@ private fun RealGradesSection(snapshot: EiosSnapshot) {
                 Text(
                     text = "${snapshot.attendancePct}%",
                     style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
-                    color = colors.success,
+                    color = attendanceColor,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
@@ -1070,6 +1210,14 @@ private fun RealGradesSection(snapshot: EiosSnapshot) {
             }
         }
     }
+
+    if (snapshot.recentGrades.isNotEmpty()) {
+        RecentGradesCard(
+            grades = snapshot.recentGrades,
+            onOpenAll = { showHistorySheet = true },
+        )
+    }
+
     if (snapshot.grades.isEmpty()) {
         ZifraEmptyState(
             icon = ZifraIcons.Eios,
@@ -1078,56 +1226,459 @@ private fun RealGradesSection(snapshot: EiosSnapshot) {
         )
         return
     }
-    snapshot.grades.forEach { grade ->
-        val numericAvg = grade.average.replace(',', '.').toDoubleOrNull() ?: 0.0
-        val gradeColor = when {
-            numericAvg >= 4.5 -> colors.success
-            numericAvg >= 3.5 -> colors.warning
-            numericAvg > 0.0 -> colors.error
-            else -> colors.textSecondary
+
+    val debtCount = snapshot.debts.size.takeIf { it > 0 } ?: snapshot.grades.count { it.hasDebts }
+    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Предметы",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${snapshot.grades.size} предм.",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
         }
-        ZifraCard {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
-                    Text(grade.subject, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                    val subtitle = buildList {
-                        if (grade.teacher.isNotBlank()) add(grade.teacher)
-                        if (grade.missedHours > 0) add("${grade.missedHours} ч проп.")
-                    }.joinToString(" · ")
-                    if (subtitle.isNotEmpty()) {
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        ZifraSegmentedControl(
+            options = GradesSubTab.entries,
+            selected = subTab,
+            label = { tab ->
+                if (tab == GradesSubTab.DEBTS && debtCount > 0) "Долги · $debtCount" else tab.label
+            },
+            onSelect = { subTab = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    when (subTab) {
+        GradesSubTab.ALL -> {
+            snapshot.grades.forEach { grade ->
+                val expanded = expandedSubject == grade.subject
+                ExpandableSubjectCard(
+                    grade = grade,
+                    expanded = expanded,
+                    animationsEnabled = animationsEnabled,
+                    onToggle = {
+                        expandedSubject = if (expanded) null else grade.subject
+                    },
+                )
+            }
+        }
+        GradesSubTab.ATTENDANCE -> {
+            val sorted = remember(snapshot.grades) {
+                snapshot.grades.sortedByDescending { it.missedHours }
+            }
+            if (sorted.all { it.missedHours == 0 }) {
+                ZifraEmptyState(
+                    icon = ZifraIcons.Done,
+                    title = "Пропусков нет",
+                    message = "По всем дисциплинам нет отмеченных пропусков.",
+                )
+            } else {
+                ZifraCard {
+                    Column {
+                        sorted.forEachIndexed { idx, grade ->
+                            val missTone = when {
+                                grade.missedHours >= 20 -> colors.error
+                                grade.missedHours >= 8 -> colors.warning
+                                else -> colors.textSecondary
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = ZifraSpacing.lg, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        grade.subject,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (grade.teacher.isNotBlank()) {
+                                        Text(grade.teacher, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(ZifraShapes.control)
+                                        .background(missTone.copy(alpha = 0.14f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "${grade.missedHours} ч",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge).copy(fontWeight = FontWeight.Bold),
+                                        color = missTone,
+                                    )
+                                }
+                            }
+                            if (idx != sorted.lastIndex) {
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                            }
+                        }
                     }
-                    if (grade.history.isNotEmpty()) {
+                }
+            }
+        }
+        GradesSubTab.DEBTS -> {
+            val fallbackDebts = remember(snapshot.grades) { snapshot.grades.filter { it.hasDebts } }
+            if (snapshot.debts.isEmpty() && fallbackDebts.isEmpty()) {
+                ZifraEmptyState(
+                    icon = ZifraIcons.Done,
+                    title = "Долгов нет",
+                    message = "Академических задолженностей в журнале не найдено.",
+                )
+            } else {
+                snapshot.debts.forEach { debt ->
+                    ZifraCard {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(debt.subject, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                            Text(debt.title, style = MaterialTheme.typography.bodySmall, color = colors.error)
+                            if (debt.reason.isNotBlank()) {
+                                Text(debt.reason, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                            }
+                        }
+                    }
+                }
+                if (snapshot.debts.isEmpty()) {
+                    fallbackDebts.forEach { grade ->
+                        ZifraCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(grade.subject, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+                                Text("Есть академическая задолженность", style = MaterialTheme.typography.bodySmall, color = colors.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showHistorySheet) {
+        AllGradesHistorySheet(
+            grades = snapshot.recentGrades,
+            onDismiss = { showHistorySheet = false },
+        )
+    }
+}
+
+@Composable
+private fun RecentGradesCard(
+    grades: List<EiosRecentGrade>,
+    onOpenAll: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    val preview = grades.take(3)
+    ZifraCard {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = onOpenAll)
+                    .padding(horizontal = ZifraSpacing.lg, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Последние оценки",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "Вся история",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.scheduleAccent,
+                )
+                Icon(
+                    imageVector = ZifraIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.scheduleAccent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            HorizontalDivider(color = colors.divider)
+            preview.forEachIndexed { idx, mark ->
+                val tone = singleMarkColor(mark.grade, colors)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ZifraSpacing.lg, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                ) {
+                    Text(
+                        text = mark.dateShort,
+                        modifier = Modifier.width(52.dp),
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "История: " + grade.history.joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textSecondary,
-                            maxLines = 2,
+                            text = mark.type.ifBlank { mark.subject },
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        if (mark.type.isNotBlank()) {
+                            Text(
+                                text = mark.subject,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 34.dp)
+                            .clip(ZifraShapes.tiny)
+                            .background(tone.copy(alpha = 0.14f))
+                            .border(1.dp, tone.copy(alpha = 0.3f), ZifraShapes.tiny)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = mark.grade,
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge).copy(fontWeight = FontWeight.Bold),
+                            color = tone,
                         )
                     }
                 }
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .clip(ZifraShapes.control)
-                            .background(gradeColor.copy(alpha = 0.14f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
+                if (idx != preview.lastIndex) {
+                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllGradesHistorySheet(
+    grades: List<EiosRecentGrade>,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    val grouped = remember(grades) { grades.groupBy { it.dateLabel } }
+    ZifraBottomSheet(onDismissRequest = onDismiss) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Последние оценки",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary,
+            )
+            ZifraToolbarButton(
+                icon = ZifraIcons.Close,
+                contentDescription = "Закрыть историю оценок",
+                onClick = onDismiss,
+            )
+        }
+        Spacer(Modifier.height(ZifraSpacing.sm))
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
+            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+        ) {
+            grouped.forEach { (dateLabel, entries) ->
+                item(key = dateLabel) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = grade.average,
-                            style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
-                            color = gradeColor,
-                            fontWeight = FontWeight.Bold,
+                            text = dateLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textSecondary,
+                        )
+                        entries.forEach { mark ->
+                            val tone = singleMarkColor(mark.grade, colors)
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = ZifraShapes.small,
+                                color = colors.surfaceElevated,
+                                border = BorderStroke(1.dp, colors.border),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = mark.subject,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.textPrimary,
+                                        )
+                                        val meta = listOfNotNull(
+                                            mark.type.takeIf(String::isNotBlank),
+                                            mark.teacher.takeIf(String::isNotBlank),
+                                        ).joinToString(" · ")
+                                        if (meta.isNotEmpty()) {
+                                            Text(meta, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(ZifraShapes.tiny)
+                                            .background(tone.copy(alpha = 0.14f))
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = mark.grade,
+                                            style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge).copy(fontWeight = FontWeight.Bold),
+                                            color = tone,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandableSubjectCard(
+    grade: EiosGrade,
+    expanded: Boolean,
+    animationsEnabled: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    val gradeColor = subjectGpaColor(grade.numericAverage, colors)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (animationsEnabled) ZifraMotion.settle() else snap(),
+        label = "subjectChevron",
+    )
+    ZifraCard {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = onToggle)
+                    .padding(horizontal = ZifraSpacing.lg, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = grade.subject,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!expanded && grade.missedHours > 0) {
+                        Text(
+                            text = "${grade.missedHours} ч проп.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (grade.missedHours > 10) colors.warning else colors.textSecondary,
                         )
                     }
-                    grade.latest?.let { latest ->
-                        Text("Последняя: $latest", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                }
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp)
+                        .clip(ZifraShapes.control)
+                        .background(gradeColor.copy(alpha = 0.14f))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = grade.average,
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge).copy(fontWeight = FontWeight.Bold),
+                        color = gradeColor,
+                    )
+                }
+                Icon(
+                    imageVector = ZifraIcons.Expand,
+                    contentDescription = if (expanded) "Свернуть предмет" else "Развернуть предмет",
+                    tint = colors.textSecondary,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotation },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = ZifraSpacing.lg, end = ZifraSpacing.lg, bottom = ZifraSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    HorizontalDivider(color = colors.divider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = grade.teacher.ifBlank { "Оценки" },
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Пропуски: ${grade.missedHours} ч",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (grade.missedHours > 10) colors.warning else colors.textSecondary,
+                        )
                     }
+                    if (grade.history.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            grade.history.forEach { mark ->
+                                val tone = singleMarkColor(mark, colors)
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 30.dp)
+                                        .clip(ZifraShapes.tiny)
+                                        .background(tone.copy(alpha = 0.14f))
+                                        .border(1.dp, tone.copy(alpha = 0.3f), ZifraShapes.tiny)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = mark,
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium).copy(fontWeight = FontWeight.Bold),
+                                        color = tone,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Пока нет оценок",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    DisciplineCalendarSection(marks = grade.marks)
                 }
             }
         }

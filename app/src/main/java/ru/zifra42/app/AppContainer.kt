@@ -11,6 +11,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import ru.zifra42.app.core.auth.AuthRepository
 import ru.zifra42.app.core.data.DemoScheduleRepository
 import ru.zifra42.app.core.data.EiosRepository
+import ru.zifra42.app.core.data.ProfileBackendRepository
 import ru.zifra42.app.core.data.RemoteScheduleRepository
 import ru.zifra42.app.core.data.RoomScheduleCache
 import ru.zifra42.app.core.datastore.LessonNotesStore
@@ -108,6 +109,12 @@ class AppContainer(context: Context) {
     val eiosRepository: EiosRepository = EiosRepository(
         api = api,
         tokenProvider = { authRepository.currentAccessToken() },
+    )
+    val profileBackendRepository: ProfileBackendRepository = ProfileBackendRepository(
+        api = api,
+        tokenProvider = { authRepository.currentAccessToken() },
+        okHttpClient = okHttpClient,
+        json = json,
     )
     val demoScheduleRepository: DemoScheduleRepository = DemoScheduleRepository()
 

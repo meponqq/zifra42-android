@@ -7,6 +7,8 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Path
 import retrofit2.http.Query
 import ru.zifra42.app.core.model.BellsResponse
 import ru.zifra42.app.core.model.GroupsResponse
@@ -72,6 +74,27 @@ data class EiosCourseProgressRequest(
     val courseId: Long,
     val itemId: Long,
     val done: Boolean,
+)
+
+@Serializable
+data class ToggleNotificationRequest(
+    val field: String,
+)
+
+@Serializable
+data class DigestDaysRequest(
+    val day: Int? = null,
+    val action: String? = null,
+)
+
+@Serializable
+data class TestNotificationRequest(
+    val type: String,
+)
+
+@Serializable
+data class NewsReactionRequest(
+    val emoji: String? = null,
 )
 
 /**
@@ -196,5 +219,62 @@ interface ZifraApi {
     suspend fun eiosCourseProgress(
         @Header("X-Session-Token") sessionToken: String,
         @Body request: EiosCourseProgressRequest,
+    ): Response<JsonObject>
+
+    @GET("api/user/profile")
+    suspend fun userProfile(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("group") group: String? = null,
+    ): Response<JsonObject>
+
+    @POST("api/user/toggle_notification")
+    suspend fun toggleNotification(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: ToggleNotificationRequest,
+    ): Response<JsonObject>
+
+    @POST("api/user/digest_days")
+    suspend fun updateDigestDays(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: DigestDaysRequest,
+    ): Response<JsonObject>
+
+    @POST("api/user/test_notification")
+    suspend fun testNotification(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: TestNotificationRequest,
+    ): Response<JsonObject>
+
+    @GET("api/academic_calendar")
+    suspend fun academicCalendar(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("group") group: String,
+        @Query("date") date: String,
+    ): Response<JsonObject>
+
+    @GET("api/news/unread")
+    suspend fun newsUnread(
+        @Header("X-Session-Token") sessionToken: String,
+    ): Response<JsonObject>
+
+    @GET("api/news")
+    suspend fun newsFeed(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("kind") kind: String,
+        @Header("X-Zifra-News-Palette") palette: String = "extended",
+    ): Response<JsonObject>
+
+    @PUT("api/news/{postId}/read")
+    suspend fun markNewsRead(
+        @Header("X-Session-Token") sessionToken: String,
+        @Path("postId") postId: String,
+    ): Response<JsonObject>
+
+    @PUT("api/news/{postId}/reaction")
+    suspend fun setNewsReaction(
+        @Header("X-Session-Token") sessionToken: String,
+        @Path("postId") postId: String,
+        @Body request: NewsReactionRequest,
+        @Header("X-Zifra-News-Palette") palette: String = "extended",
     ): Response<JsonObject>
 }

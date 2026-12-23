@@ -16,13 +16,17 @@ import ru.zifra42.app.core.model.HealthResponse
 import ru.zifra42.app.core.model.ScheduleDayDto
 import ru.zifra42.app.core.model.WeekDto
 import ru.zifra42.app.core.network.AppAuthResponse
+import ru.zifra42.app.core.network.DigestDaysRequest
 import ru.zifra42.app.core.network.EiosAnswerRequest
 import ru.zifra42.app.core.network.EiosChatReadRequest
 import ru.zifra42.app.core.network.EiosChatSendRequest
 import ru.zifra42.app.core.network.EiosCourseProgressRequest
 import ru.zifra42.app.core.network.EiosLoginRequest
+import ru.zifra42.app.core.network.NewsReactionRequest
 import ru.zifra42.app.core.network.RefreshRequest
 import ru.zifra42.app.core.network.TelegramExchangeRequest
+import ru.zifra42.app.core.network.TestNotificationRequest
+import ru.zifra42.app.core.network.ToggleNotificationRequest
 import ru.zifra42.app.core.network.ZifraApi
 import ru.zifra42.app.core.telemetry.TelemetryBatchPayload
 
@@ -73,6 +77,15 @@ private class FakeEiosApi(
         lastProgress = request
         return progressResp
     }
+    override suspend fun userProfile(sessionToken: String, group: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun toggleNotification(sessionToken: String, request: ToggleNotificationRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun updateDigestDays(sessionToken: String, request: DigestDaysRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun testNotification(sessionToken: String, request: TestNotificationRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun academicCalendar(sessionToken: String, group: String, date: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun newsUnread(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun newsFeed(sessionToken: String, kind: String, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun markNewsRead(sessionToken: String, postId: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun setNewsReaction(sessionToken: String, postId: String, request: NewsReactionRequest, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
 }
 
 class EiosRepositoryTest {
@@ -301,5 +314,58 @@ class EiosRepositoryTest {
         assertEquals(77L, api.lastProgress?.courseId)
         assertEquals(101L, api.lastProgress?.itemId)
         assertEquals(true, api.lastProgress?.done)
+    }
+
+    @Test
+    fun `parseEiosDataJson filters zero marks, computes fallback GPA, and parses Russian dates and debts`() {
+        val parsed = parseEiosDataJson(
+            obj(
+                """
+                {
+                  "linked": true,
+                  "data": {
+                    "stats": { "gpa": "4.38", "attendance_pct": 57, "missed_hours": 232 },
+                    "rating": { "rank": 5, "total": 24 },
+                    "disciplines": [
+                      {
+                        "name": "Информатика",
+                        "teacher": "Иванова О.П.",
+                        "missed_hours": 4,
+                        "marks": [
+                          { "date": "8 сентября 2026 г.", "grade": "0", "attendance": "нб", "task": "Лекция 1" },
+                          { "date": "15 сентября 2026 г.", "grade": "5", "task": "Практика 1" },
+                          { "date": "22 сентября 2026 г.", "grade": "4", "task": "Практика 2" }
+                        ]
+                      }
+                    ],
+                    "recent_grades": [
+                      { "disc": "Информатика", "type": "Оценка", "grade": "0", "date": "8 сентября 2026 г." },
+                      { "disc": "Информатика", "type": "Практика 2", "grade": "4", "date": "22 сентября 2026 г.", "is_new": true }
+                    ],
+                    "debts": [
+                      { "discipline": "Физика", "title": "Лабораторная 3", "reason": "Не сдана" }
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(1, parsed.grades.size)
+        val inf = parsed.grades[0]
+        assertEquals(listOf("5", "4"), inf.history)
+        assertEquals("4", inf.latest)
+        assertEquals("4,50", inf.average)
+        assertEquals(3, inf.marks.size)
+        assertTrue(inf.marks[0].absent)
+        assertEquals("2026-09-08", inf.marks[0].isoDate)
+        assertEquals(null, inf.marks[0].grade)
+        assertEquals(1, parsed.recentGrades.size)
+        assertEquals("22 сен", parsed.recentGrades[0].dateShort)
+        assertEquals("4", parsed.recentGrades[0].grade)
+        assertTrue(parsed.recentGrades[0].isNew)
+        assertEquals(1, parsed.debts.size)
+        assertEquals("Физика", parsed.debts[0].subject)
+        assertEquals(5, parsed.groupRank)
+        assertEquals(24, parsed.groupTotal)
     }
 }

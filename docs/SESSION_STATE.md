@@ -4,7 +4,12 @@
 
 ## Что сделано
 
-0. **Релиз `v0.6.0`: `Цифра 42`, фикс UI по реальным скриншотам с телефона и оптимизация под 120 Гц:**
+0. **Релиз `v0.7.0`: полный журнал ЭИОС с календарём предмета и Profile Hub 1:1 с Mini App:**
+   - **ЭИОС Оценки (`EiosRepository.kt`, `DisciplineCalendar.kt`, `EiosScreen.kt`):** фильтр нулей (`0`) через `normalizeEiosMark`, парсинг русских/ISO дат (`parseRussianOrLooseIsoDate`), вычисление среднего балла предмета (из `gpa`/`average`/оценок), разбор `recent_grades`, `debts`, `rating`, честные пороги цвета посещаемости (`>=85` success, `>=70` warning, `<70` error), карточка «Что делать сегодня», «Последние оценки» + шторка «Вся история», подвкладки `Все | Пропуски | Долги`, раскрываемые карточки предметов с `FlowRow` реальных оценок и интерактивным `DisciplineCalendarSection`.
+   - **Profile Hub и серверный слой (`ZifraApi.kt`, `ProfileBackendRepository.kt`, `ProfileSubScreens.kt`, `ProfileScreen.kt`):** Hub 1:1 с `ProfileView.svelte` (кнопка `Новости` с unread-бейджем + 5 подэкранов: `Уведомления` с живой синхронизацией 5 флагов Telegram-бота, дней `Пн-Сб`, пресетов `Пн-Пт`/`Пн-Сб` и «Тест в Telegram» + локальные настройки Android; `Новости и обновления` с автоматическим fallback на GitHub Releases; `Учебный календарь` `/api/academic_calendar`; `Оформление и тема`; `Приложение и безопасность`).
+   - **Проверки:** `99/99` JVM (`22` suites), lint `0 errors / 0 warnings`, `DASH_HITS=0`, `HARDCODED_HITS=0`.
+
+1. **Релиз `v0.6.0`: `Цифра 42`, фикс UI по реальным скриншотам с телефона и оптимизация под 120 Гц:**
    - **Имя приложения:** `app_name` изменено на `Цифра 42`, `widget_schedule_name` на `Расписание · Цифра 42`.
    - **Schedule (`ScheduleScreen.kt`, `ZifraComponents.kt`):** свайп-сдвиг `translationX` снят с внешнего `LazyColumn` и перенесён на контейнеры контента дня/недели (шапка, дата, `DayStrip` и сводка больше не уезжают за край). В `TopBrandRow` добавлен pill-выбор группы, текстовая кнопка `Сегодня` (когда выбрана не сегодняшняя дата) и унифицированные `ZifraToolbarButton` (звонки, поиск, стрелки, поделиться).
    - **Реальный ЭИОС (`EiosRepository.kt`, `EiosScreen.kt`):** `RealChatSheet` заменён на полноэкранный edge-to-edge `RealChatDialog` (`repeatOnLifecycle(STARTED)` 12s polling, автор над пузырьком, кликабельные вложения внутри пузырька, `BasicTextField`-композер); исправлены `initialsFromTitle("ИИ-251") -> "ИИ"`, превью сообщений только с вложением (`"Автор: Вложение"`), реальные поля курсов (`items_total`, `progress_count`, `progress_pct`, `tests`) и развёртка `data.course` + `progress_items` в `parseEiosCourseDetailsJson`; `RealTaskSheet` переведён на `ZifraButton` / `ZifraTextField`; 100%-ные курсы подсвечены `colors.success` с галочкой.

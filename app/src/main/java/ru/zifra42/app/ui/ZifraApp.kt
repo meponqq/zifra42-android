@@ -361,6 +361,7 @@ fun ZifraApp(
                                         session = session,
                                         appUpdater = container.appUpdater,
                                         telemetryRepository = container.telemetryRepository,
+                                        profileBackendRepository = container.profileBackendRepository,
                                         onOpenAuth = { showAuth = true },
                                         onLogout = { container.authRepository.logout() },
                                         onClearScheduleCache = { container.scheduleCache.clear() },

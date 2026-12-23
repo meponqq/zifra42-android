@@ -21,6 +21,7 @@ import ru.zifra42.app.core.network.ZifraApi
 import java.io.IOException
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -39,6 +40,34 @@ data class EiosAttachment(
     val url: String,
 )
 
+data class EiosMarkEntry(
+    val dateRaw: String,
+    val isoDate: String?,
+    val grade: String?,
+    val numericGrade: Double?,
+    val absent: Boolean,
+    val note: String,
+    val isFinal: Boolean,
+)
+
+data class EiosRecentGrade(
+    val subject: String,
+    val type: String,
+    val grade: String,
+    val numericGrade: Double?,
+    val dateRaw: String,
+    val dateShort: String,
+    val dateLabel: String,
+    val teacher: String,
+    val isNew: Boolean,
+)
+
+data class EiosDebt(
+    val subject: String,
+    val title: String,
+    val reason: String,
+)
+
 data class EiosGrade(
     val subject: String,
     val teacher: String,
@@ -46,6 +75,10 @@ data class EiosGrade(
     val latest: String?,
     val missedHours: Int,
     val history: List<String>,
+    val numericAverage: Double? = null,
+    val marks: List<EiosMarkEntry> = emptyList(),
+    val roomId: Long? = null,
+    val hasDebts: Boolean = false,
 )
 
 data class EiosTask(
@@ -118,6 +151,13 @@ data class EiosDataParsed(
     val attendancePct: Int,
     val missedHours: Int,
     val grades: List<EiosGrade>,
+    val recentGrades: List<EiosRecentGrade> = emptyList(),
+    val debts: List<EiosDebt> = emptyList(),
+    val groupRank: Int? = null,
+    val groupTotal: Int? = null,
+    val curator: String? = null,
+    val course: String? = null,
+    val specialty: String? = null,
 )
 
 data class EiosSnapshot(
@@ -129,6 +169,13 @@ data class EiosSnapshot(
     val attendancePct: Int = 0,
     val missedHours: Int = 0,
     val grades: List<EiosGrade> = emptyList(),
+    val recentGrades: List<EiosRecentGrade> = emptyList(),
+    val debts: List<EiosDebt> = emptyList(),
+    val groupRank: Int? = null,
+    val groupTotal: Int? = null,
+    val curator: String? = null,
+    val course: String? = null,
+    val specialty: String? = null,
     val tasks: List<EiosTask> = emptyList(),
     val courses: List<EiosCourse> = emptyList(),
     val threads: List<EiosChatThread> = emptyList(),
@@ -256,11 +303,83 @@ private fun formatUnixTime(epochSec: Long?): String {
     }
 }
 
-private fun JsonElement.gradeToken(): String? = when (this) {
+private val ruMonthsGenitive = listOf(
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+)
+private val ruMonthsShort = listOf(
+    "янв", "фев", "мар", "апр", "мая", "июн",
+    "июл", "авг", "сен", "окт", "ноя", "дек",
+)
+private val numericMarkRegex = Regex("""^[1-5](?:[.,]\d+)?$""")
+private val ruDateRegex = Regex("""^(\d{1,2})\s+([а-яё]+)\s+(\d{4})$""", RegexOption.IGNORE_CASE)
+private val isoDateRegex = Regex("""(\d{4})-(\d{1,2})-(\d{1,2})""")
+private val dottedDateRegex = Regex("""(\d{1,2})\.(\d{1,2})\.(\d{4})""")
+private val creditPassRegex = Regex("""^зач[её]т$""", RegexOption.IGNORE_CASE)
+private val creditFailRegex = Regex("""^незач[её]т$""", RegexOption.IGNORE_CASE)
+
+/**
+ * Normalizes a raw EIOS grade token to display text and optional numeric value.
+ * Zero, empty strings, and placeholders are rejected so missing cells never
+ * appear as "0" marks or drag down subject averages.
+ */
+internal fun normalizeEiosMark(raw: String?): Pair<String, Double?>? {
+    val text = raw?.replace('\u00a0', ' ')?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (creditFailRegex.matches(text)) return "Незачёт" to null
+    if (creditPassRegex.matches(text)) return "Зачёт" to null
+    if (!numericMarkRegex.matches(text)) return null
+    val num = text.replace(',', '.').toDoubleOrNull() ?: return null
+    if (num !in 1.0..5.0) return null
+    val display = if (num == num.toInt().toDouble()) num.toInt().toString() else text
+    return display to num
+}
+
+/**
+ * Parses EIOS date formats (`8 сентября 2026 г.`, `2026-09-08`, `08.09.2026`).
+ */
+internal fun parseRussianOrLooseIsoDate(raw: String?): LocalDate? {
+    val cleaned = raw
+        ?.replace('\u00a0', ' ')
+        ?.replace(Regex("""\s+"""), " ")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: return null
+    isoDateRegex.find(cleaned)?.let { m ->
+        val y = m.groupValues[1].toIntOrNull()
+        val mo = m.groupValues[2].toIntOrNull()
+        val d = m.groupValues[3].toIntOrNull()
+        if (y != null && mo != null && d != null && y in 2000..2100) {
+            return runCatching { LocalDate.of(y, mo, d) }.getOrNull()
+        }
+    }
+    dottedDateRegex.find(cleaned)?.let { m ->
+        val d = m.groupValues[1].toIntOrNull()
+        val mo = m.groupValues[2].toIntOrNull()
+        val y = m.groupValues[3].toIntOrNull()
+        if (y != null && mo != null && d != null && y in 2000..2100) {
+            return runCatching { LocalDate.of(y, mo, d) }.getOrNull()
+        }
+    }
+    val withoutG = cleaned.replace(Regex("""\s*г\.?$""", RegexOption.IGNORE_CASE), "")
+    ruDateRegex.matchEntire(withoutG)?.let { m ->
+        val d = m.groupValues[1].toIntOrNull() ?: return null
+        val moIdx = ruMonthsGenitive.indexOf(m.groupValues[2].lowercase(Locale.forLanguageTag("ru")))
+        val y = m.groupValues[3].toIntOrNull() ?: return null
+        if (moIdx >= 0 && y in 2000..2100) {
+            return runCatching { LocalDate.of(y, moIdx + 1, d) }.getOrNull()
+        }
+    }
+    return null
+}
+
+private fun JsonElement.rawMarkText(): String? = when (this) {
     is JsonPrimitive -> contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
     is JsonObject -> str("grade") ?: str("value")
     else -> null
 }
+
+private fun formatDoubleRu(value: Double): String =
+    String.format(Locale.forLanguageTag("ru"), "%.2f", value)
 
 fun parseEiosDataJson(root: JsonObject): EiosDataParsed {
     val linked = root.bool("linked") ?: true
@@ -291,20 +410,68 @@ fun parseEiosDataJson(root: JsonObject): EiosDataParsed {
         val item = elem as? JsonObject ?: return@mapNotNull null
         val name = item.str("name") ?: item.str("subject") ?: return@mapNotNull null
         val teacher = item.str("teacher") ?: ""
-        val (avgText, _) = formatGpa(raw = item.str("gpa"), numeric = item.dbl("gpa"))
-        val missed = (item.int("missed") ?: item.int("missed_hours") ?: 0).coerceAtLeast(0)
-        val history = buildList {
-            val marks = item.arr("marks")
-            if (marks != null && marks.isNotEmpty()) {
-                for (mark in marks) {
-                    mark.gradeToken()?.let(::add)
+        val missed = (item.int("missed") ?: item.int("missed_hours") ?: item.int("missed_classes") ?: 0)
+            .coerceAtLeast(0)
+        val roomId = item.long("room_id") ?: item.long("roomId")
+        val hasDebts = item.bool("hasDebts") ?: item.bool("has_debts") ?: false
+
+        val markEntries = item.arr("marks").orEmpty().mapNotNull { markElem ->
+            val obj = markElem as? JsonObject ?: return@mapNotNull null
+            val dateRaw = obj.str("date").orEmpty()
+            val iso = parseRussianOrLooseIsoDate(dateRaw)?.toString()
+            val normalized = normalizeEiosMark(obj.str("grade"))
+            val attendanceFlag = obj.str("attendance").orEmpty().lowercase(Locale.forLanguageTag("ru"))
+            val absent = attendanceFlag == "нб" || attendanceFlag == "н/б"
+            val isFinal = obj.bool("isFinal") ?: obj.bool("is_final") ?: false
+            val note = obj.str("task") ?: obj.str("note") ?: if (isFinal) "Итоговая отметка" else ""
+            if (dateRaw.isEmpty() && normalized == null && !absent && note.isEmpty()) {
+                return@mapNotNull null
+            }
+            EiosMarkEntry(
+                dateRaw = dateRaw,
+                isoDate = iso,
+                grade = normalized?.first,
+                numericGrade = normalized?.second,
+                absent = absent,
+                note = note,
+                isFinal = isFinal,
+            )
+        }
+
+        val cleanHistoryPairs = buildList {
+            val rawGrades = item.arr("grades")
+            if (rawGrades != null && rawGrades.isNotEmpty()) {
+                for (g in rawGrades) {
+                    normalizeEiosMark(g.rawMarkText())?.let(::add)
                 }
-            } else {
-                for (g in item.arr("grades").orEmpty()) {
-                    g.gradeToken()?.let(::add)
+            }
+            if (isEmpty()) {
+                val gradesStr = item.str("grades_str")
+                if (gradesStr != null) {
+                    for (token in gradesStr.split(',')) {
+                        normalizeEiosMark(token)?.let(::add)
+                    }
+                }
+            }
+            if (isEmpty() && markEntries.isNotEmpty()) {
+                for (entry in markEntries) {
+                    val label = entry.grade ?: continue
+                    add(label to entry.numericGrade)
                 }
             }
         }
+
+        val rawGpaNum = item.dbl("gpa")?.takeIf { it > 0.0 }
+            ?: item.str("gpa")?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0.0 }
+            ?: item.dbl("average")?.takeIf { it > 0.0 }
+            ?: item.str("average")?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0.0 }
+        val numericAvg = rawGpaNum ?: run {
+            val nums = cleanHistoryPairs.mapNotNull { it.second }
+            if (nums.isNotEmpty()) nums.average() else null
+        }
+        val avgText = numericAvg?.let(::formatDoubleRu) ?: "-"
+        val history = cleanHistoryPairs.map { it.first }
+
         EiosGrade(
             subject = name,
             teacher = teacher,
@@ -312,8 +479,62 @@ fun parseEiosDataJson(root: JsonObject): EiosDataParsed {
             latest = history.lastOrNull(),
             missedHours = missed,
             history = history,
+            numericAverage = numericAvg,
+            marks = markEntries,
+            roomId = roomId,
+            hasDebts = hasDebts,
         )
     }
+
+    val recentGrades = dataObj.arr("recent_grades").orEmpty().mapNotNull { elem ->
+        val obj = elem as? JsonObject ?: return@mapNotNull null
+        val subject = obj.str("disc") ?: obj.str("subject") ?: obj.str("discipline") ?: return@mapNotNull null
+        val normalized = normalizeEiosMark(obj.str("grade")) ?: return@mapNotNull null
+        val rawType = obj.str("type").orEmpty()
+        val type = if (rawType.equals("оценка", ignoreCase = true)) "" else rawType
+        val dateRaw = obj.str("date").orEmpty()
+        val parsedDate = parseRussianOrLooseIsoDate(dateRaw)
+        val dateShort = if (parsedDate != null) {
+            "${parsedDate.dayOfMonth} ${ruMonthsShort[parsedDate.monthValue - 1]}"
+        } else {
+            dateRaw.ifEmpty { "Без даты" }
+        }
+        val dateLabel = if (parsedDate != null) {
+            "${parsedDate.dayOfMonth} ${ruMonthsGenitive[parsedDate.monthValue - 1]} ${parsedDate.year}"
+        } else {
+            dateRaw.ifEmpty { "Без даты" }
+        }
+        EiosRecentGrade(
+            subject = subject,
+            type = type,
+            grade = normalized.first,
+            numericGrade = normalized.second,
+            dateRaw = dateRaw,
+            dateShort = dateShort,
+            dateLabel = dateLabel,
+            teacher = obj.str("teacher").orEmpty(),
+            isNew = obj.bool("is_new") ?: false,
+        )
+    }
+
+    val debts = dataObj.arr("debts").orEmpty().mapNotNull { elem ->
+        when (elem) {
+            is JsonPrimitive -> elem.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                EiosDebt(subject = it, title = "Академическая задолженность", reason = "")
+            }
+            is JsonObject -> {
+                val subject = elem.str("discipline") ?: elem.str("subject") ?: elem.str("name") ?: return@mapNotNull null
+                val title = elem.str("title") ?: elem.str("task") ?: "Задолженность"
+                val reason = elem.str("reason") ?: elem.str("status") ?: elem.str("description").orEmpty()
+                EiosDebt(subject = subject, title = title, reason = reason)
+            }
+            else -> null
+        }
+    }
+
+    val ratingObj = dataObj.obj("rating")
+    val groupRank = ratingObj?.int("rank")?.takeIf { it > 0 }
+    val groupTotal = ratingObj?.int("total")?.takeIf { it > 0 }
 
     return EiosDataParsed(
         linked = true,
@@ -324,6 +545,13 @@ fun parseEiosDataJson(root: JsonObject): EiosDataParsed {
         attendancePct = attendance,
         missedHours = missedHours,
         grades = grades,
+        recentGrades = recentGrades,
+        debts = debts,
+        groupRank = groupRank,
+        groupTotal = groupTotal,
+        curator = root.str("curator") ?: dataObj.str("curator"),
+        course = root.str("course") ?: dataObj.str("course"),
+        specialty = root.str("spec") ?: root.str("specialty") ?: dataObj.str("spec"),
     )
 }
 
@@ -636,6 +864,13 @@ class EiosRepository(
                         attendancePct = parsedData.attendancePct,
                         missedHours = parsedData.missedHours,
                         grades = parsedData.grades,
+                        recentGrades = parsedData.recentGrades,
+                        debts = parsedData.debts,
+                        groupRank = parsedData.groupRank,
+                        groupTotal = parsedData.groupTotal,
+                        curator = parsedData.curator,
+                        course = parsedData.course,
+                        specialty = parsedData.specialty,
                         tasks = if (tasksBody != null) {
                             parseEiosDeadlinesJson(tasksBody, apiBaseUrl = apiBaseUrl)
                         } else {
