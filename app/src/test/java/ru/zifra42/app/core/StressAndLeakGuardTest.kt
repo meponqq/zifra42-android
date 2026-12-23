@@ -13,6 +13,7 @@ import ru.zifra42.app.feature.onboarding.PhoneScreenCanvas
 import ru.zifra42.app.feature.onboarding.computeCockpitCameraZ
 import ru.zifra42.app.feature.onboarding.raycastCockpit
 import ru.zifra42.app.feature.onboarding.resolveScreenAction
+import ru.zifra42.app.feature.schedule.computeChronographSnapshot
 import java.time.LocalDate
 
 /**
@@ -82,6 +83,24 @@ class StressAndLeakGuardTest {
                 val ics = ScheduleIcs.build(listOf(day))
                 assertTrue(ics.startsWith("BEGIN:VCALENDAR"))
                 assertTrue(ics.endsWith("END:VCALENDAR\r\n"))
+            }
+        }
+    }
+
+    @Test
+    fun chronographSurvivesFullDaySweepForEntireDemoWeek() {
+        val baseDate = LocalDate.of(2026, 12, 21)
+        for (dayOffset in 0L..6L) {
+            val day = DemoData.day("ИС-251", baseDate.plusDays(dayOffset), 0)
+            var sec = 0
+            while (sec <= 86_400) {
+                val snap = computeChronographSnapshot(day.lessons, sec, isToday = true)
+                assertTrue(snap.progress.isFinite() && snap.progress in 0f..1f)
+                assertTrue(snap.dayProgress.isFinite() && snap.dayProgress in 0f..1f)
+                assertEquals(6, snap.slots.size)
+                assertTrue(snap.remainingSeconds >= 0)
+                assertTrue(snap.completedPairs in 0..snap.totalPairs)
+                sec += 37
             }
         }
     }

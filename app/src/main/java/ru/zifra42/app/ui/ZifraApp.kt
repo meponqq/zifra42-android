@@ -145,13 +145,20 @@ fun ZifraApp(
     var backgroundedAtMs by rememberSaveable { mutableLongStateOf(0L) }
     val tourRegistry = remember { mutableStateMapOf<String, Rect>() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    var isAppStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
     val context = LocalContext.current
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> backgroundedAtMs = SystemClock.elapsedRealtime()
+                Lifecycle.Event.ON_STOP -> {
+                    isAppStarted = false
+                    backgroundedAtMs = SystemClock.elapsedRealtime()
+                }
                 Lifecycle.Event.ON_START -> {
+                    isAppStarted = true
                     if (backgroundedAtMs > 0L && SystemClock.elapsedRealtime() - backgroundedAtMs >= 30_000L) {
                         unlockedThisSession = false
                     }
@@ -209,6 +216,7 @@ fun ZifraApp(
         )
 
         LaunchedEffect(
+            isAppStarted,
             settings.deliveryMode,
             settings.instantPushEnabled,
             settings.notifyMorningDigest,
@@ -259,7 +267,7 @@ fun ZifraApp(
                 )
                 ForegroundPushMonitor.sync(
                     context = context,
-                    enabled = authed && appDelivery && !settings.instantPushEnabled,
+                    enabled = isAppStarted && authed && appDelivery && !settings.instantPushEnabled,
                 )
             }
         }

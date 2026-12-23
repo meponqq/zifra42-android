@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import ru.zifra42.app.ZifraApplication
 
 /**
@@ -21,19 +23,24 @@ class ZifraFirebaseMessagingService : FirebaseMessagingService() {
         val app = application as? ZifraApplication ?: return
         val deviceId = PushTransportBridge.stableDeviceId(this)
         serviceScope.launch {
-            runCatching {
-                app.container.authRepository.restoreSession()
-                app.container.registerFcmToken(deviceId, token)
+            withTimeoutOrNull(15_000L) {
+                runCatching {
+                    app.container.authRepository.restoreSession()
+                    app.container.registerFcmToken(deviceId, token)
+                }
             }
         }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         val app = application as? ZifraApplication ?: return
-        serviceScope.launch {
-            runCatching {
-                app.container.authRepository.restoreSession()
-                PushTransportBridge.pullPendingOverTls(app)
+        // Keep FCM's wake-lock alive on the worker thread until TLS pull completes in Doze.
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(15_000L) {
+                runCatching {
+                    app.container.authRepository.restoreSession()
+                    PushTransportBridge.pullPendingOverTls(app)
+                }
             }
         }
     }

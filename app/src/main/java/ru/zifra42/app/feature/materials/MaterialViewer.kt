@@ -656,11 +656,15 @@ private fun loadImagePage(context: Context, source: MaterialSource): ImageBitmap
     val largest = maxOf(original.width, original.height)
     val bitmap = if (largest > MAX_IMAGE_DIMENSION) {
         val ratio = MAX_IMAGE_DIMENSION.toFloat() / largest
-        original.scale(
+        val scaled = original.scale(
             (original.width * ratio).roundToInt().coerceAtLeast(1),
             (original.height * ratio).roundToInt().coerceAtLeast(1),
             true,
         )
+        if (scaled !== original) {
+            original.recycle()
+        }
+        scaled
     } else {
         original
     }

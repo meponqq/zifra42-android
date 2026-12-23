@@ -13,11 +13,13 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -272,8 +274,12 @@ internal suspend fun consumePushStream(
             .build()
 
         var gotUnauthorized = false
+        val call = sseClient.newCall(req)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
         try {
-            sseClient.newCall(req).execute().use { resp ->
+            call.execute().use { resp ->
                 if (resp.code == 401 || resp.code == 403) {
                     gotUnauthorized = true
                     return@use
@@ -308,10 +314,15 @@ internal suspend fun consumePushStream(
                     }
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: IOException) {
             // Transient network drop; reconnect with bounded backoff.
         } catch (_: Throwable) {
             // Keep stream alive cleanly on malformed frames.
+        } finally {
+            cancelHandle?.dispose()
+            call.cancel()
         }
 
         if (gotUnauthorized) {

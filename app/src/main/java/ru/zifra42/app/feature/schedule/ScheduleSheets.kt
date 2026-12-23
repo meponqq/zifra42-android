@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -843,11 +844,20 @@ fun BellsSheet(
     group: String = "",
     subgroup: Int = 0,
     isToday: Boolean = true,
+    nowSecondsOverride: Int? = null,
 ) {
     val colors = LocalZifraColors.current
     val haptics = rememberZifraHaptics()
     val officialBells = CollegeBells.official
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val inspection = LocalInspectionMode.current
+    val liveSecondsState = rememberCollegeSeconds(enabled = isToday && nowSecondsOverride == null && !inspection)
+    val effectiveNowSeconds = when {
+        nowSecondsOverride != null -> nowSecondsOverride.coerceIn(0, 86_399)
+        isToday && !inspection -> liveSecondsState.value
+        else -> (nowMinutes * 60).coerceIn(0, 86_399)
+    }
+    val effectiveNowMinutes = effectiveNowSeconds / 60
 
     val agenda = remember(lessons, isToday) {
         if (!isToday) {
@@ -886,139 +896,15 @@ fun BellsSheet(
         else -> "Общая сетка колледжа · 6 пар по 75 минут"
     }
 
-    val activeRow = rows.firstOrNull { nowMinutes in it.startMinutes until it.endMinutes }
-    val activeBreak = rows.zipWithNext().firstOrNull { (a, b) -> nowMinutes in a.endMinutes until b.startMinutes }
-    val slotProgress: Float? = when {
-        !isToday -> null
-        activeRow != null -> ((nowMinutes - activeRow.startMinutes).toFloat() /
-            (activeRow.endMinutes - activeRow.startMinutes).coerceAtLeast(1)).coerceIn(0.03f, 1f)
-        activeBreak != null -> ((nowMinutes - activeBreak.first.endMinutes).toFloat() /
-            (activeBreak.second.startMinutes - activeBreak.first.endMinutes).coerceAtLeast(1)).coerceIn(0.03f, 1f)
-        else -> null
-    }
-    val statusText = when {
-        !isToday -> "С ${formatClock(officialBells.first().startMinutes)} до ${formatClock(officialBells.last().endMinutes)}"
-        activeRow != null -> "Идёт ${activeRow.pair}-я пара · осталось ${durationLabel(activeRow.endMinutes - nowMinutes)}"
-        activeBreak != null -> {
-            val gap = activeBreak.second.startMinutes - activeBreak.first.endMinutes
-            val label = if (gap >= 30) "Большая перемена" else "Перемена"
-            "$label · до ${activeBreak.second.pair}-й пары ${durationLabel(activeBreak.second.startMinutes - nowMinutes)}"
-        }
-        nowMinutes < (rows.firstOrNull()?.startMinutes ?: 0) -> {
-            "До ${rows.first().pair}-й пары ${durationLabel(rows.first().startMinutes - nowMinutes)}"
-        }
-        personal -> "На сегодня пары закончились"
-        else -> "С ${formatClock(officialBells.first().startMinutes)} до ${formatClock(officialBells.last().endMinutes)}"
-    }
-    val heroBorderBrush = remember(colors.isLight, colors.border) {
-        Brush.verticalGradient(
-            colors = listOf(
-                if (colors.isLight) colors.border else Color.White.copy(alpha = 0.11f),
-                colors.border,
-            ),
-        )
-    }
-
     ZifraBottomSheet(onDismissRequest = onDismiss) {
         SheetTitle(title = "Расписание звонков", subtitle = description, onClose = onDismiss)
         Spacer(Modifier.height(ZifraSpacing.md))
 
-        // Live College Clock Hero Card
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = ZifraShapes.card,
-            color = colors.surfaceElevated,
-            border = BorderStroke(1.dp, heroBorderBrush),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            LiveBreathingDot(color = colors.scheduleAccent, size = 5.5.dp)
-                            Text(
-                                text = "Сейчас в колледже · UTC+7",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                            )
-                        }
-                        Text(
-                            text = statusText,
-                            style = ZifraTypography.tabular(MaterialTheme.typography.titleSmall).copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.textPrimary,
-                        )
-                    }
-                    Surface(
-                        shape = ZifraShapes.control,
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.border),
-                    ) {
-                        Text(
-                            text = formatClock(nowMinutes.coerceIn(0, 1439)),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = ZifraTypography.tabular(MaterialTheme.typography.titleLarge).copy(
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                if (slotProgress != null) {
-                    val trackColor = colors.surfaceSelected
-                    val accentStart = colors.scheduleAccent.copy(alpha = 0.72f)
-                    val accentEnd = colors.scheduleAccent
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(5.dp)
-                                .drawWithCache {
-                                    val radius = CornerRadius(size.height / 2f, size.height / 2f)
-                                    val fillBrush = Brush.horizontalGradient(listOf(accentStart, accentEnd))
-                                    onDrawBehind {
-                                        drawRoundRect(color = trackColor, size = size, cornerRadius = radius)
-                                        drawRoundRect(
-                                            brush = fillBrush,
-                                            size = Size(size.width * slotProgress, size.height),
-                                            cornerRadius = radius,
-                                        )
-                                    }
-                                },
-                        )
-                        Text(
-                            text = "${(slotProgress * 100).toInt()}%",
-                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.scheduleAccent,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
+        BellsOrbitalHero(
+            lessons = if (isToday) lessons else emptyList(),
+            nowSeconds = effectiveNowSeconds,
+            isToday = isToday,
+        )
         Spacer(Modifier.height(ZifraSpacing.md))
 
         val animationsEnabled = LocalZifraAnimationsEnabled.current
@@ -1042,7 +928,13 @@ fun BellsSheet(
             ) { (isPersonal, currentRows) ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     currentRows.forEachIndexed { index, row ->
-                        val isLive = isToday && nowMinutes in row.startMinutes until row.endMinutes
+                        val isLive = isToday && effectiveNowMinutes in row.startMinutes until row.endMinutes
+                        val liveFraction = if (isLive) {
+                            val spanSec = ((row.endMinutes - row.startMinutes) * 60).coerceAtLeast(1)
+                            ((effectiveNowSeconds - row.startMinutes * 60).toFloat() / spanSec).coerceIn(0.03f, 1f)
+                        } else {
+                            0f
+                        }
                         val nextRow = currentRows.getOrNull(index + 1)
                         val gap = if (nextRow != null) nextRow.startMinutes - row.endMinutes else 0
                         val cardColor = if (isLive) {
@@ -1059,7 +951,7 @@ fun BellsSheet(
                             color = cardColor,
                             border = BorderStroke(1.dp, cardBorder),
                         ) {
-                            Box(
+                            Column(
                                 modifier = if (isLive) {
                                     Modifier.drawWithCache {
                                         val barW = 3.dp.toPx()
@@ -1255,13 +1147,34 @@ fun BellsSheet(
                                         }
                                     }
                                 }
+                                if (isLive) {
+                                    val trackColor = colors.surfaceSelected
+                                    val accentFill = colors.scheduleAccent
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+                                            .height(4.dp)
+                                            .drawWithCache {
+                                                val r = CornerRadius(size.height / 2f, size.height / 2f)
+                                                onDrawBehind {
+                                                    drawRoundRect(color = trackColor, size = size, cornerRadius = r)
+                                                    drawRoundRect(
+                                                        color = accentFill,
+                                                        size = Size(size.width * liveFraction, size.height),
+                                                        cornerRadius = r,
+                                                    )
+                                                }
+                                            },
+                                    )
+                                }
                             }
                         }
 
                         if (gap > 0) {
                             val isBig = gap >= 30
                             val breakLabel = if (isBig) "Большая перемена" else "Перемена"
-                            val breakActive = isToday && nextRow != null && nowMinutes in row.endMinutes until nextRow.startMinutes
+                            val breakActive = isToday && nextRow != null && effectiveNowMinutes in row.endMinutes until nextRow.startMinutes
                             val highlight = isBig || breakActive
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),

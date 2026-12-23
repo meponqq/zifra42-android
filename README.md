@@ -49,14 +49,15 @@
   <a href="docs/screenshots/onboarding-appearance.png">Палитры в 3D</a> ·
   <a href="docs/screenshots/auth-screen.png">Экран входа</a> ·
   <a href="docs/screenshots/reminder-notification.png">Уведомление</a> ·
-  <a href="docs/screenshots/material-viewer-page1.png">Просмотрщик PDF</a>
+  <a href="docs/screenshots/material-viewer-page1.png">Просмотрщик PDF</a> ·
+  <a href="docs/screenshots/tour-spotlight.png">Экскурсия</a>
 </p>
 
 ## Основные возможности
 
 - **Дизайн-система Graphite:** строгий монохром (`#F2F2F5` / `#18181B`), 6 палитр, 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), статические TTF `Onest` / `Manrope` / `Inter` / `Montserrat`, адаптивные экраны (телефон и планшет `>= 840dp`).
 - **3D-онбординг на Filament:** 4 интерактивных шага (`cockpit.glb`, Apache-2.0), поворот корпуса, обзор 360°, синхронные звонки и адаптивный энергосберегающий режим (`ZifraMotionPolicy`).
-- **Расписание:** день и неделя, свайпы без лишних стрелок, 6-дневная полоса `DayStrip`, календарь на `HorizontalPager`, сетка звонков `BellsSheet`, поиск, избранные группы, заметки, экспорт `.ics`, импорт в календарь Android, привязка не-администраторов к своей группе из ЭИОС.
+- **Расписание:** день и неделя, свайпы без лишних стрелок, 3D-хронограф дня `ScheduleLiveHeroCard` с пропорциональной шкалой пар и интерактивный 6-сегментный орбитальный циферблат в `BellsSheet` (`DayTimelineRail`, живой тик секунд), 6-дневная полоса `DayStrip`, календарь на `HorizontalPager`, поиск, избранные группы, заметки, экспорт `.ics`, импорт в календарь Android, привязка не-администраторов к своей группе из ЭИОС.
 - **ЭИОС и аналитика (`v0.8.1`):** мгновенное открытие из кэша и поэтапная дозагрузка вкладок, графики на Jetpack Compose `Canvas` (средний балл по предметам, динамика оценок, распределение `5/4/3/2`), поиск/сортировка предметов, калькулятор «сколько пятёрок до 4,50», каталог преподавателей и студентов с запуском диалога прямо из карточки предмета, комнаты, задания с multipart-загрузкой файлов (до 5 файлов / 20 МБ), онлайн-курсы и просмотр PDF/изображений.
 - **Мгновенные уведомления (App-First + optional FCM):** data-only FCM строго в `official` flavor (`community`/`dev` на 100% без Google-зависимостей; при активном FCM фоновая плашка отключается), прямой SSE-канал доставки (`<1 сек`) как FOSS-fallback, скрываемая системная плашка, in-process режим без плашки, утренние (`07:40`) и воскресные (`18:00`) сводки, выбор режима (`Приложение` / `Приложение + TG` / `Только Telegram`), напоминания о парах (`5/10/15/30 мин`), виджет и 4 app shortcuts.
 - **Новости и обновления:** лента новостей и релизов с комментариями и реакциями, встроенный `AppUpdater` с каналами `Релиз`/`Бета`, защитой от перезаписи форков официальными APK, лимитом загрузки 120 МБ и потоковой проверкой SHA-256.
@@ -100,7 +101,7 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 .\gradlew.bat --no-daemon :app:assembleCommunityDebug :app:testOfficialDebugUnitTest :app:lintOfficialDebug
 ```
 
-Локально проверено на `v0.8.1`+: **124/124 JVM-тестов** (`26` suites), **13/13 instrumented-тестов** (`ZifraAndroidQA`, API 35), `lintOfficialDebug`: **`0 errors`**, `FIREBASE_LEAK_COMMUNITY=0`, гигиена `DASH_HITS=0`, `HARDCODED_HITS=0`.
+Локально проверено на `main`: **132/132 JVM-тестов** (`28` suites), **13/13 instrumented-тестов** (`ZifraAndroidQA`, API 35), `lintOfficialDebug`: **`0 errors`**, `FIREBASE_LEAK_COMMUNITY=0`, гигиена `DASH_HITS=0`, `HARDCODED_HITS=0`.
 
 ### Проверка подписанного APK
 
