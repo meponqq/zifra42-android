@@ -1,8 +1,8 @@
 # ART Baseline Profile for fast cold start and hot navigation paths.
 Lru/zifra42/app/ZifraApplication;
-Lru/zifra42/app/ZifraApplication;->onCreate()V
+HSPLru/zifra42/app/ZifraApplication;->onCreate()V
 Lru/zifra42/app/MainActivity;
-Lru/zifra42/app/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLru/zifra42/app/MainActivity;->onCreate(Landroid/os/Bundle;)V
 Lru/zifra42/app/AppContainer;
 Lru/zifra42/app/ui/ZifraAppKt;
 Lru/zifra42/app/core/datastore/SettingsStore;
