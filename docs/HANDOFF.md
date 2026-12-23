@@ -25,21 +25,22 @@ Debug UI Gallery открывает встроенный 2-страничный 
 страницы 1/2 -> 2/2 и скачивание в `Downloads/Zifra 42`; zoom, Share и
 image-путь не UI-тестированы. Реальные EIOS-вложения и remote URL не подключены.
 
-**Дополнение, раунд 12-13.** Перенесён реальный логотип `Ц42`, добавлена
-монохромная иконка уведомлений `Ц42` в `ic_stat_zifra.xml` и
-`ic_launcher_monochrome.xml` (Graphite `#18181B`, без `largeIcon` справа,
-компактный заголовок `2-я пара через 10 мин · 09:55`). Онбординг переведён на
-реальную PBR-модель `assets/intro/cockpit.glb` через **Google Filament 1.82.0**
-(Apache-2.0) и `PhoneScreenCanvas.kt` (`786x1572`). Добавлены нативные свайпы:
-`HorizontalPager` в onboarding (синхронизирован с поворотом 3D-телефона) и
-ЭИОС, direction-locked свайп с живым откликом и направленным `AnimatedContent`
-в расписании. Проверено на `emulator-5582`: 44 JVM-теста (11 suites),
-9 instrumented-тестов (2 Room + 5 Schedule UI + 2 Onboarding UI),
-lint 0 errors / 7 warnings / 1 hint, APK 51 217 619 байт, SHA-256
-`35ac66e39f5eb5936741ba4846d2266dbb606554fb4cbba361de3fb1a8e5d78b`.
-Выявлен нюанс с шрифтами: `res/font/onest_*.ttf` имеют сигнатуру WOFF2
-(`77 4F 46 32`), поэтому `PhoneScreenCanvas.kt` использует безопасный fallback
-на настоящие TTF `manrope_*`. Серверные `/api/app-auth/*` ожидают активации.
+**Дополнение, раунд 12-14.** Для уведомлений (`drawable-mdpi..xxxhdpi/ic_stat_zifra.png`)
+и адаптивной иконки (`ic_launcher_foreground.png`, `ic_launcher_monochrome.png`)
+используется настоящий изометрический логотип `Ц42`, вырезанный из
+`zifra_logo.png` (Graphite `#18181B`, без `largeIcon` справа, заголовок
+`2-я пара через 10 мин · 09:55`). Все 4 файла `res/font/onest_*.ttf`
+сконвертированы из WOFF2 в настоящий TrueType TTF (`00 01 00 00`, 658 глифов).
+Онбординг работает на реальной PBR-модели `assets/intro/cockpit.glb` через
+**Google Filament 1.82.0** (Apache-2.0) и `PhoneScreenCanvas.kt` (`786x1572`).
+Добавлены нативные свайпы (`HorizontalPager` в onboarding/ЭИОС, direction-locked
+свайп с живым откликом и направленным `AnimatedContent` в расписании).
+Проверено на `emulator-5582`: 44 JVM-теста (11 suites), 9 instrumented-тестов
+(2 Room + 5 Schedule UI + 2 Onboarding UI), lint 0 errors / 7 warnings / 1 hint,
+APK 51 723 115 байт, SHA-256
+`6da0d26d2666d440c7b35f71ba39d57584b71d299ba085f265f5ae8339a5c4d1`.
+CI run `51257781905` (коммит `1fc0ccf`) завершился `success`. Серверные
+`/api/app-auth/*` ожидают активации на бэкенде.
 
 ## Где мы
 

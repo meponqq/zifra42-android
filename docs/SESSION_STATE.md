@@ -350,6 +350,32 @@
   `Математический анализ · каб. 312`, кнопки `Отложить на 5 мин` и `Открыть`).
   `logcat AndroidRuntime:E`: пуст.
 
+## 23.12.2026. Раунд 14: настоящий изометрический логотип `Ц42` и TTF `Onest`
+
+- **Иконки из реального `zifra_logo.png`:** удалены упрощённые векторы
+  `ic_stat_zifra.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`.
+  Из `res/drawable-nodpi/zifra_logo.png` (с отсечением внешней рамки и
+  изолированных артефактов, bbox `(34, 26, 126, 134)`) сгенерированы:
+  `drawable-mdpi..xxxhdpi/ic_stat_zifra.png` (24..96 px, чистый белый
+  силуэт с сохранением граней), `drawable-nodpi/ic_launcher_foreground.png`
+  (432x432, металлический 3D-логотип) и `drawable-nodpi/ic_launcher_monochrome.png`
+  (432x432, белый силуэт).
+- **Шрифты `onest_*.ttf`:** все 4 файла сконвертированы `fontTools.ttLib.TTFont`
+  из WOFF2 в настоящий TrueType TTF (`magic=00010000`, 658 глифов, ~66 КБ).
+- **GitHub Actions:** run `51257781905` (коммит `1fc0ccf`) завершился `success`.
+- **Проверки:** `.\gradlew.bat --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:connectedDebugAndroidTest`
+  - `BUILD SUCCESSFUL in 1m 1s`, exit code `0`.
+  - Unit: **44 tests, 11 suites, 0 failures, 0 errors**.
+  - Instrumented (`emulator-5582`): **9/9** (`RoomScheduleCacheTest` 2/2,
+    `OnboardingScreenUiTest` 2/2, `ScheduleScreenUiTest` 5/5).
+  - Lint: **0 errors, 7 warnings, 1 hint**.
+  - APK: **51 723 115 байт**, SHA-256
+    `6da0d26d2666d440c7b35f71ba39d57584b71d299ba085f265f5ae8339a5c4d1`.
+- **Скриншоты проверены на `emulator-5582`:** `reminder-notification.png`
+  (настоящий изометрический `Ц42` в тёмном круге `#18181B` слева, текст и
+  кнопки без обрезания) и `onboarding-intro.png` (реальный `cockpit.glb` +
+  настоящий TrueType `Onest`). `logcat AndroidRuntime:E`: пуст.
+
 ## История первой переработки
 
 Дата: 23.12.2026, около 04:20 МСК. Этап: завершение первой крупной

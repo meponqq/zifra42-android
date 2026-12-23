@@ -61,9 +61,12 @@
   RemoteRepository, напоминания, Room-кэш, кодек, ICS, layout-fixer,
   детектор изменений и Keystore session store); плюс 9 instrumented-
   тестов (2 Room DAO + 5 Compose UI расписания + 2 Compose UI onboarding).
-- Раунд 12-13: реальный логотип `Ц42`, монохромная иконка уведомлений `Ц42`
-  (`ic_stat_zifra.xml` и `ic_launcher_monochrome.xml`), Graphite-цвет `#18181B`,
-  3D-модель `assets/intro/cockpit.glb` на **Google Filament 1.82.0** (Apache-2.0)
+- Раунд 12-14: реальный изометрический логотип `Ц42` в уведомлениях
+  (`res/drawable-mdpi..xxxhdpi/ic_stat_zifra.png`) и адаптивной иконке
+  (`ic_launcher_foreground.png`, `ic_launcher_monochrome.png`),
+  Graphite-цвет `#18181B`, настоящие TrueType-шрифты `onest_*.ttf`
+  (сконвертированы из WOFF2, `00 01 00 00`, 658 глифов), 3D-модель
+  `assets/intro/cockpit.glb` на **Google Filament 1.82.0** (Apache-2.0)
   с живым `786x1572` Canvas-экраном (`PhoneScreenCanvas.kt`), нативные свайпы
   (`HorizontalPager` в onboarding/ЭИОС, direction-locked свайп с живым откликом
   и направленным `AnimatedContent` в расписании), `AuthScreen`/`AuthRepository`/
@@ -262,9 +265,10 @@ manifest `~/.android/cache/preview/.../_app@debug.json` и daemon log.
 
 ## Проверено на 23.12.2026
 
-- `:app:assembleDebug` BUILD SUCCESSFUL; APK 51 217 619 байт (debug, с
+- `:app:assembleDebug` BUILD SUCCESSFUL; APK 51 723 115 байт (debug, с
   нативными библиотеками Google Filament для всех ABI),
-  SHA-256 `35ac66e39f5eb5936741ba4846d2266dbb606554fb4cbba361de3fb1a8e5d78b`.
+  SHA-256 `6da0d26d2666d440c7b35f71ba39d57584b71d299ba085f265f5ae8339a5c4d1`.
+- GitHub Actions `Android CI` run `51257781905` (коммит `1fc0ccf`): `success`.
 - `:app:testDebugUnitTest`: 44 tests, 0 failures, 0 errors (11 suites).
 - `:app:connectedDebugAndroidTest`: 9 instrumented-тестов (2 Room DAO +
   5 Compose UI расписания + 2 Compose UI onboarding), 0 failures/errors на
@@ -284,10 +288,8 @@ manifest `~/.android/cache/preview/.../_app@debug.json` и daemon log.
   отрендерен. Двухпанельного контента пока нет.
 - lint: 0 errors, 7 warnings, 1 hint (обновления Gradle/Kotlin, `ObsoleteSdkInt`
   и устаревший конструктор `Texture.PixelBufferDescriptor` в Filament).
-- Наблюдение по шрифтам: `res/font/onest_*.ttf` имеют сигнатуру WOFF2
-  (`77 4F 46 32`), а не TTF (`00 01 00 00`); в `PhoneScreenCanvas.kt` добавлен
-  безопасный fallback на настоящие TTF `manrope_*`. Исходные файлы шрифтов не
-  изменялись.
+- Шрифты `res/font/onest_*.ttf` сконвертированы из WOFF2 (`77 4F 46 32`) в
+  настоящие TrueType TTF (`00 01 00 00`, 658 глифов каждый).
 
 ## Ветка, коммиты, публикация
 

@@ -5,8 +5,11 @@
 скриншотом или Preview. Реальное подключение к серверу не считается
 выполненным, пока для него нет auth и подтверждённого ответа API.
 
-- [x] Раунд 12-13: реальный логотип `Ц42`, монохромная иконка уведомлений
-  `Ц42` (`#18181B`, без `largeIcon` справа, заголовок `2-я пара через 10 мин · 09:55`),
+- [x] Раунд 12-14: реальный изометрический логотип `Ц42` из `zifra_logo.png`
+  для уведомлений (`ic_stat_zifra.png` mdpi..xxxhdpi, `#18181B`, без `largeIcon`
+  справа, заголовок `2-я пара через 10 мин · 09:55`) и адаптивной иконки
+  (`ic_launcher_foreground.png`, `ic_launcher_monochrome.png`), конвертация
+  `res/font/onest_*.ttf` из WOFF2 в настоящий TTF (`00 01 00 00`, 658 глифов),
   реальная 3D-модель `assets/intro/cockpit.glb` на **Google Filament 1.82.0**
   (Apache-2.0) с `PhoneScreenCanvas` (`786x1572`), нативные свайпы
   (`HorizontalPager` в onboarding/ЭИОС, direction-locked свайп + живое
@@ -14,9 +17,8 @@
   (`AuthScreen` + `AuthRepository` + `SecureSessionStore` AES-GCM), 4 канала
   уведомлений с кнопкой «Отложить на 5 мин», `ScheduleChangeDetector`,
   `OngoingLessonNotifier`, живой предпросмотр и мини-карточки палитр в профиле,
-  44 JVM-теста + 9 instrumented-тестов, lint 0 errors / 7 warnings / 1 hint.
-- [ ] Заменить WOFF2-файлы `res/font/onest_*.ttf` на настоящие TTF (в
-  `PhoneScreenCanvas.kt` сейчас безопасный fallback на `manrope_*`).
+  44 JVM-теста + 9 instrumented-тестов, lint 0 errors / 7 warnings / 1 hint,
+  CI run `51257781905` `success`.
 - [ ] Серверные `/api/app-auth/*` и реальная выдача токенов (ожидает бэкенд).
 
 ## 01. Окружение
