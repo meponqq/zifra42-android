@@ -43,7 +43,7 @@
   профиле, `AppUpdater` с обязательной проверкой SHA-256.
 - [x] P1-P5 + аудит багов (12 фиксов утечек/гонок/безопасности + 3 CodeQL
   `PendingIntent` фикса) + 7 motion/3D апгрейдов + приватная телеметрия
-  (`core/telemetry/` + `TelemetryDiagnosticsSheet`): 77/77 JVM (`18` suites),
+  (`core/telemetry/` + `TelemetryDiagnosticsSheet`): 83/83 JVM (`19` suites),
   12/12 instrumented, lint `0 errors, 3 warnings, 0 hints` (только уведомления
   о новых версиях Gradle/Kotlin), R8 `assembleRelease` PASS (`29.6 МБ`), live
   AVD проверка (`BG_LOG_LINES=0`, `ERR_LOG_LINES=0`, `Activities: 1`,
@@ -68,14 +68,21 @@
   PR-шаблон, `setup-java@v5`, Private Vulnerability Reporting, Dependabot
   alerts & security updates, Discussions, защита `main` (`Build`, 1 approval,
   `code_owner`, linear).
+- [x] Реальное подключение `/api/eios/{data,deadlines,courses,chat/threads}`
+  на клиенте (`EiosRepository.kt`, реальные секции в `EiosScreen.kt` с
+  loading/error/unlinked/refresh и soft-fail вторичных вкладок),
+  автоподстановка группы из `AuthSession.group` (`SecureSessionStore`,
+  `AuthRepository`, `ZifraApp`) и `6` JVM-тестов `EiosRepositoryTest.kt`.
 - [x] Очистка репозитория: удалены 17 старых прогонов CI, устаревшие
   скриншоты и историческая археология в документации.
 
 ## Впереди
 
-- [ ] Активация серверных `/api/app-auth/*` и реального входа Telegram/ЭИОС.
-- [ ] Подключение реальных `/api/eios/*` (оценки, задания, курсы, чат) и
-  загрузки вложений из сети.
+- [ ] Деплой серверных `/api/app-auth/*`, `/app-auth/callback`,
+  `/api/app-telemetry` и `/start android_auth_<state>` (реализованы и
+  проверены в `server_rs/` локально; ждут сборки под Linux/WSL и деплоя на
+  `shield`).
+- [ ] Загрузка вложений и интерактивная отправка ответов/сообщений в ЭИОС.
 - [ ] Проверка на физическом устройстве (аппаратный GPU 60/90/120 Гц,
   сильная биометрия `AndroidKeyStore`, подписанный R8 release, батарея,
   TalkBack, launcher widget).

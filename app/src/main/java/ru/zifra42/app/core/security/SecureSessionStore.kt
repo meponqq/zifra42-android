@@ -43,6 +43,7 @@ data class AuthSession(
     val eiosLinked: Boolean = false,
     val telegramLinked: Boolean = false,
     val accessToken: String? = null,
+    val group: String? = null,
 )
 
 /** Сохранённые данные для восстановления сессии между запусками. */
@@ -55,6 +56,7 @@ data class PersistedSessionData(
     val deviceId: String?,
     val eiosLinked: Boolean,
     val telegramLinked: Boolean,
+    val group: String? = null,
 )
 
 /** Абстракция шифрования, позволяющая тестировать хранилище в JVM-тестах. */
@@ -136,6 +138,7 @@ class DataStoreSessionPersistence(
     private val deviceKey = stringPreferencesKey("device_id")
     private val eiosLinkedKey = stringPreferencesKey("eios_linked")
     private val tgLinkedKey = stringPreferencesKey("tg_linked")
+    private val groupKey = stringPreferencesKey("student_group")
     private val pendingTgStateKey = stringPreferencesKey("pending_tg_state")
     private val pendingTgExpiryKey = longPreferencesKey("pending_tg_expiry")
 
@@ -157,6 +160,7 @@ class DataStoreSessionPersistence(
             deviceId = prefs[deviceKey],
             eiosLinked = prefs[eiosLinkedKey] == "true",
             telegramLinked = prefs[tgLinkedKey] == "true",
+            group = prefs[groupKey],
         )
     }
 
@@ -174,6 +178,7 @@ class DataStoreSessionPersistence(
             if (!data.deviceId.isNullOrBlank()) prefs[deviceKey] = data.deviceId else prefs.remove(deviceKey)
             prefs[eiosLinkedKey] = data.eiosLinked.toString()
             prefs[tgLinkedKey] = data.telegramLinked.toString()
+            if (!data.group.isNullOrBlank()) prefs[groupKey] = data.group else prefs.remove(groupKey)
         }
     }
 
@@ -231,6 +236,7 @@ class SecureSessionStore(
             eiosLinked = stored.eiosLinked,
             telegramLinked = stored.telegramLinked,
             accessToken = memoryAccessToken,
+            group = stored.group,
         )
     }
 
@@ -247,6 +253,7 @@ class SecureSessionStore(
                 deviceId = session.deviceId,
                 eiosLinked = session.eiosLinked,
                 telegramLinked = session.telegramLinked,
+                group = session.group,
             ),
         )
     }

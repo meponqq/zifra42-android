@@ -25,5 +25,5 @@
 | Виджет главного экрана и app shortcuts | нет прямого аналога | `ZifraScheduleWidgetProvider`, `shortcuts.xml` | IMPLEMENTED |
 | Подписанные R8 ABI-split + SLSA + SHA-256 | нет прямого аналога | `release.yml` (Node 24, `attest-build-provenance@v4`), `AppUpdater` | TESTED |
 | Приватная телеметрия и диагностика | нет прямого аналога | `core/telemetry/AppTelemetry.kt`, `TelemetryDiagnosticsSheet` | TESTED (unit + AVD) |
-| Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository`, `SecureSessionStore` | BLOCKED (сервер) |
-| ЭИОС: оценки, «Что делать сегодня», задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosScreen` (цветной GPA, «Что делать сегодня», синтетика) | DEMO / BLOCKED |
+| Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository`, `SecureSessionStore` (+ `group` auto-sync) | IMPLEMENTED (бэкенд в `server_rs`, ждёт деплоя) |
+| ЭИОС: оценки, «Что делать сегодня», задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosRepository` + `EiosScreen` (реальный `/api/eios/*` с soft-fail + demo) | TESTED (unit) / ждёт деплоя auth |

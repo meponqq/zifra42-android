@@ -4,6 +4,25 @@
 
 ## Что сделано
 
+0. **Релиз `v0.4.0`: клиент `/api/eios/*` и автоподстановка группы:**
+   - В `ZifraApi.kt` добавлены `GET api/eios/data`, `api/eios/deadlines`,
+     `api/eios/courses` и `api/eios/chat/threads` (с `X-Session-Token`).
+   - Создан `core/data/EiosRepository.kt` с чистыми парсерами
+     (`parseEiosDataJson`, `parseEiosDeadlinesJson`, `parseEiosCoursesJson`,
+     `parseEiosChatThreadsJson`) и параллельной загрузкой с soft-fail
+     вторичных вкладок; добавлено 6 unit-тестов в `EiosRepositoryTest.kt`.
+   - В `AuthSession` / `PersistedSessionData` добавлено поле `group`;
+     `AuthRepository` сохраняет его при входе/refresh, а `ZifraApp`
+     автоматически выставляет группу пользователя при пустой настройке.
+   - `EiosScreen.kt` рендерит реальные оценки, задания, курсы и чаты при
+     наличии сессии с access-токеном (loading skeleton, error retry,
+     unlinked CTA и кнопка обновления в заголовке), сохраняя demo и locked
+     режимы.
+   - В `server_rs/` реализованы и проверены локально (`cargo check`,
+     `cargo test app_auth` 6/6) `/api/app-auth/*`, `/app-auth/callback`,
+     `/api/app-telemetry` и `/start android_auth_<state>` (ждёт сборки под
+     Linux/WSL и деплоя на `shield`).
+
 1. **P1-P5 паритет с Mini App, производительность и чистый lint:**
    - **BellsSheet и 3D-звонки:** удалена лишняя кнопка «Звук звонка» и код
      `AudioTrack` / `BellWaveBars`; в `PhoneScreenCanvas` шторка звонков

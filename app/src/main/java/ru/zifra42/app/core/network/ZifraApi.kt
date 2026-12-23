@@ -1,6 +1,7 @@
 package ru.zifra42.app.core.network
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -113,4 +114,25 @@ interface ZifraApi {
     suspend fun sendTelemetry(
         @Body payload: TelemetryBatchPayload,
     ): Response<Unit>
+
+    @GET("api/eios/data")
+    suspend fun eiosData(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("force") force: String = "0",
+    ): Response<JsonObject>
+
+    @GET("api/eios/deadlines")
+    suspend fun eiosDeadlines(
+        @Header("X-Session-Token") sessionToken: String,
+    ): Response<JsonObject>
+
+    @GET("api/eios/courses")
+    suspend fun eiosCourses(
+        @Header("X-Session-Token") sessionToken: String,
+    ): Response<JsonObject>
+
+    @GET("api/eios/chat/threads")
+    suspend fun eiosChatThreads(
+        @Header("X-Session-Token") sessionToken: String,
+    ): Response<JsonObject>
 }

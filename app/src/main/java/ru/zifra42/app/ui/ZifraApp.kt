@@ -147,6 +147,14 @@ fun ZifraApp(
         container.authRepository.restoreSession()
     }
 
+    LaunchedEffect(session.isAuthenticated, session.group, loadedSettings?.group) {
+        val currentSettings = loadedSettings ?: return@LaunchedEffect
+        val syncedGroup = session.group?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+        if (session.isAuthenticated && currentSettings.group.isBlank()) {
+            container.settingsStore.selectGroup(syncedGroup)
+        }
+    }
+
     val settings = loadedSettings
     if (settings == null) {
         Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0D0E11)))
@@ -332,6 +340,8 @@ fun ZifraApp(
                                     EiosScreen(
                                         isDemo = settings.demoMode && BuildConfig.DEBUG,
                                         isAuthenticated = session.isAuthenticated,
+                                        hasAccessToken = !session.accessToken.isNullOrBlank(),
+                                        eiosRepository = container.eiosRepository,
                                         onOpenAuth = { showAuth = true },
                                     )
                                 }

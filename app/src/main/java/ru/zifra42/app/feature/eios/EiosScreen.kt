@@ -67,6 +67,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import ru.zifra42.app.core.data.EiosLoadResult
+import ru.zifra42.app.core.data.EiosRepository
+import ru.zifra42.app.core.data.EiosSnapshot
+import ru.zifra42.app.core.data.EiosTaskBucket
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
@@ -204,6 +208,8 @@ fun EiosScreen(
     isDemo: Boolean,
     modifier: Modifier = Modifier,
     isAuthenticated: Boolean = false,
+    hasAccessToken: Boolean = false,
+    eiosRepository: EiosRepository? = null,
     onOpenAuth: () -> Unit = {},
 ) {
     val colors = LocalZifraColors.current
@@ -216,6 +222,35 @@ fun EiosScreen(
     var taskFilter by rememberSaveable { mutableStateOf(TaskFilter.ALL) }
     var activeChat by remember { mutableStateOf<DemoChat?>(null) }
     var viewerSource by remember { mutableStateOf<MaterialSource?>(null) }
+
+    val useRealData = !isDemo && isAuthenticated && hasAccessToken && eiosRepository != null
+    var realLoading by remember { mutableStateOf(false) }
+    var realError by remember { mutableStateOf<String?>(null) }
+    var realSnapshot by remember { mutableStateOf<EiosSnapshot?>(null) }
+    var realRefreshKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(useRealData, realRefreshKey) {
+        if (!useRealData) {
+            realLoading = false
+            realError = null
+            realSnapshot = null
+            return@LaunchedEffect
+        }
+        val repo = eiosRepository ?: return@LaunchedEffect
+        realLoading = true
+        realError = null
+        when (val result = repo.loadSnapshot(force = realRefreshKey > 0)) {
+            is EiosLoadResult.Success -> realSnapshot = result.snapshot
+            EiosLoadResult.NotAuthenticated -> {
+                realSnapshot = null
+                realError = "Сессия истекла. Войдите снова."
+            }
+            is EiosLoadResult.Error -> {
+                if (realSnapshot == null) realError = result.message
+            }
+        }
+        realLoading = false
+    }
 
     fun selectTab(target: EiosTab) {
         scope.launch {
@@ -269,40 +304,92 @@ fun EiosScreen(
             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
         ) {
             item(key = "title", contentType = "title") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("ЭИОС", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
-                        if (isDemo) {
-                            Spacer(Modifier.width(ZifraSpacing.sm))
-                            Box(
-                                modifier = Modifier
-                                    .clip(ZifraShapes.tiny)
-                                    .background(colors.scheduleAccent.copy(alpha = 0.14f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
-                                Text(
-                                    "демо",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.scheduleAccent,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("ЭИОС", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
+                            if (isDemo) {
+                                Spacer(Modifier.width(ZifraSpacing.sm))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(ZifraShapes.tiny)
+                                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        "демо",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.scheduleAccent,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                         }
+                        Text(
+                            text = when {
+                                isDemo -> "Примеры данных, курсов и материалов"
+                                realSnapshot?.group != null -> "Журнал · ${realSnapshot?.group}"
+                                else -> "Учёба, задания и материалы"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
                     }
-                    Text(
-                        text = if (isDemo) "Примеры данных, курсов и материалов" else "Учёба, задания и материалы",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
+                    if (useRealData) {
+                        ZifraIconButton(
+                            icon = ZifraIcons.Refresh,
+                            contentDescription = "Обновить данные ЭИОС",
+                            onClick = { if (!realLoading) realRefreshKey += 1 },
+                            tint = colors.textSecondary,
+                        )
+                    }
                 }
             }
-            if (!isDemo) {
+            if (!isDemo && !useRealData) {
                 item(key = "locked", contentType = "locked") {
                     ZifraEmptyState(
                         icon = ZifraIcons.Lock,
                         title = if (isAuthenticated) "ЭИОС пока не привязан" else "Войдите для доступа к ЭИОС",
                         message = "Оценки, задания, курсы и чат появятся после входа через аккаунт ЭИОС или Telegram-бота.",
                         actionLabel = "Войти в аккаунт",
+                        onAction = onOpenAuth,
+                    )
+                }
+            } else if (useRealData && realLoading && realSnapshot == null) {
+                item(key = "real-loading", contentType = "real-loading") {
+                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
+                        repeat(3) {
+                            ZifraCard {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(84.dp)
+                                        .background(colors.surfaceSelected.copy(alpha = 0.4f)),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (useRealData && realError != null && realSnapshot == null) {
+                item(key = "real-error", contentType = "real-error") {
+                    ZifraEmptyState(
+                        icon = ZifraIcons.Warning,
+                        title = "Не удалось загрузить ЭИОС",
+                        message = realError ?: "Проверьте соединение и повторите.",
+                        actionLabel = "Повторить",
+                        onAction = { realRefreshKey += 1 },
+                    )
+                }
+            } else if (useRealData && realSnapshot?.linked == false) {
+                item(key = "real-unlinked", contentType = "real-unlinked") {
+                    ZifraEmptyState(
+                        icon = ZifraIcons.Lock,
+                        title = "ЭИОС пока не привязан",
+                        message = "Привяжите логин и пароль ЭИОС, чтобы видеть оценки, задания, курсы и чаты.",
+                        actionLabel = "Войти в ЭИОС",
                         onAction = onOpenAuth,
                     )
                 }
@@ -340,11 +427,21 @@ fun EiosScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
                         ) {
-                            when (EiosTab.entries[page]) {
-                                EiosTab.GRADES -> GradesSection(onOpenTasks = { selectTab(EiosTab.TASKS) })
-                                EiosTab.TASKS -> TasksSection(taskFilter) { taskFilter = it }
-                                EiosTab.COURSES -> CoursesSection(onOpenMaterial = openDemoPdf)
-                                EiosTab.CHAT -> ChatSection(onOpenChat = { activeChat = it })
+                            val snap = realSnapshot
+                            if (snap != null) {
+                                when (EiosTab.entries[page]) {
+                                    EiosTab.GRADES -> RealGradesSection(snap)
+                                    EiosTab.TASKS -> RealTasksSection(snap, taskFilter) { taskFilter = it }
+                                    EiosTab.COURSES -> RealCoursesSection(snap)
+                                    EiosTab.CHAT -> RealChatSection(snap)
+                                }
+                            } else {
+                                when (EiosTab.entries[page]) {
+                                    EiosTab.GRADES -> GradesSection(onOpenTasks = { selectTab(EiosTab.TASKS) })
+                                    EiosTab.TASKS -> TasksSection(taskFilter) { taskFilter = it }
+                                    EiosTab.COURSES -> CoursesSection(onOpenMaterial = openDemoPdf)
+                                    EiosTab.CHAT -> ChatSection(onOpenChat = { activeChat = it })
+                                }
                             }
                         }
                     }
@@ -821,6 +918,329 @@ private fun ChatSection(onOpenChat: (DemoChat) -> Unit) {
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(chat.time, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                    if (chat.unread > 0) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                .clip(CircleShape)
+                                .background(colors.scheduleAccent)
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                chat.unread.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onAccent,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealGradesSection(snapshot: EiosSnapshot) {
+    val colors = LocalZifraColors.current
+    ZifraCard {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Средний балл", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = snapshot.gpa,
+                        style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "из 5,0",
+                        modifier = Modifier.padding(bottom = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(ZifraShapes.full)
+                        .background(colors.surfaceSelected),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = snapshot.gpaProgress
+                            }
+                            .clip(ZifraShapes.full)
+                            .background(colors.scheduleAccent),
+                    )
+                }
+            }
+            VerticalDivider(modifier = Modifier.height(60.dp), color = colors.divider)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Посещаемость", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                Text(
+                    text = "${snapshot.attendancePct}%",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
+                    color = colors.success,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "${snapshot.missedHours} ч проп. · ${snapshot.grades.size} предм.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
+    }
+    if (snapshot.grades.isEmpty()) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Eios,
+            title = "Оценок пока нет",
+            message = "Когда в журнале появятся оценки, они отобразятся здесь.",
+        )
+        return
+    }
+    snapshot.grades.forEach { grade ->
+        val numericAvg = grade.average.replace(',', '.').toDoubleOrNull() ?: 0.0
+        val gradeColor = when {
+            numericAvg >= 4.5 -> colors.success
+            numericAvg >= 3.5 -> colors.warning
+            numericAvg > 0.0 -> colors.error
+            else -> colors.textSecondary
+        }
+        ZifraCard {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
+                    Text(grade.subject, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                    val subtitle = buildList {
+                        if (grade.teacher.isNotBlank()) add(grade.teacher)
+                        if (grade.missedHours > 0) add("${grade.missedHours} ч проп.")
+                    }.joinToString(" · ")
+                    if (subtitle.isNotEmpty()) {
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                    }
+                    if (grade.history.isNotEmpty()) {
+                        Text(
+                            text = "История: " + grade.history.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(ZifraShapes.control)
+                            .background(gradeColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = grade.average,
+                            style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
+                            color = gradeColor,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    grade.latest?.let { latest ->
+                        Text("Последняя: $latest", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealTasksSection(
+    snapshot: EiosSnapshot,
+    filter: TaskFilter,
+    onFilterChange: (TaskFilter) -> Unit,
+) {
+    if (!snapshot.tasksAvailable) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Warning,
+            title = "Задания временно недоступны",
+            message = "Сервер ЭИОС не вернул список дедлайнов. Попробуйте обновить позже.",
+        )
+        return
+    }
+    ScrollableChipRow(
+        options = TaskFilter.entries,
+        selected = filter,
+        label = { it.label },
+        onSelect = onFilterChange,
+    )
+    val visible = snapshot.tasks.filter { task ->
+        when (filter) {
+            TaskFilter.ALL -> true
+            TaskFilter.ACTIVE -> task.bucket == EiosTaskBucket.ACTIVE
+            TaskFilter.SOON -> task.bucket == EiosTaskBucket.SOON
+            TaskFilter.OVERDUE -> task.bucket == EiosTaskBucket.OVERDUE
+        }
+    }
+    if (visible.isEmpty()) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Task,
+            title = "Заданий нет",
+            message = "В выбранном фильтре пока нет активных дедлайнов.",
+        )
+        return
+    }
+    val colors = LocalZifraColors.current
+    visible.forEach { task ->
+        ZifraCard {
+            Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(task.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                Text(task.subject, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+                ) {
+                    Text(task.dueLabel, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                    Text(
+                        text = when (task.bucket) {
+                            EiosTaskBucket.OVERDUE -> "Просрочено"
+                            EiosTaskBucket.SOON -> "Скоро"
+                            EiosTaskBucket.ACTIVE -> "Активно"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (task.bucket) {
+                            EiosTaskBucket.OVERDUE -> colors.error
+                            EiosTaskBucket.SOON -> colors.warning
+                            EiosTaskBucket.ACTIVE -> colors.scheduleAccent
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealCoursesSection(snapshot: EiosSnapshot) {
+    if (!snapshot.coursesAvailable) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Warning,
+            title = "Курсы временно недоступны",
+            message = "Не удалось загрузить онлайн-курсы ЭИОС.",
+        )
+        return
+    }
+    if (snapshot.courses.isEmpty()) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Eios,
+            title = "Курсов пока нет",
+            message = "Список онлайн-курсов появится после назначения в ЭИОС.",
+        )
+        return
+    }
+    val colors = LocalZifraColors.current
+    snapshot.courses.forEach { course ->
+        ZifraCard {
+            Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(course.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                    Text(
+                        text = "${(course.progress * 100).toInt()}%",
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
+                        color = colors.scheduleAccent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(course.meta, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(ZifraShapes.full)
+                        .background(colors.surfaceSelected),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = course.progress
+                            }
+                            .clip(ZifraShapes.full)
+                            .background(colors.scheduleAccent),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealChatSection(snapshot: EiosSnapshot) {
+    if (!snapshot.chatAvailable) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Warning,
+            title = "Чаты временно недоступны",
+            message = "Не удалось загрузить переписки ЭИОС.",
+        )
+        return
+    }
+    if (snapshot.threads.isEmpty()) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Chat,
+            title = "Переписок пока нет",
+            message = "Когда появятся диалоги в ЭИОС, они отобразятся здесь.",
+        )
+        return
+    }
+    val colors = LocalZifraColors.current
+    snapshot.threads.forEach { chat ->
+        ZifraCard {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                        .border(1.dp, colors.scheduleAccent.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(chat.initials, style = MaterialTheme.typography.labelMedium, color = colors.scheduleAccent, fontWeight = FontWeight.Bold)
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(chat.title, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+                    Text(
+                        chat.preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (chat.timeLabel.isNotBlank()) {
+                        Text(chat.timeLabel, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                    }
                     if (chat.unread > 0) {
                         Box(
                             modifier = Modifier

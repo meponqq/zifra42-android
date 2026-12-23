@@ -1,6 +1,7 @@
 package ru.zifra42.app.core.data
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,6 +63,14 @@ private class FakeApi(
         Response.error(404, "".toResponseBody())
     override suspend fun revokeSession(sessionToken: String): Response<Unit> = Response.success(Unit)
     override suspend fun sendTelemetry(payload: TelemetryBatchPayload): Response<Unit> = Response.success(Unit)
+    override suspend fun eiosData(sessionToken: String, force: String): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosDeadlines(sessionToken: String): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosCourses(sessionToken: String): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatThreads(sessionToken: String): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
 }
 
 private class FakeScheduleCache : ScheduleCache {

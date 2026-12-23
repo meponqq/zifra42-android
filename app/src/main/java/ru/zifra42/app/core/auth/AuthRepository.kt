@@ -102,6 +102,7 @@ class AuthRepository(
                                     eiosLinked = body.eios_linked || restored.eiosLinked,
                                     telegramLinked = body.telegram_linked || restored.telegramLinked,
                                     accessToken = body.access_token,
+                                    group = body.group?.takeIf(String::isNotBlank) ?: restored.group,
                                 )
                                 sessionStore.save(refreshed, refreshToken = body.refresh_token ?: refresh)
                                 _session.value = refreshed
@@ -272,6 +273,7 @@ class AuthRepository(
                 eiosLinked = body.eios_linked || method == AuthMethod.EIOS,
                 telegramLinked = body.telegram_linked || method == AuthMethod.TELEGRAM_BOT,
                 accessToken = body.access_token,
+                group = body.group?.takeIf(String::isNotBlank),
             )
             sessionStore.save(newSession, refreshToken = body.refresh_token)
             _session.value = newSession
