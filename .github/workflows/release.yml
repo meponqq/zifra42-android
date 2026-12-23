@@ -28,6 +28,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -40,7 +42,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -51,7 +53,7 @@ jobs:
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Resolve release metadata
         id: meta
@@ -72,7 +74,15 @@ jobs:
               if [ -n "$INPUT_VER" ]; then
                 TAG="v${INPUT_VER#v}"
               else
-                TAG="v0.1.0-beta.${{ github.run_number }}"
+                LATEST_STABLE="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+                if [ -n "$LATEST_STABLE" ]; then
+                  MAJOR="$(echo "${LATEST_STABLE#v}" | cut -d. -f1)"
+                  MINOR="$(echo "${LATEST_STABLE#v}" | cut -d. -f2)"
+                  NEXT_BETA_BASE="${MAJOR}.$((MINOR + 1)).0"
+                else
+                  NEXT_BETA_BASE="0.1.0"
+                fi
+                TAG="v${NEXT_BETA_BASE}-beta.${{ github.run_number }}"
               fi
               PRERELEASE="true"
               MAKE_LATEST="false"
@@ -89,9 +99,17 @@ jobs:
               MAKE_LATEST="true"
             fi
           else
-            # Automatic beta pre-release on push to main
+            # Automatic beta pre-release on push to main (always SemVer-newer than latest stable)
             CHANNEL="beta"
-            TAG="v0.1.0-beta.${{ github.run_number }}"
+            LATEST_STABLE="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+            if [ -n "$LATEST_STABLE" ]; then
+              MAJOR="$(echo "${LATEST_STABLE#v}" | cut -d. -f1)"
+              MINOR="$(echo "${LATEST_STABLE#v}" | cut -d. -f2)"
+              NEXT_BETA_BASE="${MAJOR}.$((MINOR + 1)).0"
+            else
+              NEXT_BETA_BASE="0.1.0"
+            fi
+            TAG="v${NEXT_BETA_BASE}-beta.${{ github.run_number }}"
             PRERELEASE="true"
             MAKE_LATEST="false"
           fi
@@ -123,6 +141,7 @@ jobs:
           CODE="${{ github.run_number }}"
           mkdir -p release-assets
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            trap 'rm -f /tmp/upload.jks' EXIT
             echo "$KEYSTORE_B64" | base64 -d > /tmp/upload.jks
             ./gradlew --no-daemon :app:assembleRelease -PreleaseAbiSplits=true \
               -PoverrideVersionName="$VER" \
@@ -203,8 +222,15 @@ jobs:
           } > release-notes.md
           cat release-notes.md
 
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release-assets/*.apk
+            release-assets/SHA256SUMS.txt
+
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
