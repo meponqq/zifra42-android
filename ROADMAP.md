@@ -43,7 +43,7 @@
   профиле, `AppUpdater` с обязательной проверкой SHA-256.
 - [x] P1-P5 + аудит багов (12 фиксов утечек/гонок/безопасности + 3 CodeQL
   `PendingIntent` фикса) + 7 motion/3D апгрейдов + приватная телеметрия
-  (`core/telemetry/` + `TelemetryDiagnosticsSheet`): 83/83 JVM (`19` suites),
+  (`core/telemetry/` + `TelemetryDiagnosticsSheet`): 94/94 JVM (`21` suites),
   12/12 instrumented, lint `0 errors, 3 warnings, 0 hints` (только уведомления
   о новых версиях Gradle/Kotlin), R8 `assembleRelease` PASS (`29.6 МБ`), live
   AVD проверка (`BG_LOG_LINES=0`, `ERR_LOG_LINES=0`, `Activities: 1`,
@@ -73,16 +73,26 @@
   loading/error/unlinked/refresh и soft-fail вторичных вкладок),
   автоподстановка группы из `AuthSession.group` (`SecureSessionStore`,
   `AuthRepository`, `ZifraApp`) и `6` JVM-тестов `EiosRepositoryTest.kt`.
+- [x] Интерактивный ЭИОС (`RealChatSheet` с 8s polling и отправкой,
+  `RealTaskSheet` с отправкой ответа и вложениями, `RealCourseSheet` с
+  разделами, отметкой изученного и файлами), `MaterialSource.Remote`
+  (HTTPS host check, 25 МБ лимит, atomic rename, SHA-256 кэш), авто-refresh
+  JWT при `401` (`SessionRefreshInterceptor` + `Mutex` single-flight),
+  фоновые уведомления ЭИОС (`EiosUpdateWorker` + `EiosUpdateDetector`),
+  12-factor env-конфигурация (fail-closed в `Release`, GitHub Variables,
+  `.env.example`, zero hardcoded domains/handles/fingerprints) и
+  `autoVerify` App Links + fail-closed `/.well-known/assetlinks.json` в
+  `server_rs`.
 - [x] Очистка репозитория: удалены 17 старых прогонов CI, устаревшие
   скриншоты и историческая археология в документации.
 
 ## Впереди
 
 - [ ] Деплой серверных `/api/app-auth/*`, `/app-auth/callback`,
-  `/api/app-telemetry` и `/start android_auth_<state>` (реализованы и
-  проверены в `server_rs/` локально; ждут сборки под Linux/WSL и деплоя на
-  `shield`).
-- [ ] Загрузка вложений и интерактивная отправка ответов/сообщений в ЭИОС.
+  `/.well-known/assetlinks.json`, `/api/app-telemetry` и
+  `/start android_auth_<state>` (реализованы и проверены в `server_rs/`
+  локально; ждут сборки под Linux/WSL, env-переменных и деплоя на `shield`).
+- [ ] Загрузка файловых вложений в сообщения/ответы (multipart upload).
 - [ ] Проверка на физическом устройстве (аппаратный GPU 60/90/120 Гц,
   сильная биометрия `AndroidKeyStore`, подписанный R8 release, батарея,
   TalkBack, launcher widget).

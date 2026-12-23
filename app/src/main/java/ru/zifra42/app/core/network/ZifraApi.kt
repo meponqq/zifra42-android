@@ -50,6 +50,30 @@ data class AppAuthResponse(
     val group: String? = null,
 )
 
+@Serializable
+data class EiosChatSendRequest(
+    val threadId: Long,
+    val body: String,
+)
+
+@Serializable
+data class EiosChatReadRequest(
+    val threadId: Long,
+)
+
+@Serializable
+data class EiosAnswerRequest(
+    val postId: Long,
+    val body: String,
+)
+
+@Serializable
+data class EiosCourseProgressRequest(
+    val courseId: Long,
+    val itemId: Long,
+    val done: Boolean,
+)
+
 /**
  * Контракт реальных HTTP-методов Zifra 42.
  *
@@ -134,5 +158,43 @@ interface ZifraApi {
     @GET("api/eios/chat/threads")
     suspend fun eiosChatThreads(
         @Header("X-Session-Token") sessionToken: String,
+    ): Response<JsonObject>
+
+    @GET("api/eios/chat/messages")
+    suspend fun eiosChatMessages(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("threadId") threadId: Long,
+        @Query("after") after: Long? = null,
+    ): Response<JsonObject>
+
+    @POST("api/eios/chat/send")
+    suspend fun eiosChatSend(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: EiosChatSendRequest,
+    ): Response<JsonObject>
+
+    @POST("api/eios/chat/read")
+    suspend fun eiosChatRead(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: EiosChatReadRequest,
+    ): Response<JsonObject>
+
+    @POST("api/eios/answer")
+    suspend fun eiosSubmitAnswer(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: EiosAnswerRequest,
+    ): Response<JsonObject>
+
+    @GET("api/eios/course_details")
+    suspend fun eiosCourseDetails(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("course_id") courseId: Long,
+        @Query("force") force: String = "0",
+    ): Response<JsonObject>
+
+    @POST("api/eios/course_progress")
+    suspend fun eiosCourseProgress(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: EiosCourseProgressRequest,
     ): Response<JsonObject>
 }

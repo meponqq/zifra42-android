@@ -23,10 +23,10 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 
-private const val GITHUB_RELEASES_LATEST_URL =
-    "https://api.github.com/repos/meponqq/zifra42-android/releases/latest"
-private const val GITHUB_RELEASES_LIST_URL =
-    "https://api.github.com/repos/meponqq/zifra42-android/releases?per_page=15"
+private val GITHUB_RELEASES_LATEST_URL =
+    "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest"
+private val GITHUB_RELEASES_LIST_URL =
+    "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases?per_page=15"
 private const val CHECKSUMS_FILE_NAME = "SHA256SUMS.txt"
 
 private val allowedDownloadHosts = setOf(

@@ -73,6 +73,8 @@ import ru.zifra42.app.core.designsystem.ZifraNavItem
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
+import ru.zifra42.app.core.notifications.EiosUpdateScheduler
+import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.BiometricGate
 import ru.zifra42.app.core.security.SyncWindowSecureFlag
 import ru.zifra42.app.feature.auth.AuthRoute
@@ -168,6 +170,13 @@ fun ZifraApp(
         SyncWindowSecureFlag(
             secure = settings.privacyScreenEnabled || (!BuildConfig.DEBUG && (showAuth || locked)),
         )
+
+        LaunchedEffect(settings.notifyDeadlines, session.isAuthenticated, session.method) {
+            EiosUpdateScheduler.sync(
+                context = context,
+                enabled = settings.notifyDeadlines && session.isAuthenticated && session.method != AuthMethod.DEMO,
+            )
+        }
 
         LaunchedEffect(settings.telemetryEnabled, perfProfile.tier) {
             if (settings.telemetryEnabled) {

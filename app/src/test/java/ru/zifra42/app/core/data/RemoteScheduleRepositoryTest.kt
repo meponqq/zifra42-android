@@ -17,6 +17,10 @@ import ru.zifra42.app.core.model.ScheduleDayDto
 import ru.zifra42.app.core.model.ScheduleLessonDto
 import ru.zifra42.app.core.model.WeekDto
 import ru.zifra42.app.core.network.AppAuthResponse
+import ru.zifra42.app.core.network.EiosAnswerRequest
+import ru.zifra42.app.core.network.EiosChatReadRequest
+import ru.zifra42.app.core.network.EiosChatSendRequest
+import ru.zifra42.app.core.network.EiosCourseProgressRequest
 import ru.zifra42.app.core.network.EiosLoginRequest
 import ru.zifra42.app.core.network.RefreshRequest
 import ru.zifra42.app.core.network.TelegramExchangeRequest
@@ -70,6 +74,18 @@ private class FakeApi(
     override suspend fun eiosCourses(sessionToken: String): Response<JsonObject> =
         Response.error(404, "".toResponseBody())
     override suspend fun eiosChatThreads(sessionToken: String): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatMessages(sessionToken: String, threadId: Long, after: Long?): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatSend(sessionToken: String, request: EiosChatSendRequest): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatRead(sessionToken: String, request: EiosChatReadRequest): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosSubmitAnswer(sessionToken: String, request: EiosAnswerRequest): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosCourseDetails(sessionToken: String, courseId: Long, force: String): Response<JsonObject> =
+        Response.error(404, "".toResponseBody())
+    override suspend fun eiosCourseProgress(sessionToken: String, request: EiosCourseProgressRequest): Response<JsonObject> =
         Response.error(404, "".toResponseBody())
 }
 

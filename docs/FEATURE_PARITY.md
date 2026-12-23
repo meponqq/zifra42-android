@@ -21,9 +21,10 @@
 | Защита экрана (`FLAG_SECURE`) и TLS/cleartext | - | `WindowSecurity.kt`, `network_security_config.xml`, `ConnectionSpec.MODERN_TLS` | IMPLEMENTED |
 | Двухпанельный планшетный режим (`>= 840dp`) | - | `LessonDetailContent` + master-detail `ScheduleScreenContent` | IMPLEMENTED |
 | Уведомления (напоминания 5/10/15/30 мин, каналы) | `notificationPreferences` | WorkManager, 4 канала, «Отложить на 5 мин», `OngoingLessonNotifier` | TESTED |
-| Просмотр PDF/изображений, download, Share, `ACTION_VIEW` | `documentViewer.svelte.ts` | `MaterialViewer` (ленивый `PdfDocumentSession` + `LruCache(5)`, `detectTransformGestures`) | IMPLEMENTED |
+| Просмотр PDF/изображений, download, Share, `ACTION_VIEW` | `documentViewer.svelte.ts` | `MaterialViewer` (`Asset` / `LocalUri` / `Remote` HTTPS + 25 МБ + `LruCache(5)`) | TESTED (unit) |
 | Виджет главного экрана и app shortcuts | нет прямого аналога | `ZifraScheduleWidgetProvider`, `shortcuts.xml` | IMPLEMENTED |
 | Подписанные R8 ABI-split + SLSA + SHA-256 | нет прямого аналога | `release.yml` (Node 24, `attest-build-provenance@v4`), `AppUpdater` | TESTED |
 | Приватная телеметрия и диагностика | нет прямого аналога | `core/telemetry/AppTelemetry.kt`, `TelemetryDiagnosticsSheet` | TESTED (unit + AVD) |
-| Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository`, `SecureSessionStore` (+ `group` auto-sync) | IMPLEMENTED (бэкенд в `server_rs`, ждёт деплоя) |
-| ЭИОС: оценки, «Что делать сегодня», задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosRepository` + `EiosScreen` (реальный `/api/eios/*` с soft-fail + demo) | TESTED (unit) / ждёт деплоя auth |
+| Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository` (+ `401` single-flight refresh, `autoVerify` App Links, env config) | TESTED (unit) / бэкенд ждёт деплоя |
+| ЭИОС: оценки, задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosRepository` + `EiosScreen` (`RealChatSheet`, `RealTaskSheet`, `RealCourseSheet`, `MaterialSource.Remote`) | TESTED (unit) / ждёт деплоя auth |
+| Фоновые уведомления ЭИОС | бот-уведомления | `EiosUpdateWorker` + `EiosUpdateDetector` (оценки, дедлайны, unread delta) | TESTED (unit) |

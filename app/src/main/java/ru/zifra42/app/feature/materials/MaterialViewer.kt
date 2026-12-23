@@ -73,6 +73,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionSpec
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import ru.zifra42.app.BuildConfig
+import ru.zifra42.app.ZifraApplication
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraEmptyState
@@ -83,12 +89,23 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.roundToInt
 
 private const val MAX_IMAGE_DIMENSION = 4096
 private const val PDF_CACHE_MAX_PAGES = 5
+private const val MAX_REMOTE_BYTES = 25L * 1024L * 1024L
+
+internal fun isTrustedMaterialUrl(url: String, apiBaseUrl: String = BuildConfig.API_BASE_URL): Boolean {
+    val parsed = url.toHttpUrlOrNull() ?: return false
+    val base = apiBaseUrl.toHttpUrlOrNull() ?: return false
+    if (parsed.scheme != "https") return false
+    if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+    return parsed.host.equals(base.host, ignoreCase = true)
+}
 
 internal fun sanitizeMaterialFileName(raw: String, fallback: String = "material.pdf"): String {
     val base = raw.substringAfterLast('/').substringAfterLast('\\')
@@ -113,6 +130,13 @@ sealed interface MaterialSource {
         val uri: Uri,
         override val displayName: String,
         override val mimeType: String?,
+    ) : MaterialSource
+
+    data class Remote(
+        val url: String,
+        override val displayName: String,
+        override val mimeType: String? = null,
+        val sessionToken: String? = null,
     ) : MaterialSource
 }
 
@@ -525,10 +549,86 @@ private fun materialAssetFile(context: Context, source: MaterialSource.Asset): F
     return file
 }
 
+private fun sha256Prefix16(value: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    return digest.take(8).joinToString("") { "%02x".format(it) }
+}
+
+private val fallbackRemoteClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+}
+
+private fun materialRemoteFile(context: Context, source: MaterialSource.Remote): File {
+    if (!isTrustedMaterialUrl(source.url)) {
+        throw IOException("Untrusted material host")
+    }
+    val directory = File(context.cacheDir, "materials_remote").apply { mkdirs() }
+    val safeName = sanitizeMaterialFileName(source.displayName, fallback = "material.pdf")
+    val file = File(directory, "${sha256Prefix16(source.url)}_$safeName")
+    if (file.canonicalFile.parentFile != directory.canonicalFile) {
+        throw IOException("Unsafe material cache path")
+    }
+    if (file.exists() && file.length() > 0L) {
+        return file
+    }
+
+    val client = (context.applicationContext as? ZifraApplication)?.container?.okHttpClient
+        ?: fallbackRemoteClient
+    val reqBuilder = Request.Builder().url(source.url)
+    source.sessionToken?.takeIf(String::isNotBlank)?.let { token ->
+        reqBuilder.header("X-Session-Token", token)
+    }
+    val tmpFile = File(directory, "${file.name}.part")
+    if (tmpFile.canonicalFile.parentFile != directory.canonicalFile) {
+        throw IOException("Unsafe material temp path")
+    }
+    try {
+        client.newCall(reqBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Material download failed: HTTP ${response.code}")
+            }
+            val body = response.body ?: throw IOException("Empty material response")
+            val contentLength = body.contentLength()
+            if (contentLength > MAX_REMOTE_BYTES) {
+                throw IOException("Material exceeds 25 MB limit")
+            }
+            body.byteStream().use { input ->
+                tmpFile.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        total += read
+                        if (total > MAX_REMOTE_BYTES) {
+                            throw IOException("Material exceeds 25 MB limit")
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+        }
+        if (file.exists()) file.delete()
+        if (!tmpFile.renameTo(file)) {
+            tmpFile.copyTo(file, overwrite = true)
+            tmpFile.delete()
+        }
+        return file
+    } catch (error: Throwable) {
+        tmpFile.delete()
+        throw error
+    }
+}
+
 private fun openMaterialInput(context: Context, source: MaterialSource): InputStream = when (source) {
     is MaterialSource.Asset -> context.assets.open(source.path)
     is MaterialSource.LocalUri -> context.contentResolver.openInputStream(source.uri)
         ?: throw IOException("Content resolver returned no stream")
+    is MaterialSource.Remote -> materialRemoteFile(context, source).inputStream()
 }
 
 private fun openPdfSession(context: Context, source: MaterialSource): PdfDocumentSession {
@@ -538,6 +638,8 @@ private fun openPdfSession(context: Context, source: MaterialSource): PdfDocumen
         is MaterialSource.LocalUri ->
             context.contentResolver.openFileDescriptor(source.uri, "r")
                 ?: throw IOException("Content resolver returned no descriptor")
+        is MaterialSource.Remote ->
+            ParcelFileDescriptor.open(materialRemoteFile(context, source), ParcelFileDescriptor.MODE_READ_ONLY)
     }
     return try {
         val renderer = PdfRenderer(descriptor)
@@ -573,6 +675,11 @@ private fun resolveMaterialUriAndMime(context: Context, source: MaterialSource):
             materialAssetFile(context, source),
         )
         is MaterialSource.LocalUri -> source.uri
+        is MaterialSource.Remote -> FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            materialRemoteFile(context, source),
+        )
     }
     val mime = source.mimeType ?: when {
         source.displayName.endsWith(".pdf", ignoreCase = true) -> "application/pdf"

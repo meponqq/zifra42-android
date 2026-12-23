@@ -130,9 +130,9 @@ import ru.zifra42.app.core.update.ReleaseInfo
 import ru.zifra42.app.core.update.UpdateCheckResult
 import ru.zifra42.app.core.update.UpdateDownloadState
 
-private const val GITHUB_URL = "https://github.com/meponqq/zifra42-android"
-private const val RELEASES_URL = "https://github.com/meponqq/zifra42-android/releases"
-private const val ISSUES_URL = "https://github.com/meponqq/zifra42-android/issues"
+private val GITHUB_URL = "https://github.com/${BuildConfig.GITHUB_REPO}"
+private val RELEASES_URL = "https://github.com/${BuildConfig.GITHUB_REPO}/releases"
+private val ISSUES_URL = "https://github.com/${BuildConfig.GITHUB_REPO}/issues"
 
 /**
  * Профиль, аккаунт, живой предпросмотр оформления и все настройки уведомлений.

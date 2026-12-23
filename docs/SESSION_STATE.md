@@ -4,7 +4,15 @@
 
 ## Что сделано
 
-0. **Релиз `v0.4.0`: клиент `/api/eios/*` и автоподстановка группы:**
+0. **Релиз `v0.5.0`: интерактивный ЭИОС, `401` auto-refresh, `MaterialSource.Remote`, фон ЭИОС и 12-factor env:**
+   - **Auto-refresh JWT:** `SessionRefreshInterceptor` + `AuthRepository.refreshAccessTokenSingleFlight` (`Mutex`), один retry на `401` без повтора `/api/app-auth/*`, `X-Session-Token` добавлен в `redactHeader`.
+   - **Сетевой просмотр материалов:** `MaterialSource.Remote` с проверкой HTTPS и совпадения хоста `BuildConfig.API_BASE_URL`, стриминг-лимит `25 МБ`, atomic rename, кэш по SHA-256.
+   - **Интерактивный ЭИОС:** `RealChatSheet` (polling `8s`, `markChatRead`, отправка, вложения), `RealTaskSheet` (описание, вложения, отправка ответа), `RealCourseSheet` (разделы, отметка изученного, файлы).
+   - **Фоновые уведомления ЭИОС:** `EiosUpdateWorker` + `EiosUpdateDetector` (оценки, дедлайны, unread delta, без спама при первом запуске).
+   - **12-factor / fail-closed конфигурация:** все URL, бот-username, GitHub repo и deep-link scheme вынесены из кода в env / `.env` / GitHub Actions Variables (`HARDCODED_HITS=0`, `Release`-сборка падает при placeholder-значениях); в `AndroidManifest.xml` подключены `${deepLinkScheme}` и `autoVerify="true"` App Links; в `server_rs/src/app_auth.rs` `GET /.well-known/assetlinks.json` работает fail-closed (`404`, если env не заданы).
+   - **Проверки:** `94/94` JVM (`21` suite), `12/12` instrumented (`emulator-5582`), lint `0 errors / 3 warnings`, `DASH_HITS=0`, `HARDCODED_HITS=0`; Rust `cargo test app_auth` `7/7`.
+
+1. **Релиз `v0.4.0`: клиент `/api/eios/*` и автоподстановка группы:**
    - В `ZifraApi.kt` добавлены `GET api/eios/data`, `api/eios/deadlines`,
      `api/eios/courses` и `api/eios/chat/threads` (с `X-Session-Token`).
    - Создан `core/data/EiosRepository.kt` с чистыми парсерами

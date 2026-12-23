@@ -10,6 +10,7 @@ import ru.zifra42.app.core.model.ScheduleDay
 import ru.zifra42.app.core.notifications.reminderDelayMillis
 import ru.zifra42.app.core.update.isAllowedUpdateUrl
 import ru.zifra42.app.core.update.sanitizeUpdateFileName
+import ru.zifra42.app.feature.materials.isTrustedMaterialUrl
 import ru.zifra42.app.feature.materials.sanitizeMaterialFileName
 import java.time.Instant
 import java.time.LocalDate
@@ -36,6 +37,16 @@ class SecuritySanitizersTest {
         assertFalse(isAllowedUpdateUrl("http://github.com/meponqq/zifra42-android/releases/download/v0.1.0/app.apk"))
         assertFalse(isAllowedUpdateUrl("https://evil.example.com/app.apk"))
         assertFalse(isAllowedUpdateUrl("https://github.com.evil.example/app.apk"))
+    }
+
+    @Test
+    fun materialRemoteAllowsOnlyTrustedHttpsHost() {
+        val base = "https://zifra42.dpdns.org/"
+        assertTrue(isTrustedMaterialUrl("https://zifra42.dpdns.org/api/eios/download?file_id=1", base))
+        assertFalse(isTrustedMaterialUrl("http://zifra42.dpdns.org/api/eios/download?file_id=1", base))
+        assertFalse(isTrustedMaterialUrl("https://evil.example.com/api/eios/download?file_id=1", base))
+        assertFalse(isTrustedMaterialUrl("https://user:pass@zifra42.dpdns.org/api/eios/download?file_id=1", base))
+        assertFalse(isTrustedMaterialUrl("https://zifra42.dpdns.org.evil.example/file.pdf", base))
     }
 
     @Test

@@ -15,6 +15,7 @@ import ru.zifra42.app.core.data.RemoteScheduleRepository
 import ru.zifra42.app.core.data.RoomScheduleCache
 import ru.zifra42.app.core.datastore.LessonNotesStore
 import ru.zifra42.app.core.datastore.SettingsStore
+import ru.zifra42.app.core.network.SessionRefreshInterceptor
 import ru.zifra42.app.core.network.ZifraApi
 import ru.zifra42.app.core.security.DataStoreSessionPersistence
 import ru.zifra42.app.core.security.SecureSessionStore
@@ -44,11 +45,15 @@ class AppContainer(context: Context) {
         encodeDefaults = true
     }
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    @Volatile
+    private var tokenRefresher: (suspend (String?) -> String?)? = null
+
+    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor(SessionRefreshInterceptor { stale -> tokenRefresher?.invoke(stale) })
         .addInterceptor(
             HttpLoggingInterceptor().apply {
                 // BASIC пишет только метод, публичный URL и статус. Тела,
@@ -57,6 +62,7 @@ class AppContainer(context: Context) {
                 redactHeader("Cookie")
                 redactHeader("Set-Cookie")
                 redactHeader("X-Auth-Token")
+                redactHeader("X-Session-Token")
                 level = if (BuildConfig.DEBUG) {
                     HttpLoggingInterceptor.Level.BASIC
                 } else {
@@ -68,14 +74,14 @@ class AppContainer(context: Context) {
 
     private val api: ZifraApi = Retrofit.Builder()
         .baseUrl(BuildConfig.API_BASE_URL)
-        .client(httpClient)
+        .client(okHttpClient)
         .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
         .build()
         .create(ZifraApi::class.java)
 
     val scheduleCache = RoomScheduleCache(appContext)
     val lessonNotesStore = LessonNotesStore(appContext)
-    val appUpdater = AppUpdater(appContext, httpClient, json)
+    val appUpdater = AppUpdater(appContext, okHttpClient, json)
     val telemetryRepository = TelemetryRepository(
         storage = DataStoreTelemetryStorage(appContext),
         deviceProfileProvider = { settings, tier ->
@@ -104,4 +110,8 @@ class AppContainer(context: Context) {
         tokenProvider = { authRepository.currentAccessToken() },
     )
     val demoScheduleRepository: DemoScheduleRepository = DemoScheduleRepository()
+
+    init {
+        tokenRefresher = { stale -> authRepository.refreshAccessTokenSingleFlight(stale) }
+    }
 }

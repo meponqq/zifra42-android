@@ -1,0 +1,66 @@
+package ru.zifra42.app.core.notifications
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import ru.zifra42.app.core.data.EiosChatThread
+import ru.zifra42.app.core.data.EiosGrade
+import ru.zifra42.app.core.data.EiosSnapshot
+import ru.zifra42.app.core.data.EiosTask
+import ru.zifra42.app.core.data.EiosTaskBucket
+
+class EiosUpdateDetectorTest {
+    private fun snapshot(
+        grades: List<EiosGrade> = emptyList(),
+        tasks: List<EiosTask> = emptyList(),
+        unread: Int = 0,
+    ) = EiosSnapshot(
+        linked = true,
+        grades = grades,
+        tasks = tasks,
+        threads = listOf(EiosChatThread("1", "ИС-251", "msg", "10:00", unread, "ИС")),
+    )
+
+    @Test
+    fun firstSyncSeedsBaselineWithoutNotifications() {
+        val current = snapshot(
+            grades = listOf(EiosGrade("БД", "", "5,00", "5", 0, listOf("5"))),
+            tasks = listOf(EiosTask("t1", "Лаба 1", "БД", "Завтра", EiosTaskBucket.SOON)),
+            unread = 3,
+        )
+        val notices = EiosUpdateDetector.diff(previous = null, current = current)
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test
+    fun detectsNewGradeDeadlineAndUnreadDelta() {
+        val initial = snapshot(
+            grades = listOf(EiosGrade("БД", "", "4,00", "4", 0, listOf("4"))),
+            tasks = listOf(EiosTask("t1", "Лаба 1", "БД", "Завтра", EiosTaskBucket.SOON)),
+            unread = 1,
+        )
+        val prev = EiosUpdateDetector.fingerprint(initial)
+        val next = snapshot(
+            grades = listOf(EiosGrade("БД", "", "4,50", "5", 0, listOf("4", "5"))),
+            tasks = listOf(
+                EiosTask("t1", "Лаба 1", "БД", "Завтра", EiosTaskBucket.SOON),
+                EiosTask("t2", "Тест 2", "Сети", "Сегодня", EiosTaskBucket.OVERDUE),
+            ),
+            unread = 4,
+        )
+
+        val notices = EiosUpdateDetector.diff(prev, next)
+        assertEquals(3, notices.size)
+        assertTrue(notices.any { it is EiosNotice.NewGrades && it.count == 1 })
+        assertTrue(notices.any { it is EiosNotice.NewDeadlines && it.count == 1 })
+        assertTrue(notices.any { it is EiosNotice.UnreadMessages && it.delta == 3 })
+    }
+
+    @Test
+    fun ignoresUnchangedOrDecreasedUnreadCount() {
+        val initial = snapshot(unread = 5)
+        val prev = EiosUpdateDetector.fingerprint(initial)
+        val next = snapshot(unread = 2)
+        assertTrue(EiosUpdateDetector.diff(prev, next).isEmpty())
+    }
+}

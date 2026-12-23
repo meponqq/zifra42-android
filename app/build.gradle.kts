@@ -1,3 +1,6 @@
+import java.net.URI
+import java.util.Properties
+
 // Модуль приложения. namespaced = package для ресурсов и BuildConfig.
 // Встроенный Kotlin из AGP 9: плагин org.jetbrains.kotlin.android не нужен.
 plugins {
@@ -5,6 +8,68 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+}
+
+fun loadKeyValueFile(file: File): Map<String, String> {
+    if (!file.isFile) return emptyMap()
+    return file.readLines(Charsets.UTF_8)
+        .map(String::trim)
+        .filter { it.isNotEmpty() && !it.startsWith("#") && '=' in it }
+        .associate { line ->
+            val idx = line.indexOf('=')
+            val key = line.substring(0, idx).trim()
+            val rawVal = line.substring(idx + 1).trim()
+            val unquoted = if (
+                (rawVal.startsWith("\"") && rawVal.endsWith("\"")) ||
+                (rawVal.startsWith("'") && rawVal.endsWith("'"))
+            ) {
+                rawVal.substring(1, rawVal.length - 1)
+            } else {
+                rawVal
+            }
+            key to unquoted
+        }
+}
+
+val dotEnvValues = loadKeyValueFile(rootProject.file(".env"))
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+
+fun resolveConfig(envKey: String, propKey: String, devDefault: String): String =
+    System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: dotEnvValues[envKey]?.trim()?.takeIf { it.isNotEmpty() }
+        ?: localProps.getProperty(propKey)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: (project.findProperty(propKey) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: devDefault
+
+fun escapeBuildConfig(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val rawApiBaseUrl = resolveConfig("ZIFRA_API_BASE_URL", "zifra.apiBaseUrl", "https://api.example.invalid/")
+val apiBaseUrl = if (rawApiBaseUrl.endsWith("/")) rawApiBaseUrl else "$rawApiBaseUrl/"
+val telegramBotUsername = resolveConfig("ZIFRA_TELEGRAM_BOT_USERNAME", "zifra.telegramBotUsername", "example_bot")
+val githubRepo = resolveConfig("ZIFRA_GITHUB_REPO", "zifra.githubRepo", "example/zifra42-android")
+val deepLinkScheme = resolveConfig("ZIFRA_DEEP_LINK_SCHEME", "zifra.deepLinkScheme", "zifra42").lowercase()
+
+val apiHost: String = runCatching { URI(apiBaseUrl).host }.getOrNull()?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("ZIFRA_API_BASE_URL must be a valid URL with a host.")
+
+val isReleaseRequested = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+if (isReleaseRequested) {
+    if (!apiBaseUrl.startsWith("https://") || apiBaseUrl.contains("example.invalid", ignoreCase = true)) {
+        throw GradleException("Release build requires HTTPS ZIFRA_API_BASE_URL via env or uncommitted .env.")
+    }
+    if (telegramBotUsername.equals("example_bot", ignoreCase = true) || telegramBotUsername.isBlank()) {
+        throw GradleException("Release build requires ZIFRA_TELEGRAM_BOT_USERNAME via env or uncommitted .env.")
+    }
+    if (githubRepo.startsWith("example/", ignoreCase = true) || !githubRepo.contains("/")) {
+        throw GradleException("Release build requires ZIFRA_GITHUB_REPO (owner/repo) via env or uncommitted .env.")
+    }
+    if (!Regex("^[a-z][a-z0-9+.-]{1,31}$").matches(deepLinkScheme)) {
+        throw GradleException("ZIFRA_DEEP_LINK_SCHEME must be a valid RFC 3986 lowercase scheme.")
+    }
 }
 
 android {
@@ -21,9 +86,13 @@ android {
         versionName = (project.findProperty("overrideVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.1.0-beta.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
-        // Один публичный домен Mini App и Rust backend (сервер shield).
-        buildConfigField("String", "API_BASE_URL", "\"https://zifra42.dpdns.org/\"")
-        buildConfigField("String", "TELEGRAM_BOT_USERNAME", "\"zifra42_bot\"")
+        // Externalized 12-factor config (env -> uncommitted .env -> local.properties -> Gradle property).
+        buildConfigField("String", "API_BASE_URL", escapeBuildConfig(apiBaseUrl))
+        buildConfigField("String", "TELEGRAM_BOT_USERNAME", escapeBuildConfig(telegramBotUsername))
+        buildConfigField("String", "GITHUB_REPO", escapeBuildConfig(githubRepo))
+        buildConfigField("String", "DEEP_LINK_SCHEME", escapeBuildConfig(deepLinkScheme))
+        manifestPlaceholders["deepLinkScheme"] = deepLinkScheme
+        manifestPlaceholders["apiHost"] = apiHost
     }
 
     buildTypes {

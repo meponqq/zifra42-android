@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.network.AppAuthResponse
 import ru.zifra42.app.core.network.EiosLoginRequest
@@ -48,7 +50,7 @@ fun hasCyrillic(input: String): Boolean = input.any { it in 'А'..'я' || it == 
 
 /**
  * Гибридная авторизация Zifra 42:
- * 1) Подтверждение через Telegram-бота с deep-link callback `zifra42://auth/callback?code=...&state=...`
+ * 1) Подтверждение через Telegram-бота с deep-link callback `<scheme>://auth/callback?code=...&state=...`
  * 2) Прямой вход по логину и паролю ЭИОС (только HTTPS, пароль не сохраняется).
  *
  * Telegram initData не подделывается.
@@ -68,8 +70,65 @@ class AuthRepository(
     val authEvents: SharedFlow<AuthResult> = _authEvents.asSharedFlow()
 
     private val random = SecureRandom()
+    private val refreshMutex = Mutex()
 
     fun currentAccessToken(): String? = sessionStore.currentAccessToken()
+
+    /**
+     * Single-flight refresh safe to call concurrently from OkHttp interceptors.
+     * Reuses a freshly refreshed token if another caller already rotated it.
+     */
+    suspend fun refreshAccessTokenSingleFlight(staleToken: String?): String? = refreshMutex.withLock {
+        val current = currentAccessToken()
+        if (!current.isNullOrBlank() && current != staleToken) {
+            return@withLock current
+        }
+        val (refresh, deviceId) = sessionStore.storedRefreshToken()
+        if (refresh.isNullOrBlank()) return@withLock null
+
+        val restored = _session.value.takeIf { it.method != null } ?: sessionStore.restore()
+        if (restored.method == null || restored.method == AuthMethod.DEMO) return@withLock null
+
+        return@withLock try {
+            val response = api.refreshSession(
+                RefreshRequest(refresh_token = refresh, device_id = deviceId),
+            )
+            when {
+                response.code() == 401 || response.code() == 403 -> {
+                    sessionStore.clear()
+                    _session.value = AuthSession()
+                    null
+                }
+                response.isSuccessful -> {
+                    val body = response.body()
+                    if (body != null && body.access_token.isNotBlank()) {
+                        val refreshed = AuthSession(
+                            isAuthenticated = true,
+                            method = restored.method,
+                            displayName = body.display_name?.takeIf(String::isNotBlank) ?: restored.displayName,
+                            eiosLogin = body.eios_login ?: restored.eiosLogin,
+                            telegramUsername = body.telegram_username ?: restored.telegramUsername,
+                            deviceId = body.device_id ?: restored.deviceId,
+                            eiosLinked = body.eios_linked || restored.eiosLinked,
+                            telegramLinked = body.telegram_linked || restored.telegramLinked,
+                            accessToken = body.access_token,
+                            group = body.group?.takeIf(String::isNotBlank) ?: restored.group,
+                        )
+                        sessionStore.save(refreshed, refreshToken = body.refresh_token ?: refresh)
+                        _session.value = refreshed
+                        body.access_token
+                    } else {
+                        null
+                    }
+                }
+                else -> null
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     suspend fun restoreSession() {
         val restored = sessionStore.restore()
@@ -151,9 +210,12 @@ class AuthRepository(
     }
 
     suspend fun handleDeepLink(uri: Uri): AuthResult? {
-        val isCustomScheme = uri.scheme.equals("zifra42", ignoreCase = true) &&
+        val expectedHost = runCatching { java.net.URI(BuildConfig.API_BASE_URL).host }.getOrNull()
+        val isCustomScheme = uri.scheme.equals(BuildConfig.DEEP_LINK_SCHEME, ignoreCase = true) &&
             uri.host.equals("auth", ignoreCase = true)
         val isHttpsCallback = uri.scheme.equals("https", ignoreCase = true) &&
+            !expectedHost.isNullOrBlank() &&
+            uri.host.equals(expectedHost, ignoreCase = true) &&
             uri.path?.startsWith("/app-auth/callback") == true
         if (!isCustomScheme && !isHttpsCallback) return null
 

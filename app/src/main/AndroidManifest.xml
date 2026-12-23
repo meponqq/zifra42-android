@@ -41,9 +41,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="zifra42"
+                    android:scheme="${deepLinkScheme}"
                     android:host="auth"
                     android:pathPrefix="/callback" />
+            </intent-filter>
+            <!-- Verified Android App Links for seamless return from Telegram/browser. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="${apiHost}"
+                    android:pathPrefix="/app-auth/callback" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"

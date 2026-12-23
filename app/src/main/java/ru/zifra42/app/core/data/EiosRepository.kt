@@ -12,8 +12,14 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import ru.zifra42.app.BuildConfig
+import ru.zifra42.app.core.network.EiosAnswerRequest
+import ru.zifra42.app.core.network.EiosChatReadRequest
+import ru.zifra42.app.core.network.EiosChatSendRequest
+import ru.zifra42.app.core.network.EiosCourseProgressRequest
 import ru.zifra42.app.core.network.ZifraApi
 import java.io.IOException
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -24,6 +30,14 @@ enum class EiosTaskBucket {
     SOON,
     OVERDUE,
 }
+
+data class EiosAttachment(
+    val id: String,
+    val name: String,
+    val mime: String?,
+    val sizeBytes: Long?,
+    val url: String,
+)
 
 data class EiosGrade(
     val subject: String,
@@ -41,6 +55,10 @@ data class EiosTask(
     val dueLabel: String,
     val bucket: EiosTaskBucket,
     val completed: Boolean = false,
+    val postId: Long? = null,
+    val roomId: Long? = null,
+    val description: String = "",
+    val files: List<EiosAttachment> = emptyList(),
 )
 
 data class EiosCourse(
@@ -48,6 +66,27 @@ data class EiosCourse(
     val title: String,
     val meta: String,
     val progress: Float,
+    val numericId: Long? = null,
+)
+
+data class EiosCourseItem(
+    val id: String,
+    val numericId: Long?,
+    val title: String,
+    val kind: String,
+    val done: Boolean,
+    val files: List<EiosAttachment> = emptyList(),
+)
+
+data class EiosCourseSection(
+    val title: String,
+    val items: List<EiosCourseItem>,
+)
+
+data class EiosCourseDetails(
+    val courseId: Long,
+    val title: String,
+    val sections: List<EiosCourseSection>,
 )
 
 data class EiosChatThread(
@@ -57,6 +96,17 @@ data class EiosChatThread(
     val timeLabel: String,
     val unread: Int,
     val initials: String,
+    val numericId: Long? = null,
+)
+
+data class EiosChatMessage(
+    val id: Long,
+    val senderName: String,
+    val text: String,
+    val timeLabel: String,
+    val isMine: Boolean,
+    val deleted: Boolean = false,
+    val files: List<EiosAttachment> = emptyList(),
 )
 
 data class EiosDataParsed(
@@ -93,6 +143,11 @@ sealed interface EiosLoadResult {
     data class Error(val message: String) : EiosLoadResult
 }
 
+sealed interface EiosActionResult<out T> {
+    data class Success<T>(val value: T) : EiosActionResult<T>
+    data class Error(val message: String) : EiosActionResult<Nothing>
+}
+
 private val collegeZone: ZoneId = ZoneId.of("Asia/Novokuznetsk")
 private val shortTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.forLanguageTag("ru"))
 private val shortDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("ru"))
@@ -108,6 +163,7 @@ private fun JsonObject.int(key: String): Int? =
 
 private fun JsonObject.long(key: String): Long? =
     (this[key] as? JsonPrimitive)?.longOrNull
+        ?: (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.toLongOrNull()
 
 private fun JsonObject.dbl(key: String): Double? =
     (this[key] as? JsonPrimitive)?.doubleOrNull
@@ -117,6 +173,57 @@ private fun JsonObject.obj(key: String): JsonObject? =
 
 private fun JsonObject.arr(key: String): JsonArray? =
     this[key] as? JsonArray
+
+private fun encodeParam(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+private fun apiBaseNormalized(baseUrl: String): String =
+    if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
+
+private fun buildAttachmentUrl(
+    baseUrl: String,
+    endpoint: String,
+    id: String,
+    name: String,
+    idParam: String = "file_id",
+    extraParams: Map<String, String> = emptyMap(),
+): String {
+    val root = apiBaseNormalized(baseUrl)
+    val query = buildList {
+        add("$idParam=${encodeParam(id)}")
+        add("name=${encodeParam(name)}")
+        for ((k, v) in extraParams) {
+            if (v.isNotBlank()) add("${encodeParam(k)}=${encodeParam(v)}")
+        }
+    }.joinToString("&")
+    return "$root$endpoint?$query"
+}
+
+private fun parseAttachmentList(
+    array: JsonArray?,
+    baseUrl: String,
+    endpoint: String,
+    idParam: String = "file_id",
+    extraParams: Map<String, String> = emptyMap(),
+): List<EiosAttachment> = array.orEmpty().mapIndexedNotNull { idx, elem ->
+    val item = elem as? JsonObject ?: return@mapIndexedNotNull null
+    val id = item.str("id") ?: item.str("file_id") ?: item.str("fileId") ?: "file_$idx"
+    val name = item.str("name") ?: item.str("filename") ?: "Файл"
+    val mime = item.str("mime") ?: item.str("content_type")
+    val size = item.long("size") ?: item.long("size_bytes")
+    val rawUrl = item.str("url")
+    val resolvedUrl = when {
+        rawUrl != null && rawUrl.startsWith("https://") -> rawUrl
+        rawUrl != null && rawUrl.startsWith("/") -> apiBaseNormalized(baseUrl) + rawUrl.removePrefix("/")
+        else -> buildAttachmentUrl(baseUrl, endpoint, id, name, idParam, extraParams)
+    }
+    EiosAttachment(
+        id = id,
+        name = name,
+        mime = mime,
+        sizeBytes = size,
+        url = resolvedUrl,
+    )
+}
 
 private fun formatGpa(raw: String?, numeric: Double?): Pair<String, Float> {
     val parsed = numeric ?: raw?.replace(',', '.')?.toDoubleOrNull()
@@ -219,14 +326,19 @@ fun parseEiosDataJson(root: JsonObject): EiosDataParsed {
     )
 }
 
-fun parseEiosDeadlinesJson(root: JsonObject, nowEpochSec: Long = Instant.now().epochSecond): List<EiosTask> {
+fun parseEiosDeadlinesJson(
+    root: JsonObject,
+    nowEpochSec: Long = Instant.now().epochSecond,
+    apiBaseUrl: String = BuildConfig.API_BASE_URL,
+): List<EiosTask> {
     if (root.bool("linked") == false) return emptyList()
     val list = root.arr("deadlines") ?: root.obj("data")?.arr("deadlines") ?: return emptyList()
     return list.mapIndexedNotNull { idx, elem ->
         val item = elem as? JsonObject ?: return@mapIndexedNotNull null
         val discipline = item.str("discipline") ?: item.str("subject") ?: "Дисциплина"
+        val body = item.str("body").orEmpty()
         val title = item.str("title")
-            ?: item.str("body")?.take(80)
+            ?: body.takeIf { it.isNotBlank() }?.take(80)
             ?: "Задание"
         val deadlineTs = item.long("deadline_ts") ?: item.long("deadlineAt")
         val dueLabel = item.str("deadline_str")
@@ -239,7 +351,15 @@ fun parseEiosDeadlinesJson(root: JsonObject, nowEpochSec: Long = Instant.now().e
                 EiosTaskBucket.SOON
             else -> EiosTaskBucket.ACTIVE
         }
-        val id = item.str("id") ?: item.str("post_id") ?: "task_$idx"
+        val postId = item.long("post_id") ?: item.long("postId")
+        val roomId = item.long("room_id") ?: item.long("roomId")
+        val id = item.str("id") ?: postId?.toString() ?: "task_$idx"
+        val files = parseAttachmentList(
+            array = item.arr("files"),
+            baseUrl = apiBaseUrl,
+            endpoint = "api/eios/download",
+            idParam = "file_id",
+        )
         EiosTask(
             id = id,
             title = title,
@@ -247,6 +367,10 @@ fun parseEiosDeadlinesJson(root: JsonObject, nowEpochSec: Long = Instant.now().e
             dueLabel = dueLabel,
             bucket = bucket,
             completed = completed,
+            postId = postId,
+            roomId = roomId,
+            description = body,
+            files = files,
         )
     }
 }
@@ -275,14 +399,71 @@ fun parseEiosCoursesJson(root: JsonObject): List<EiosCourse> {
             if (sectionsCount != null) add("$sectionsCount разд.")
             item.str("teacher")?.let(::add)
         }.joinToString(" · ").ifEmpty { "Онлайн-курс ЭИОС" }
-        val id = item.str("id") ?: "course_$idx"
+        val numericId = item.long("id") ?: item.long("course_id")
+        val id = numericId?.toString() ?: item.str("id") ?: "course_$idx"
         EiosCourse(
             id = id,
             title = title,
             meta = meta,
             progress = progress,
+            numericId = numericId,
         )
     }
+}
+
+fun parseEiosCourseDetailsJson(
+    root: JsonObject,
+    courseId: Long,
+    apiBaseUrl: String = BuildConfig.API_BASE_URL,
+): EiosCourseDetails {
+    val dataObj = root.obj("data") ?: root.obj("course") ?: root
+    val title = dataObj.str("title") ?: dataObj.str("name") ?: "Курс"
+    val rawSections = dataObj.arr("sections") ?: dataObj.arr("modules")
+    val sections = if (rawSections != null && rawSections.isNotEmpty()) {
+        rawSections.mapIndexedNotNull { sIdx, sElem ->
+            val sObj = sElem as? JsonObject ?: return@mapIndexedNotNull null
+            val sTitle = sObj.str("title") ?: sObj.str("name") ?: "Раздел ${sIdx + 1}"
+            val itemsArr = sObj.arr("items") ?: sObj.arr("lessons") ?: sObj.arr("materials")
+            val items = parseCourseItems(itemsArr, courseId, apiBaseUrl)
+            EiosCourseSection(title = sTitle, items = items)
+        }
+    } else {
+        val flatItems = parseCourseItems(
+            dataObj.arr("items") ?: dataObj.arr("materials") ?: dataObj.arr("lessons"),
+            courseId,
+            apiBaseUrl,
+        )
+        if (flatItems.isEmpty()) emptyList() else listOf(EiosCourseSection("Материалы", flatItems))
+    }
+    return EiosCourseDetails(courseId = courseId, title = title, sections = sections)
+}
+
+private fun parseCourseItems(
+    array: JsonArray?,
+    courseId: Long,
+    apiBaseUrl: String,
+): List<EiosCourseItem> = array.orEmpty().mapIndexedNotNull { idx, elem ->
+    val item = elem as? JsonObject ?: return@mapIndexedNotNull null
+    val numericId = item.long("id") ?: item.long("item_id")
+    val id = numericId?.toString() ?: "item_$idx"
+    val title = item.str("title") ?: item.str("name") ?: "Материал ${idx + 1}"
+    val kind = item.str("kind") ?: item.str("type") ?: "lesson"
+    val done = item.bool("done") ?: item.bool("completed") ?: (item.int("done") == 1)
+    val files = parseAttachmentList(
+        array = item.arr("files"),
+        baseUrl = apiBaseUrl,
+        endpoint = "api/eios/course_file",
+        idParam = "file_id",
+        extraParams = mapOf("course_id" to courseId.toString()),
+    )
+    EiosCourseItem(
+        id = id,
+        numericId = numericId,
+        title = title,
+        kind = kind,
+        done = done,
+        files = files,
+    )
 }
 
 fun parseEiosChatThreadsJson(root: JsonObject): List<EiosChatThread> {
@@ -310,7 +491,8 @@ fun parseEiosChatThreadsJson(root: JsonObject): List<EiosChatThread> {
         }.trim().ifEmpty { "Нет сообщений" }
         val ts = last?.long("createdAt") ?: last?.long("created_at") ?: item.long("updatedAt")
         val unread = (item.int("unread") ?: 0).coerceAtLeast(0)
-        val id = item.str("id") ?: "thread_$idx"
+        val numericId = item.long("id") ?: item.long("threadId")
+        val id = numericId?.toString() ?: item.str("id") ?: "thread_$idx"
         EiosChatThread(
             id = id,
             title = title,
@@ -318,22 +500,59 @@ fun parseEiosChatThreadsJson(root: JsonObject): List<EiosChatThread> {
             timeLabel = formatUnixTime(ts),
             unread = unread,
             initials = initialsFromTitle(title),
+            numericId = numericId,
+        )
+    }
+}
+
+fun parseEiosChatMessagesJson(
+    root: JsonObject,
+    apiBaseUrl: String = BuildConfig.API_BASE_URL,
+): List<EiosChatMessage> {
+    val list: JsonArray = root.arr("messages")
+        ?: root.obj("data")?.arr("messages")
+        ?: (root["data"] as? JsonArray)
+        ?: return emptyList()
+    return list.mapIndexedNotNull { idx, elem ->
+        val item = elem as? JsonObject ?: return@mapIndexedNotNull null
+        val id = item.long("id") ?: idx.toLong()
+        val deleted = item.bool("deleted") ?: false
+        val body = if (deleted) "Сообщение удалено" else item.str("body").orEmpty()
+        val isMine = item.bool("mine") ?: item.bool("isMine") ?: false
+        val sender = if (isMine) "Вы" else item.str("senderName") ?: item.str("authorName") ?: "Собеседник"
+        val ts = item.long("createdAt") ?: item.long("created_at")
+        val files = parseAttachmentList(
+            array = item.arr("files"),
+            baseUrl = apiBaseUrl,
+            endpoint = "api/eios/chat/file",
+            idParam = "fileId",
+        )
+        EiosChatMessage(
+            id = id,
+            senderName = sender,
+            text = body,
+            timeLabel = formatUnixTime(ts),
+            isMine = isMine,
+            deleted = deleted,
+            files = files,
         )
     }
 }
 
 /**
- * Loads real EIOS data from `/api/eios/data`, `/api/eios/deadlines`,
- * `/api/eios/courses`, and `/api/eios/chat/threads` concurrently.
+ * Loads and mutates real EIOS data through `/api/eios/...`.
  * Secondary sections soft-fail independently so grades stay visible even if
  * one upstream EIOS endpoint is temporarily slow or unavailable.
  */
 class EiosRepository(
     private val api: ZifraApi,
     private val tokenProvider: () -> String?,
+    private val apiBaseUrl: String = BuildConfig.API_BASE_URL,
 ) {
+    fun currentAccessToken(): String? = tokenProvider()?.takeIf(String::isNotBlank)
+
     suspend fun loadSnapshot(force: Boolean = false): EiosLoadResult {
-        val token = tokenProvider()?.takeIf(String::isNotBlank)
+        val token = currentAccessToken()
             ?: return EiosLoadResult.NotAuthenticated
         return try {
             coroutineScope {
@@ -366,10 +585,6 @@ class EiosRepository(
                 val coursesBody = coursesResp?.takeIf { it.isSuccessful }?.body()
                 val threadsBody = threadsResp?.takeIf { it.isSuccessful }?.body()
 
-                val tasksOk = tasksBody != null
-                val coursesOk = coursesBody != null
-                val chatOk = threadsBody != null
-
                 EiosLoadResult.Success(
                     EiosSnapshot(
                         linked = true,
@@ -380,12 +595,16 @@ class EiosRepository(
                         attendancePct = parsedData.attendancePct,
                         missedHours = parsedData.missedHours,
                         grades = parsedData.grades,
-                        tasks = if (tasksBody != null) parseEiosDeadlinesJson(tasksBody) else emptyList(),
+                        tasks = if (tasksBody != null) {
+                            parseEiosDeadlinesJson(tasksBody, apiBaseUrl = apiBaseUrl)
+                        } else {
+                            emptyList()
+                        },
                         courses = if (coursesBody != null) parseEiosCoursesJson(coursesBody) else emptyList(),
                         threads = if (threadsBody != null) parseEiosChatThreadsJson(threadsBody) else emptyList(),
-                        tasksAvailable = tasksOk,
-                        coursesAvailable = coursesOk,
-                        chatAvailable = chatOk,
+                        tasksAvailable = tasksBody != null,
+                        coursesAvailable = coursesBody != null,
+                        chatAvailable = threadsBody != null,
                     ),
                 )
             }
@@ -395,6 +614,110 @@ class EiosRepository(
             EiosLoadResult.Error("Нет соединения с сервером ЭИОС. Проверьте интернет.")
         } catch (_: Throwable) {
             EiosLoadResult.Error("Не удалось обработать данные ЭИОС.")
+        }
+    }
+
+    suspend fun loadChatMessages(threadId: Long, after: Long? = null): EiosActionResult<List<EiosChatMessage>> {
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        return try {
+            val resp = api.eiosChatMessages(token, threadId, after)
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                EiosActionResult.Error("Не удалось загрузить сообщения (код ${resp.code()}).")
+            } else {
+                EiosActionResult.Success(parseEiosChatMessagesJson(body, apiBaseUrl = apiBaseUrl))
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Не удалось загрузить сообщения.")
+        }
+    }
+
+    suspend fun sendChatMessage(threadId: Long, bodyText: String): EiosActionResult<Unit> {
+        val clean = bodyText.trim()
+        if (clean.isEmpty()) return EiosActionResult.Error("Сообщение не может быть пустым.")
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        return try {
+            val resp = api.eiosChatSend(token, EiosChatSendRequest(threadId = threadId, body = clean))
+            if (resp.isSuccessful) {
+                EiosActionResult.Success(Unit)
+            } else {
+                EiosActionResult.Error("Не удалось отправить сообщение (код ${resp.code()}).")
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Ошибка отправки сообщения.")
+        }
+    }
+
+    suspend fun markChatRead(threadId: Long) {
+        val token = currentAccessToken() ?: return
+        runCatching { api.eiosChatRead(token, EiosChatReadRequest(threadId = threadId)) }
+    }
+
+    suspend fun submitTaskAnswer(postId: Long, bodyText: String): EiosActionResult<Unit> {
+        val clean = bodyText.trim()
+        if (clean.isEmpty()) return EiosActionResult.Error("Введите текст ответа.")
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        return try {
+            val resp = api.eiosSubmitAnswer(token, EiosAnswerRequest(postId = postId, body = clean))
+            if (resp.isSuccessful) {
+                EiosActionResult.Success(Unit)
+            } else {
+                EiosActionResult.Error("Не удалось отправить ответ (код ${resp.code()}).")
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Ошибка отправки ответа.")
+        }
+    }
+
+    suspend fun loadCourseDetails(courseId: Long, force: Boolean = false): EiosActionResult<EiosCourseDetails> {
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        return try {
+            val resp = api.eiosCourseDetails(token, courseId, if (force) "1" else "0")
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                EiosActionResult.Error("Не удалось загрузить материалы курса (код ${resp.code()}).")
+            } else {
+                EiosActionResult.Success(parseEiosCourseDetailsJson(body, courseId, apiBaseUrl = apiBaseUrl))
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Не удалось загрузить материалы курса.")
+        }
+    }
+
+    suspend fun setCourseItemDone(courseId: Long, itemId: Long, done: Boolean): EiosActionResult<Unit> {
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        return try {
+            val resp = api.eiosCourseProgress(
+                token,
+                EiosCourseProgressRequest(courseId = courseId, itemId = itemId, done = done),
+            )
+            if (resp.isSuccessful) {
+                EiosActionResult.Success(Unit)
+            } else {
+                EiosActionResult.Error("Не удалось обновить прогресс (код ${resp.code()}).")
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Ошибка сохранения прогресса.")
         }
     }
 }
