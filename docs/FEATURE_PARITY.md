@@ -17,12 +17,13 @@
 | Офлайн-кэш расписания | `scheduleStorage.ts` | Room 2.8.5 `RoomScheduleCache` (TTL 30 дней) | TESTED |
 | Экспорт `.ics` и прямой импорт пары | `scheduleIcs.ts` | `ScheduleIcs` + `FileProvider` + `CalendarContract` | TESTED (unit) |
 | Поиск по расписанию и избранные группы | - | `ScheduleSearch.kt`, `ScheduleSearchSheet`, `favoriteGroups` + звезда | TESTED (unit) |
-| Биометрическая блокировка (`BiometricPrompt`) | - | `BiometricGate.kt`, `BiometricLockOverlay` (30 с grace) | IMPLEMENTED |
+| Биометрическая блокировка (`BiometricPrompt`) | - | `BiometricGate.kt` (`AndroidKeyStore` `CryptoObject`), `BiometricLockOverlay` | IMPLEMENTED |
+| Защита экрана (`FLAG_SECURE`) и TLS/cleartext | - | `WindowSecurity.kt`, `network_security_config.xml`, `ConnectionSpec.MODERN_TLS` | IMPLEMENTED |
 | Двухпанельный планшетный режим (`>= 840dp`) | - | `LessonDetailContent` + master-detail `ScheduleScreenContent` | IMPLEMENTED |
 | Уведомления (напоминания 5/10/15/30 мин, каналы) | `notificationPreferences` | WorkManager, 4 канала, «Отложить на 5 мин», `OngoingLessonNotifier` | TESTED |
 | Просмотр PDF/изображений, download, Share, `ACTION_VIEW` | `documentViewer.svelte.ts` | `MaterialViewer` (ленивый `PdfDocumentSession` + `LruCache(5)`, `detectTransformGestures`) | IMPLEMENTED |
 | Виджет главного экрана и app shortcuts | нет прямого аналога | `ZifraScheduleWidgetProvider`, `shortcuts.xml` | IMPLEMENTED |
-| Автообновления Beta/Stable + SHA-256 | нет прямого аналога | `AppUpdater` (host allowlist, `Mutex`), `UpdateBottomSheet`, `release.yml` | TESTED (unit) |
+| Подписанные R8 ABI-split + SLSA + SHA-256 | нет прямого аналога | `release.yml` (Node 24, `attest-build-provenance@v4`), `AppUpdater` | TESTED |
 | Приватная телеметрия и диагностика | нет прямого аналога | `core/telemetry/AppTelemetry.kt`, `TelemetryDiagnosticsSheet` | TESTED (unit + AVD) |
 | Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository`, `SecureSessionStore` | BLOCKED (сервер) |
 | ЭИОС: оценки, «Что делать сегодня», задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosScreen` (цветной GPA, «Что делать сегодня», синтетика) | DEMO / BLOCKED |

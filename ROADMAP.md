@@ -52,9 +52,16 @@
   избранные группы (`favoriteGroups` в DataStore + звезда в
   `GroupPickerSheet`), прямой импорт пары в системный календарь
   (`CalendarContract` через `ScheduleIcs.buildCalendarInsertIntent`),
-  биометрическая блокировка (`BiometricGate.kt` + `BiometricLockOverlay`,
-  grace period `30 с`, без новых зависимостей) и двухпанельный планшетный
-  режим (`>= 840dp` в `ScheduleScreenContent`).
+  биометрическая блокировка (`BiometricGate.kt` + `AndroidKeyStore`
+  `CryptoObject` + `BiometricLockOverlay`), защита экрана (`FLAG_SECURE`),
+  `network_security_config.xml`, `ConnectionSpec.MODERN_TLS`, redaction
+  секретных заголовков OkHttp и двухпанельный планшетный режим (`>= 840dp`).
+- [x] Релизная подпись и supply-chain безопасность: upload keystore
+  (`RSA-4096 / PKCS12`) настроен в GitHub Secrets, подписанные R8 ABI-split
+  APK (`arm64-v8a` ~`9.3 МБ`, `armeabi-v7a` ~`7.7 МБ`, `universal`
+  ~`28.3 МБ`), Node 24 workflows (`checkout@v7`, `setup-gradle@v6`,
+  `upload-artifact@v7`, `action-gh-release@v3`), динамическая SemVer база
+  для auto-Beta и SLSA provenance (`actions/attest-build-provenance@v4`).
 - [x] Open-source & Security настройка GitHub (`meponqq/zifra42-android`):
   `codeql.yml` (Action v4, `0` открытых алертов), `CODEOWNERS`, YAML Issue
   Forms, `CODE_OF_CONDUCT.md`, обновлённые `CONTRIBUTING.md`, `SECURITY.md`,
@@ -69,7 +76,6 @@
 - [ ] Активация серверных `/api/app-auth/*` и реального входа Telegram/ЭИОС.
 - [ ] Подключение реальных `/api/eios/*` (оценки, задания, курсы, чат) и
   загрузки вложений из сети.
-- [ ] Загрузка upload keystore в GitHub Secrets для подписанных ABI-split
-  релизных APK.
 - [ ] Проверка на физическом устройстве (аппаратный GPU 60/90/120 Гц,
-  подписанный R8 release, батарея, TalkBack, launcher widget).
+  сильная биометрия `AndroidKeyStore`, подписанный R8 release, батарея,
+  TalkBack, launcher widget).

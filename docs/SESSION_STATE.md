@@ -139,7 +139,34 @@
 
 ## Непроверенное и блокеры
 
-- **UNKNOWN:** аппаратный GPU/батарея/release R8/TalkBack/launcher widget на
-  физическом устройстве; публикация подписанного ABI-split релиза (требует
-  keystore-секретов в GitHub Secrets).
-- **BLOCKED:** серверные `/api/app-auth/*` и реальные ответы `/api/eios/*`.
+- **UNKNOWN:** аппаратный GPU/батарея/сильная биометрия `AndroidKeyStore`/TalkBack/launcher
+  widget на физическом устройстве.
+- **BLOCKED:** серверные `/api/app-auth/*`, `/api/eios/*` и `/api/app-telemetry`.
+
+## Релиз v0.3.0: подпись, supply-chain и усиленная безопасность (23.12.2026)
+
+- **Upload keystore (вне git):** `RSA-4096 / PKCS12`, права NTFS только для
+  владельца; все 4 секрета загружены в `meponqq/zifra42-android`.
+- **Android security:** `network_security_config.xml` (запрет cleartext,
+  системные корни доверия), `ConnectionSpec.MODERN_TLS`, `redactHeader` в
+  OkHttp (`Authorization`, `Cookie`, `Set-Cookie`, `X-Auth-Token`),
+  `WindowSecurity.kt` (`FLAG_SECURE` всегда при `privacyScreenEnabled`, в
+  release автоматически на `showAuth` и `locked`).
+- **UI/UX:** выделенный раздел «Безопасность и приватность» в `ProfileScreen`,
+  исправлена демо-подпись группы (`ИС-251 · Вся группа · демо`), карточка
+  результата поиска с рамкой, `zifraPressScale` и бейджем совпавшего поля.
+- **GitHub Actions (Node 24 + SLSA):** `checkout@v7`, `setup-gradle@v6`,
+  `upload-artifact@v7`, `action-gh-release@v3`, динамическая SemVer база для
+  auto-Beta (`v0.3.0-beta.<run>`), `trap 'rm -f /tmp/upload.jks' EXIT`,
+  `actions/attest-build-provenance@v4`.
+- **OBSERVED (`task-2038` + `task-2043`):**
+  - `app-arm64-v8a-release.apk` (signed R8): `9 737 790` байт (`9.29 МБ`),
+    SHA-256 `5222d38e4289e5d86a3a752c95a85a076a57394368d7cd97bcad5abc05d3a4d7`.
+  - `app-armeabi-v7a-release.apk` (signed R8): `8 076 840` байт (`7.70 МБ`),
+    SHA-256 `63ec0a70f1dc4fd236402b92945d51b7d78ba66e0d728e4adedbd3ab402a2546`.
+  - `app-universal-release.apk` (signed R8): `29 635 395` байт (`28.26 МБ`),
+    SHA-256 `1f6bc64d11177acec4367eddd3fb155bfc858246608c62e9ba612bbc521feda9`.
+  - JVM: **77/77 PASS** (`18` suites); Instrumented (`emulator-5582`):
+    **12/12 PASS**; Lint: **`0 errors, 3 warnings`**; `ERR_LOG_LINES=0`.
+  - Пересняты и визуально проверены `auth-screen.png`, `home-dark.png`,
+    `profile-dark.png`, а также карточки `qa-search.png` и `qa-security.png`.

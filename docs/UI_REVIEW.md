@@ -20,9 +20,11 @@
 | ЭИОС (demo) | Карточка «Что делать сегодня», 1:1 трекинг сегмента с пейджером, выровненная по верху сводка GPA/посещаемости, цветовая кодировка `4,67` / `4,50` / `4,25` | [eios-dark.png](screenshots/eios-dark.png) |
 | Профиль | Чистый монохромный верх, живой 3D-tilt предпросмотр с монохромным specular sheen, карточки палитр, телеметрия и `TelemetryDiagnosticsSheet` | [profile-dark.png](screenshots/profile-dark.png) |
 
-## Дополнительные актуальные снимки
+## Дополнительные актуальные снимки (v0.3.0)
 
-- Экран входа: [auth-screen.png](screenshots/auth-screen.png)
+- Экран входа (чистый монохром Graphite без синего отлива): [auth-screen.png](screenshots/auth-screen.png)
+- Главная (`24 декабря` с иконкой поиска в `ScheduleSummaryRow`, баннером замен и большой переменой): [home-dark.png](screenshots/home-dark.png)
+- Профиль (исправленная подпись `ИС-251 · Вся группа · демо`, выделенная карточка «Безопасность и приватность»): [profile-dark.png](screenshots/profile-dark.png)
 - Уведомление напоминания (`Ц42`): [reminder-notification.png](screenshots/reminder-notification.png)
 - Просмотрщик PDF: [material-viewer-page1.png](screenshots/material-viewer-page1.png),
   [material-viewer-page2.png](screenshots/material-viewer-page2.png)
