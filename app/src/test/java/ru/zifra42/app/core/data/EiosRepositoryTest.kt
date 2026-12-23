@@ -86,6 +86,15 @@ private class FakeEiosApi(
     override suspend fun newsFeed(sessionToken: String, kind: String, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun markNewsRead(sessionToken: String, postId: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun setNewsReaction(sessionToken: String, postId: String, request: NewsReactionRequest, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosRooms(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosRoomPosts(sessionToken: String, roomId: Long): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun appPushPending(sessionToken: String, after: Long): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun appPushTest(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun appPushPreferences(sessionToken: String, request: ru.zifra42.app.core.network.DeliveryModeRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun digestSummary(sessionToken: String, group: String?, subgroup: Int?): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun newsComments(sessionToken: String, postId: String, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun postNewsComment(sessionToken: String, postId: String, request: ru.zifra42.app.core.network.NewsCommentCreateRequest, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun deleteNewsComment(sessionToken: String, postId: String, commentId: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
 }
 
 class EiosRepositoryTest {
@@ -163,6 +172,63 @@ class EiosRepositoryTest {
         assertTrue(tasks[0].files.first().url.startsWith("https://zifra42.dpdns.org/api/eios/download?"))
         assertEquals(EiosTaskBucket.SOON, tasks[1].bucket)
         assertEquals(EiosTaskBucket.ACTIVE, tasks[2].bucket)
+    }
+
+    @Test
+    fun `truncateAtWordBoundary never slices mid-word`() {
+        val text = "Задание 1. Добавьте гоночную трассу на страницу. Добавьте миниатюру машины на трассу."
+        val short = truncateAtWordBoundary(text, maxChars = 64)
+        assertFalse("Should not cut mid-word: $short", short.endsWith("на тр..."))
+        assertTrue(short.length <= 68)
+    }
+
+    @Test
+    fun `resolveReadableTaskTitle replaces bare date with description`() {
+        assertEquals(
+            "Подготовить отчёт по лабораторной работе 4",
+            resolveReadableTaskTitle(
+                title = "21.12.26",
+                description = "Подготовить отчёт по лабораторной работе 4",
+                subject = "Базы данных",
+            ),
+        )
+        assertEquals(
+            "Практическая работа 2",
+            resolveReadableTaskTitle("Практическая работа 2", "Описание", "Сети"),
+        )
+    }
+
+    @Test
+    fun `parseEiosRoomsJson and parseEiosRoomPostsJson parse catalog and answers`() {
+        val rooms = parseEiosRoomsJson(
+            obj("""{"rooms":[{"id":12,"subject":"Базы данных","teachers":"Иванов И.И.","postsCount":4,"lastPostAt":1760000100}]}"""),
+        )
+        assertEquals(1, rooms.size)
+        assertEquals(12L, rooms[0].id)
+        assertEquals("Базы данных", rooms[0].subject)
+        assertEquals(4, rooms[0].postsCount)
+
+        val posts = parseEiosRoomPostsJson(
+            obj(
+                """
+                {"posts":[{
+                  "id": 99,
+                  "body": "Выполнить задание по SQL",
+                  "authorName": "Иванов И.И.",
+                  "lessonDate": "2026-12-20",
+                  "deadlineAt": 1766500000,
+                  "files": [{"id": 5, "name": "task.pdf", "mime": "application/pdf"}],
+                  "answer": {"id": "a1", "body": "Готово", "mark": "5"}
+                }]}
+                """.trimIndent(),
+            ),
+            roomId = 12L,
+            apiBaseUrl = "https://zifra42.dpdns.org/",
+        )
+        assertEquals(1, posts.size)
+        assertTrue(posts[0].isGraded)
+        assertEquals("5", posts[0].answer?.mark)
+        assertEquals(1, posts[0].files.size)
     }
 
     @Test

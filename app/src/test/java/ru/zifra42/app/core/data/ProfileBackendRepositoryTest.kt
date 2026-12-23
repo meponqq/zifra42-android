@@ -130,4 +130,73 @@ class ProfileBackendRepositoryTest {
         assertTrue(items[0].isFromGitHubFallback)
         assertEquals(listOf("Календарь предмета", "Новости и обновления"), items[0].features)
     }
+
+    @Test
+    fun parseGitHubReleasesAsNews_stripsPlaceholdersBackticksAndRedundantBetas() {
+        val raw = """
+            [
+              {
+                "tag_name": "v0.7.0",
+                "name": "Цифра 42 v0.7.0",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-23T19:10:00Z",
+                "body": "## Что нового\n- **Календарь** с `Room` кэшем\n- Нет\n## Исправлено\n- Убраны нули\n## Известные проблемы\n- None"
+              },
+              {
+                "tag_name": "v0.7.0-beta.1",
+                "name": "Beta 1",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-23T18:00:00Z",
+                "body": "- Old beta"
+              }
+            ]
+        """.trimIndent()
+        val items = parseGitHubReleasesAsNews(raw, json)
+        assertEquals(1, items.size)
+        assertEquals(listOf("Календарь с Room кэшем"), items[0].features)
+        assertEquals(listOf("Убраны нули"), items[0].fixes)
+        assertTrue(items[0].knownIssues.isEmpty())
+    }
+
+    @Test
+    fun parseDigestSummaryJson_readsTodayAndWeekBars() {
+        val raw = """
+            {
+              "status": "ok",
+              "today": { "pair_count": 3, "start_time": "09:55", "end_time": "14:30", "windows_count": 0 },
+              "week": {
+                "total_pairs": 14,
+                "study_days": 5,
+                "free_days": 1,
+                "busiest_day": "Среда",
+                "busiest_count": 4,
+                "days": [
+                  { "date": "2026-12-21", "short_label": "Пн", "pairs": 2, "is_today": false },
+                  { "date": "2026-12-23", "short_label": "Ср", "pairs": 4, "is_today": true }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = parseDigestSummaryJson(json.parseToJsonElement(raw).jsonObject)
+        assertNotNull(parsed)
+        assertEquals(3, parsed!!.todayPairs)
+        assertEquals("09:55", parsed.todayStart)
+        assertEquals(14, parsed.weekTotal)
+        assertEquals(2, parsed.days.size)
+        assertTrue(parsed.days[1].isToday)
+    }
+
+    @Test
+    fun resolveAccountDisplayName_ignoresPunctuationOnlyName() {
+        val dotted = ru.zifra42.app.core.security.AuthSession(
+            isAuthenticated = true,
+            displayName = "...",
+            telegramUsername = "student42",
+        )
+        assertEquals("@student42", ru.zifra42.app.feature.profile.resolveAccountDisplayName(dotted))
+        val emptyAll = ru.zifra42.app.core.security.AuthSession(isAuthenticated = true, displayName = " . . ")
+        assertEquals("Студент Цифра 42", ru.zifra42.app.feature.profile.resolveAccountDisplayName(emptyAll))
+    }
 }

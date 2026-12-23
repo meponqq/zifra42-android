@@ -24,6 +24,12 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Request
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.MainActivity
 import ru.zifra42.app.R
@@ -31,7 +37,12 @@ import ru.zifra42.app.ZifraApplication
 import ru.zifra42.app.core.data.EiosLoadResult
 import ru.zifra42.app.core.data.EiosSnapshot
 import ru.zifra42.app.core.data.EiosTaskBucket
+import ru.zifra42.app.core.data.LoadResult
+import ru.zifra42.app.core.model.NotificationDeliveryMode
+import ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider
 import java.io.IOException
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 private val Context.eiosNotifDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -89,25 +100,37 @@ object EiosUpdateDetector {
         )
     }
 
-    fun diff(previous: EiosFingerprint?, current: EiosSnapshot): List<EiosNotice> {
+    fun diff(
+        previous: EiosFingerprint?,
+        current: EiosSnapshot,
+        includeMarks: Boolean = true,
+        includeDeadlines: Boolean = true,
+        includeChat: Boolean = true,
+    ): List<EiosNotice> {
         if (!current.linked) return emptyList()
         val now = fingerprint(current)
         if (previous == null) return emptyList()
 
         val notices = mutableListOf<EiosNotice>()
-        val newGradeKeys = now.gradeKeys - previous.gradeKeys
-        if (newGradeKeys.isNotEmpty()) {
-            val firstSubject = newGradeKeys.first().substringBefore(':').ifBlank { "ЭИОС" }
-            notices += EiosNotice.NewGrades(newGradeKeys.size, firstSubject)
+        if (includeMarks) {
+            val newGradeKeys = now.gradeKeys - previous.gradeKeys
+            if (newGradeKeys.isNotEmpty()) {
+                val firstSubject = newGradeKeys.first().substringBefore(':').ifBlank { "ЭИОС" }
+                notices += EiosNotice.NewGrades(newGradeKeys.size, firstSubject)
+            }
         }
-        val newDeadlineIds = now.deadlineIds - previous.deadlineIds
-        if (newDeadlineIds.isNotEmpty()) {
-            val firstTitle = current.tasks.firstOrNull { it.id in newDeadlineIds }?.title ?: "Задание"
-            notices += EiosNotice.NewDeadlines(newDeadlineIds.size, firstTitle)
+        if (includeDeadlines) {
+            val newDeadlineIds = now.deadlineIds - previous.deadlineIds
+            if (newDeadlineIds.isNotEmpty()) {
+                val firstTitle = current.tasks.firstOrNull { it.id in newDeadlineIds }?.title ?: "Задание"
+                notices += EiosNotice.NewDeadlines(newDeadlineIds.size, firstTitle)
+            }
         }
-        val unreadDelta = now.totalUnread - previous.totalUnread
-        if (unreadDelta > 0) {
-            notices += EiosNotice.UnreadMessages(unreadDelta)
+        if (includeChat) {
+            val unreadDelta = now.totalUnread - previous.totalUnread
+            if (unreadDelta > 0) {
+                notices += EiosNotice.UnreadMessages(unreadDelta)
+            }
         }
         return notices
     }
@@ -126,7 +149,7 @@ object EiosUpdateScheduler {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
-        val request = PeriodicWorkRequestBuilder<EiosUpdateWorker>(60, TimeUnit.MINUTES)
+        val request = PeriodicWorkRequestBuilder<EiosUpdateWorker>(30, TimeUnit.MINUTES)
             .setConstraints(constraints)
             .build()
         manager.enqueueUniquePeriodicWork(
@@ -144,17 +167,43 @@ class EiosUpdateWorker(
     private val gradesKey = stringPreferencesKey("grade_keys")
     private val deadlinesKey = stringPreferencesKey("deadline_ids")
     private val unreadKey = intPreferencesKey("total_unread")
+    private val jsonParser = Json { ignoreUnknownKeys = true }
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? ZifraApplication ?: return Result.success()
         val container = app.container
         val settings = container.settingsStore.settings.first()
-        if (!settings.notifyDeadlines || (BuildConfig.DEBUG && settings.demoMode)) {
+        val appDelivery = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
+        val wantsAny = settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
+        if (!appDelivery || !wantsAny || (BuildConfig.DEBUG && settings.demoMode)) {
             return Result.success()
         }
-        if (container.authRepository.currentAccessToken().isNullOrBlank()) {
-            container.authRepository.refreshAccessTokenSingleFlight(null)
+
+        val token = container.authRepository.currentAccessToken()
+            ?: container.authRepository.refreshAccessTokenSingleFlight(null)
+            ?: return Result.success()
+
+        // 1. Catch up any missed server push events first.
+        catchUpServerPush(app, token, settings.lastPushEventId)
+
+        // 2. Check today/tomorrow schedule diffs when notifyChanges is enabled.
+        if (settings.notifyChanges && settings.group.isNotBlank()) {
+            val today = ZonedDateTime.now(ZoneId.of("Asia/Novokuznetsk")).toLocalDate()
+            for (date in listOf(today, today.plusDays(1))) {
+                val previous = container.scheduleCache.getDay(settings.group, date, settings.subgroup)?.day
+                val res = container.remoteScheduleRepository.loadDay(settings.group, date, settings.subgroup, force = true)
+                val current = (res as? LoadResult.Success)?.value ?: continue
+                val diffs = ScheduleChangeDetector.diff(previous, current)
+                if (diffs.isNotEmpty()) {
+                    ScheduleChangeNotifier.notifyChanges(applicationContext, current, diffs)
+                }
+            }
         }
+
+        // 3. Check EIOS updates filtered by user toggles.
+        val wantsEios = settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
+        if (!wantsEios) return Result.success()
+
         val result = container.eiosRepository.loadSnapshot(force = false)
         val snapshot = when (result) {
             is EiosLoadResult.Success -> result.snapshot
@@ -179,7 +228,13 @@ class EiosUpdateWorker(
             null
         }
 
-        val notices = EiosUpdateDetector.diff(previous, snapshot)
+        val notices = EiosUpdateDetector.diff(
+            previous = previous,
+            current = snapshot,
+            includeMarks = settings.notifyMarks,
+            includeDeadlines = settings.notifyDeadlines,
+            includeChat = settings.notifyChat,
+        )
         val currentFp = EiosUpdateDetector.fingerprint(snapshot)
         applicationContext.eiosNotifDataStore.edit { store ->
             store[gradesKey] = currentFp.gradeKeys.joinToString("\n")
@@ -193,6 +248,35 @@ class EiosUpdateWorker(
         return Result.success()
     }
 
+    private suspend fun catchUpServerPush(app: ZifraApplication, token: String, lastId: Long) {
+        val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
+        val req = Request.Builder()
+            .url("$baseUrl/api/app-push/pending?after=$lastId")
+            .header("X-Session-Token", token)
+            .build()
+        try {
+            app.container.okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return
+                val root = jsonParser.parseToJsonElement(resp.body.string()).jsonObject
+                val events = root["events"]?.jsonArray.orEmpty()
+                var maxId = lastId
+                events.forEach { elem ->
+                    val parsed = PushNotificationDispatcher.parseEventObject(elem.jsonObject) ?: return@forEach
+                    if (parsed.id > maxId) maxId = parsed.id
+                    if (parsed.id > lastId) {
+                        PushNotificationDispatcher.post(applicationContext, parsed)
+                    }
+                }
+                val serverLast = root["last_id"]?.jsonPrimitive?.longOrNull ?: maxId
+                if (serverLast > lastId) {
+                    app.container.settingsStore.setLastPushEventId(serverLast)
+                }
+            }
+        } catch (_: Throwable) {
+            // Silent catch-up retry on next cycle.
+        }
+    }
+
     private fun postGroupedNotification(context: Context, notices: List<EiosNotice>) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -203,6 +287,7 @@ class EiosUpdateWorker(
         ZifraNotificationChannels.ensureCreated(context)
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(ZifraScheduleWidgetProvider.EXTRA_TARGET, "eios")
         }
         val contentIntent = PendingIntent.getActivity(
             context,

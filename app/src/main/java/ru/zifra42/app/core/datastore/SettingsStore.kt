@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.model.CardDensity
+import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.model.ThemeMode
 import ru.zifra42.app.core.model.UpdateChannel
 import ru.zifra42.app.core.model.UserSettings
@@ -42,6 +44,16 @@ internal fun densityFromStored(raw: String?): CardDensity =
 
 internal fun reminderLeadFromStored(raw: Int?): Int =
     raw?.takeIf { it in reminderLeadOptions } ?: 10
+
+internal fun deliveryModeFromStored(raw: String?): NotificationDeliveryMode =
+    NotificationDeliveryMode.entries.firstOrNull { it.name == raw || it.wire == raw }
+        ?: NotificationDeliveryMode.APP_ONLY
+
+internal fun digestDaysFromStored(raw: String?): Set<Int> {
+    if (raw.isNullOrBlank()) return setOf(1, 2, 3, 4, 5)
+    val parsed = raw.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..6 }.toSet()
+    return parsed.ifEmpty { setOf(1, 2, 3, 4, 5) }
+}
 
 internal fun updateChannelFromStored(raw: String?, versionName: String = BuildConfig.VERSION_NAME): UpdateChannel =
     UpdateChannel.entries.firstOrNull { it.name == raw }
@@ -75,12 +87,20 @@ class SettingsStore(
     private val animationsKey = booleanPreferencesKey("animations_enabled")
     private val hapticsKey = booleanPreferencesKey("haptics_enabled")
     private val textScaleKey = floatPreferencesKey("text_scale")
+    private val deliveryModeKey = stringPreferencesKey("delivery_mode")
+    private val instantPushEnabledKey = booleanPreferencesKey("instant_push_enabled")
+    private val notifyMorningDigestKey = booleanPreferencesKey("notify_morning_digest")
+    private val notifyWeeklyDigestKey = booleanPreferencesKey("notify_weekly_digest")
+    private val morningDigestDaysKey = stringPreferencesKey("morning_digest_days")
     private val notifyClassesKey = booleanPreferencesKey("notify_classes")
     private val notifyChangesKey = booleanPreferencesKey("notify_changes")
+    private val notifyMarksKey = booleanPreferencesKey("notify_marks")
     private val notifyDeadlinesKey = booleanPreferencesKey("notify_deadlines")
+    private val notifyChatKey = booleanPreferencesKey("notify_chat")
     private val autoDayRemindersKey = booleanPreferencesKey("auto_day_reminders")
     private val liveLessonNotificationKey = booleanPreferencesKey("live_lesson_notification")
     private val reminderLeadMinutesKey = intPreferencesKey("reminder_lead_minutes")
+    private val lastPushEventIdKey = longPreferencesKey("last_push_event_id")
     private val updateChannelKey = stringPreferencesKey("update_channel")
     private val telemetryEnabledKey = booleanPreferencesKey("telemetry_enabled")
     private val privacyScreenEnabledKey = booleanPreferencesKey("privacy_screen_enabled")
@@ -104,12 +124,20 @@ class SettingsStore(
                 animationsEnabled = preferences[animationsKey] ?: true,
                 hapticsEnabled = preferences[hapticsKey] ?: true,
                 textScale = (preferences[textScaleKey] ?: 1f).coerceIn(0.8f, 1.4f),
+                deliveryMode = deliveryModeFromStored(preferences[deliveryModeKey]),
+                instantPushEnabled = preferences[instantPushEnabledKey] ?: true,
+                notifyMorningDigest = preferences[notifyMorningDigestKey] ?: true,
+                notifyWeeklyDigest = preferences[notifyWeeklyDigestKey] ?: true,
+                morningDigestDays = digestDaysFromStored(preferences[morningDigestDaysKey]),
                 notifyClasses = preferences[notifyClassesKey] ?: true,
                 notifyChanges = preferences[notifyChangesKey] ?: true,
+                notifyMarks = preferences[notifyMarksKey] ?: true,
                 notifyDeadlines = preferences[notifyDeadlinesKey] ?: true,
+                notifyChat = preferences[notifyChatKey] ?: true,
                 autoDayReminders = preferences[autoDayRemindersKey] ?: false,
                 liveLessonNotification = preferences[liveLessonNotificationKey] ?: false,
                 reminderLeadMinutes = reminderLeadFromStored(preferences[reminderLeadMinutesKey]),
+                lastPushEventId = (preferences[lastPushEventIdKey] ?: 0L).coerceAtLeast(0L),
                 updateChannel = updateChannelFromStored(preferences[updateChannelKey]),
                 telemetryEnabled = preferences[telemetryEnabledKey] ?: true,
                 privacyScreenEnabled = preferences[privacyScreenEnabledKey] ?: false,
@@ -139,11 +167,41 @@ class SettingsStore(
     suspend fun setTextScale(value: Float) =
         dataStore.edit { it[textScaleKey] = value.coerceIn(0.8f, 1.4f) }
 
+    suspend fun setDeliveryMode(value: NotificationDeliveryMode) =
+        dataStore.edit { it[deliveryModeKey] = value.wire }
+
+    suspend fun setInstantPushEnabled(value: Boolean) =
+        dataStore.edit { it[instantPushEnabledKey] = value }
+
+    suspend fun setNotifyMorningDigest(value: Boolean) =
+        dataStore.edit { it[notifyMorningDigestKey] = value }
+
+    suspend fun setNotifyWeeklyDigest(value: Boolean) =
+        dataStore.edit { it[notifyWeeklyDigestKey] = value }
+
+    suspend fun setMorningDigestDays(days: Set<Int>) {
+        val clean = days.filter { it in 1..6 }.sorted()
+        if (clean.isEmpty()) return
+        dataStore.edit { it[morningDigestDaysKey] = clean.joinToString(",") }
+    }
+
     suspend fun setNotifyClasses(value: Boolean) = dataStore.edit { it[notifyClassesKey] = value }
 
     suspend fun setNotifyChanges(value: Boolean) = dataStore.edit { it[notifyChangesKey] = value }
 
+    suspend fun setNotifyMarks(value: Boolean) = dataStore.edit { it[notifyMarksKey] = value }
+
     suspend fun setNotifyDeadlines(value: Boolean) = dataStore.edit { it[notifyDeadlinesKey] = value }
+
+    suspend fun setNotifyChat(value: Boolean) = dataStore.edit { it[notifyChatKey] = value }
+
+    suspend fun setLastPushEventId(value: Long) {
+        if (value <= 0L) return
+        dataStore.edit { prefs ->
+            val current = prefs[lastPushEventIdKey] ?: 0L
+            if (value > current) prefs[lastPushEventIdKey] = value
+        }
+    }
 
     suspend fun setAutoDayReminders(value: Boolean) = dataStore.edit { it[autoDayRemindersKey] = value }
 

@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Необязательная блокировка приложения по биометрии или системному PIN. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Мгновенная доставка уведомлений по защищённому каналу без сторонних пуш-сервисов. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- allowBackup=false: refresh-токены не должны уезжать в облако. -->
     <application
@@ -76,6 +80,21 @@
         <receiver
             android:name=".core.notifications.NotificationActionReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".core.notifications.InstantPushService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name=".core.notifications.BootCompletedReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

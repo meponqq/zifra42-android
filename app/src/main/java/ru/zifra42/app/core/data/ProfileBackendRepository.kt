@@ -14,11 +14,14 @@ import kotlinx.serialization.json.intOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import ru.zifra42.app.BuildConfig
+import ru.zifra42.app.core.network.DeliveryModeRequest
 import ru.zifra42.app.core.network.DigestDaysRequest
+import ru.zifra42.app.core.network.NewsCommentCreateRequest
 import ru.zifra42.app.core.network.NewsReactionRequest
 import ru.zifra42.app.core.network.TestNotificationRequest
 import ru.zifra42.app.core.network.ToggleNotificationRequest
 import ru.zifra42.app.core.network.ZifraApi
+import ru.zifra42.app.core.model.NotificationDeliveryMode
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
@@ -27,21 +30,55 @@ import java.time.temporal.ChronoUnit
 
 data class ServerNotificationSettings(
     val notifyMorning: Boolean,
+    val notifyWeekly: Boolean = false,
     val notifyChanges: Boolean,
     val notifyBeforePair: Boolean,
     val notifyMarks: Boolean,
     val notifyAssignments: Boolean,
     val digestDays: Set<Int>,
     val groupBotUsers: Int? = null,
+    val deliveryMode: NotificationDeliveryMode = NotificationDeliveryMode.TELEGRAM_ONLY,
+    val hasAndroidApp: Boolean = false,
 ) {
     fun enabledCount(includeEios: Boolean): Int {
-        val base = listOf(notifyMorning, notifyChanges, notifyBeforePair)
+        val base = listOf(notifyMorning, notifyWeekly, notifyChanges, notifyBeforePair)
         val all = if (includeEios) base + listOf(notifyMarks, notifyAssignments) else base
         return all.count { it }
     }
 
-    fun totalCount(includeEios: Boolean): Int = if (includeEios) 5 else 3
+    fun totalCount(includeEios: Boolean): Int = if (includeEios) 6 else 4
 }
+
+data class DigestDayBar(
+    val date: String,
+    val shortLabel: String,
+    val pairs: Int,
+    val isToday: Boolean,
+    val startTime: String? = null,
+    val endTime: String? = null,
+)
+
+data class DigestSummaryInfo(
+    val todayPairs: Int,
+    val todayStart: String?,
+    val todayEnd: String?,
+    val todayWindows: Int,
+    val weekTotal: Int,
+    val studyDays: Int,
+    val freeDays: Int,
+    val busiestDay: String?,
+    val busiestCount: Int,
+    val days: List<DigestDayBar>,
+)
+
+data class NewsCommentItem(
+    val id: String,
+    val author: String,
+    val body: String,
+    val publishedLabel: String,
+    val mine: Boolean,
+    val canDelete: Boolean,
+)
 
 data class AcademicCalendarInfo(
     val semester: String,
@@ -149,14 +186,49 @@ fun parseServerProfileJson(root: JsonObject): ServerNotificationSettings? {
     if (root.strOrNull("status") != "ok") return null
     val user = root.objOrNull("user") ?: return null
     val groupUsers = root.objOrNull("stats")?.intOrNull("group_users")?.takeIf { it > 0 }
+    val rawMode = user.strOrNull("delivery_mode")
+    val deliveryMode = NotificationDeliveryMode.entries.firstOrNull { it.wire == rawMode || it.name == rawMode }
+        ?: NotificationDeliveryMode.TELEGRAM_ONLY
     return ServerNotificationSettings(
         notifyMorning = user.boolFlag("notify_morning"),
+        notifyWeekly = user.boolFlag("notify_weekly"),
         notifyChanges = user.boolFlag("notify_changes"),
         notifyBeforePair = user.boolFlag("notify_before_pair"),
         notifyMarks = user.boolFlag("notify_marks"),
         notifyAssignments = user.boolFlag("notify_assignments"),
         digestDays = parseDigestDays(user.strOrNull("digest_days")),
         groupBotUsers = groupUsers,
+        deliveryMode = deliveryMode,
+        hasAndroidApp = user.boolFlag("has_android_app"),
+    )
+}
+
+fun parseDigestSummaryJson(root: JsonObject): DigestSummaryInfo? {
+    if (root.strOrNull("status") != "ok") return null
+    val today = root.objOrNull("today") ?: return null
+    val week = root.objOrNull("week") ?: return null
+    val days = week.arrOrNull("days").orEmpty().mapNotNull { elem ->
+        val obj = elem as? JsonObject ?: return@mapNotNull null
+        DigestDayBar(
+            date = obj.strOrNull("date").orEmpty(),
+            shortLabel = obj.strOrNull("short_label") ?: return@mapNotNull null,
+            pairs = obj.intOrNull("pairs") ?: 0,
+            isToday = (obj["is_today"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            startTime = obj.strOrNull("start_time"),
+            endTime = obj.strOrNull("end_time"),
+        )
+    }
+    return DigestSummaryInfo(
+        todayPairs = today.intOrNull("pair_count") ?: 0,
+        todayStart = today.strOrNull("start_time"),
+        todayEnd = today.strOrNull("end_time"),
+        todayWindows = today.intOrNull("windows_count") ?: 0,
+        weekTotal = week.intOrNull("total_pairs") ?: 0,
+        studyDays = week.intOrNull("study_days") ?: 0,
+        freeDays = week.intOrNull("free_days") ?: 0,
+        busiestDay = week.strOrNull("busiest_day"),
+        busiestCount = week.intOrNull("busiest_count") ?: 0,
+        days = days,
     )
 }
 
@@ -250,33 +322,85 @@ fun parseServerNewsFeedJson(root: JsonObject): List<NewsItem> {
 private fun JsonArray?.stringItems(): List<String> =
     this.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
 
+private val markdownLinkRegex = Regex("""\[([^\]]+)\]\([^)]+\)""")
+private val markdownBoldRegex = Regex("""\*\*([^*]+)\*\*""")
+private val markdownCodeRegex = Regex("""`([^`]+)`""")
+private val placeholderBulletSet = setOf("нет", "none", "-", "n/a", "отсутствуют", "нет данных")
+
+private fun cleanMarkdownLine(raw: String): String {
+    var s = raw.trim()
+    s = markdownLinkRegex.replace(s, "$1")
+    s = markdownBoldRegex.replace(s, "$1")
+    s = markdownCodeRegex.replace(s, "$1")
+    return s.replace("\u2014", "-").replace("\u2013", "-").trim()
+}
+
+private fun releaseBaseVersion(tag: String): String =
+    tag.removePrefix("v").substringBefore('-').trim()
+
 /**
- * Parses public GitHub Releases JSON into `NewsItem` cards when the server
+ * Parses public GitHub Releases JSON into clean `NewsItem` cards when the server
  * `/api/news` feature flag is disabled (`404`).
  */
 fun parseGitHubReleasesAsNews(rawJson: String, json: Json): List<NewsItem> {
     val array = runCatching { json.parseToJsonElement(rawJson) as? JsonArray }.getOrNull() ?: return emptyList()
-    return array.mapIndexedNotNull { idx, elem ->
-        val obj = elem as? JsonObject ?: return@mapIndexedNotNull null
-        if ((obj["draft"] as? JsonPrimitive)?.booleanOrNull == true) return@mapIndexedNotNull null
-        val tag = obj.strOrNull("tag_name") ?: return@mapIndexedNotNull null
-        val name = obj.strOrNull("name")?.ifBlank { tag } ?: tag
+    val rawEntries = array.mapNotNull { elem ->
+        val obj = elem as? JsonObject ?: return@mapNotNull null
+        if ((obj["draft"] as? JsonPrimitive)?.booleanOrNull == true) return@mapNotNull null
+        val tag = obj.strOrNull("tag_name") ?: return@mapNotNull null
         val isPre = (obj["prerelease"] as? JsonPrimitive)?.booleanOrNull == true
+        Triple(obj, tag, isPre)
+    }
+    val stableBases = rawEntries.filter { !it.third }.map { releaseBaseVersion(it.second) }.toSet()
+    val filtered = rawEntries.filter { (_, tag, isPre) ->
+        !isPre || releaseBaseVersion(tag) !in stableBases
+    }
+
+    return filtered.mapIndexed { idx, (obj, tag, isPre) ->
+        val name = obj.strOrNull("name")?.ifBlank { tag } ?: tag
         val rawBody = obj.strOrNull("body").orEmpty()
-        val bullets = rawBody.lines()
-            .map { it.trim() }
-            .filter { it.startsWith("- ") || it.startsWith("* ") }
-            .map { it.drop(2).trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("|") && !it.contains("sha256", ignoreCase = true) }
-            .take(8)
-        val cleanBody = if (bullets.isNotEmpty()) {
-            ""
-        } else {
+        val features = mutableListOf<String>()
+        val fixes = mutableListOf<String>()
+        val known = mutableListOf<String>()
+        var currentSection = "features"
+        for (line in rawBody.lines()) {
+            val t = line.trim()
+            if (t.isEmpty() || t.startsWith("|")) continue
+            if (t.startsWith("#")) {
+                val lower = t.trimStart('#').trim().lowercase()
+                currentSection = when {
+                    lower.contains("исправ") || lower.contains("fix") -> "fixes"
+                    lower.contains("известн") || lower.contains("known") || lower.contains("огранич") -> "known"
+                    lower.contains("sha") || lower.contains("контроль") || lower.contains("установ") -> "skip"
+                    else -> "features"
+                }
+                continue
+            }
+            if (currentSection == "skip") continue
+            if (t.startsWith("- ") || t.startsWith("* ")) {
+                val cleaned = cleanMarkdownLine(t.drop(2))
+                if (cleaned.isEmpty() ||
+                    cleaned.lowercase().trimEnd('.') in placeholderBulletSet ||
+                    cleaned.contains("sha256", ignoreCase = true) ||
+                    cleaned.contains("sha-256", ignoreCase = true)
+                ) {
+                    continue
+                }
+                when (currentSection) {
+                    "fixes" -> fixes += cleaned
+                    "known" -> known += cleaned
+                    else -> features += cleaned
+                }
+            }
+        }
+        val cleanBody = if (features.isEmpty() && fixes.isEmpty() && known.isEmpty()) {
             rawBody.lines()
-                .filterNot { it.trim().startsWith("|") || it.trim().startsWith("#") }
+                .map { cleanMarkdownLine(it) }
+                .filter { it.isNotEmpty() && !it.startsWith("|") && !it.startsWith("#") && !it.contains("sha256", ignoreCase = true) }
                 .joinToString("\n")
-                .trim()
                 .take(800)
+        } else {
+            ""
         }
         NewsItem(
             id = "gh_${tag}_$idx",
@@ -286,7 +410,9 @@ fun parseGitHubReleasesAsNews(rawJson: String, json: Json): List<NewsItem> {
             publishedLabel = parseIsoInstantToRuDate(obj.strOrNull("published_at")),
             version = tag,
             unread = false,
-            features = bullets,
+            features = features.take(8),
+            fixes = fixes.take(6),
+            knownIssues = known.take(4),
             htmlUrl = obj.strOrNull("html_url"),
             isFromGitHubFallback = true,
         )
@@ -367,6 +493,124 @@ class ProfileBackendRepository(
             BackendResult.Error("Нет связи с сервером.")
         } catch (_: Throwable) {
             BackendResult.Error("Ошибка отправки тестового уведомления.")
+        }
+    }
+
+    suspend fun setDeliveryMode(mode: NotificationDeliveryMode): BackendResult<NotificationDeliveryMode> {
+        val tok = token() ?: return BackendResult.NotAuthenticated
+        return try {
+            val resp = api.appPushPreferences(tok, DeliveryModeRequest(mode.wire))
+            if (resp.code() == 401 || resp.code() == 403) return BackendResult.NotAuthenticated
+            if (!resp.isSuccessful) return BackendResult.Error("Не удалось сохранить канал доставки (код ${resp.code()}).")
+            BackendResult.Success(mode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            BackendResult.Error("Нет связи с сервером.")
+        } catch (_: Throwable) {
+            BackendResult.Error("Ошибка сохранения канала доставки.")
+        }
+    }
+
+    suspend fun sendInstantAppTestPush(): BackendResult<Int> {
+        val tok = token() ?: return BackendResult.NotAuthenticated
+        return try {
+            val resp = api.appPushTest(tok)
+            if (resp.code() == 401 || resp.code() == 403) return BackendResult.NotAuthenticated
+            if (!resp.isSuccessful) return BackendResult.Error("Сервер отклонил тестовый пуш (код ${resp.code()}).")
+            val live = resp.body()?.intOrNull("delivered_live") ?: 0
+            BackendResult.Success(live)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            BackendResult.Error("Нет связи с сервером.")
+        } catch (_: Throwable) {
+            BackendResult.Error("Ошибка отправки тестового пуша.")
+        }
+    }
+
+    suspend fun loadDigestSummary(group: String, subgroup: Int): BackendResult<DigestSummaryInfo> {
+        val tok = token() ?: return BackendResult.NotAuthenticated
+        return try {
+            val resp = api.digestSummary(tok, group.takeIf(String::isNotBlank), subgroup)
+            if (resp.code() == 401 || resp.code() == 403) return BackendResult.NotAuthenticated
+            if (!resp.isSuccessful) return BackendResult.Error("Сводка недоступна (код ${resp.code()}).")
+            val body = resp.body() ?: return BackendResult.Error("Пустой ответ сводки.")
+            val parsed = parseDigestSummaryJson(body) ?: return BackendResult.Error("Неверный формат сводки.")
+            BackendResult.Success(parsed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            BackendResult.Error("Нет связи с сервером.")
+        } catch (_: Throwable) {
+            BackendResult.Error("Ошибка загрузки сводки.")
+        }
+    }
+
+    suspend fun loadNewsComments(postId: String): BackendResult<List<NewsCommentItem>> {
+        val tok = token() ?: return BackendResult.NotAuthenticated
+        return try {
+            val resp = api.newsComments(tok, postId)
+            if (resp.code() == 401 || resp.code() == 403) return BackendResult.NotAuthenticated
+            if (!resp.isSuccessful) return BackendResult.Error("Не удалось загрузить комментарии.")
+            val list = resp.body()?.arrOrNull("comments").orEmpty().mapNotNull { elem ->
+                val obj = elem as? JsonObject ?: return@mapNotNull null
+                val cid = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                val body = obj.strOrNull("body") ?: return@mapNotNull null
+                val author = obj.strOrNull("author") ?: "Участник"
+                NewsCommentItem(
+                    id = cid,
+                    author = author,
+                    body = body,
+                    publishedLabel = parseIsoInstantToRuDate(obj.strOrNull("published_at")),
+                    mine = (obj["mine"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    canDelete = (obj["can_delete"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                )
+            }
+            BackendResult.Success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            BackendResult.Error("Ошибка загрузки комментариев.")
+        }
+    }
+
+    suspend fun postNewsComment(postId: String, text: String, requestId: String): BackendResult<NewsCommentItem> {
+        val tok = token() ?: return BackendResult.NotAuthenticated
+        return try {
+            val resp = api.postNewsComment(tok, postId, NewsCommentCreateRequest(text.trim(), requestId))
+            if (resp.code() == 401 || resp.code() == 403) return BackendResult.NotAuthenticated
+            if (!resp.isSuccessful) return BackendResult.Error("Комментарий отклонён сервером (код ${resp.code()}).")
+            val obj = resp.body()?.objOrNull("comment") ?: return BackendResult.Error("Неожиданный ответ сервера.")
+            val cid = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return BackendResult.Error("Нет ID комментария.")
+            BackendResult.Success(
+                NewsCommentItem(
+                    id = cid,
+                    author = obj.strOrNull("author") ?: "Вы",
+                    body = obj.strOrNull("body") ?: text.trim(),
+                    publishedLabel = parseIsoInstantToRuDate(obj.strOrNull("published_at")),
+                    mine = true,
+                    canDelete = true,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            BackendResult.Error("Ошибка отправки комментария.")
+        }
+    }
+
+    suspend fun deleteNewsComment(postId: String, commentId: String): BackendResult<Unit> {
+        val tok = token() ?: return BackendResult.NotAuthenticated
+        return try {
+            val resp = api.deleteNewsComment(tok, postId, commentId)
+            if (resp.code() == 401 || resp.code() == 403) return BackendResult.NotAuthenticated
+            if (!resp.isSuccessful) return BackendResult.Error("Не удалось удалить комментарий.")
+            BackendResult.Success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            BackendResult.Error("Ошибка удаления комментария.")
         }
     }
 

@@ -37,6 +37,13 @@ enum class UpdateChannel(val title: String) {
     BETA("Бета"),
 }
 
+/** Режим доставки уведомлений между Android-приложением и Telegram-ботом. */
+enum class NotificationDeliveryMode(val wire: String, val label: String) {
+    APP_ONLY("app_only", "В приложении"),
+    APP_AND_TELEGRAM("app_and_telegram", "В прилож. + TG"),
+    TELEGRAM_ONLY("telegram_only", "Только TG"),
+}
+
 /** Допустимые интервалы, за которые можно напомнить о паре. */
 val reminderLeadOptions: List<Int> = listOf(5, 10, 15, 30)
 
@@ -54,12 +61,20 @@ data class UserSettings(
     val animationsEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val textScale: Float = 1f,
+    val deliveryMode: NotificationDeliveryMode = NotificationDeliveryMode.APP_ONLY,
+    val instantPushEnabled: Boolean = true,
+    val notifyMorningDigest: Boolean = true,
+    val notifyWeeklyDigest: Boolean = true,
+    val morningDigestDays: Set<Int> = setOf(1, 2, 3, 4, 5),
     val notifyClasses: Boolean = true,
     val notifyChanges: Boolean = true,
+    val notifyMarks: Boolean = true,
     val notifyDeadlines: Boolean = true,
+    val notifyChat: Boolean = true,
     val autoDayReminders: Boolean = false,
     val liveLessonNotification: Boolean = false,
     val reminderLeadMinutes: Int = 10,
+    val lastPushEventId: Long = 0L,
     val updateChannel: UpdateChannel = UpdateChannel.BETA,
     val telemetryEnabled: Boolean = true,
     val privacyScreenEnabled: Boolean = false,

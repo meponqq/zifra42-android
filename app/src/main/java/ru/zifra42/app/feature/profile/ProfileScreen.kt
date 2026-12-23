@@ -120,6 +120,7 @@ import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.zifraPressScale
 import ru.zifra42.app.feature.onboarding.rememberDeviceTilt
 import ru.zifra42.app.core.model.CardDensity
+import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.model.ThemeMode
 import ru.zifra42.app.core.model.UpdateChannel
 import ru.zifra42.app.core.model.UserSettings
@@ -200,6 +201,21 @@ fun ProfileRoute(
         if (granted) sendSampleNotification()
         else Toast.makeText(context, "Разрешите уведомления в настройках системы", Toast.LENGTH_SHORT).show()
     }
+    var notificationsGranted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val requestNotificationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notificationsGranted = granted
+        if (!granted) {
+            Toast.makeText(context, "Разрешите уведомления в настройках системы", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     ProfileScreen(
         settings = settings,
@@ -219,6 +235,19 @@ fun ProfileRoute(
             scope.launch {
                 settingsStore.setNotifyClasses(value)
                 if (!value) LessonReminderScheduler(context).cancelAll()
+            }
+        },
+        onDeliveryModeChange = { mode -> scope.launch { settingsStore.setDeliveryMode(mode) } },
+        onInstantPushChange = { value -> scope.launch { settingsStore.setInstantPushEnabled(value) } },
+        onNotifyMorningDigestChange = { value -> scope.launch { settingsStore.setNotifyMorningDigest(value) } },
+        onNotifyWeeklyDigestChange = { value -> scope.launch { settingsStore.setNotifyWeeklyDigest(value) } },
+        onMorningDigestDaysChange = { days -> scope.launch { settingsStore.setMorningDigestDays(days) } },
+        onNotifyMarksChange = { value -> scope.launch { settingsStore.setNotifyMarks(value) } },
+        onNotifyChatChange = { value -> scope.launch { settingsStore.setNotifyChat(value) } },
+        notificationsGranted = notificationsGranted,
+        onRequestNotificationPermission = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                requestNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         },
         onNotifyChangesChange = { value -> scope.launch { settingsStore.setNotifyChanges(value) } },
@@ -409,6 +438,15 @@ fun ProfileScreen(
     onHapticsChange: (Boolean) -> Unit = {},
     onTextScaleChange: (Float) -> Unit = {},
     onNotifyClassesChange: (Boolean) -> Unit = {},
+    onDeliveryModeChange: (NotificationDeliveryMode) -> Unit = {},
+    onInstantPushChange: (Boolean) -> Unit = {},
+    onNotifyMorningDigestChange: (Boolean) -> Unit = {},
+    onNotifyWeeklyDigestChange: (Boolean) -> Unit = {},
+    onMorningDigestDaysChange: (Set<Int>) -> Unit = {},
+    onNotifyMarksChange: (Boolean) -> Unit = {},
+    onNotifyChatChange: (Boolean) -> Unit = {},
+    notificationsGranted: Boolean = true,
+    onRequestNotificationPermission: () -> Unit = {},
     onNotifyChangesChange: (Boolean) -> Unit = {},
     onNotifyDeadlinesChange: (Boolean) -> Unit = {},
     onAutoDayRemindersChange: (Boolean) -> Unit = {},
@@ -439,7 +477,15 @@ fun ProfileScreen(
 
     var section by rememberSaveable { mutableStateOf(ProfileSection.HUB) }
     var unreadNewsCount by remember { mutableIntStateOf(0) }
-    var serverNotifCaption by remember { mutableStateOf("Telegram и телефон") }
+    var serverNotifCaption by remember(settings.deliveryMode) {
+        mutableStateOf(
+            when (settings.deliveryMode) {
+                NotificationDeliveryMode.APP_ONLY -> "В приложении"
+                NotificationDeliveryMode.APP_AND_TELEGRAM -> "Приложение + TG"
+                NotificationDeliveryMode.TELEGRAM_ONLY -> "Только Telegram"
+            },
+        )
+    }
     var calendarCaption by remember { mutableStateOf("Даты сессии и каникул") }
 
     BackHandler(enabled = section != ProfileSection.HUB) { section = ProfileSection.HUB }
@@ -455,7 +501,11 @@ fun ProfileScreen(
             is BackendResult.Success -> {
                 val c = res.value.enabledCount(session.eiosLinked)
                 val t = res.value.totalCount(session.eiosLinked)
-                serverNotifCaption = "Telegram: $c из $t"
+                serverNotifCaption = when (settings.deliveryMode) {
+                    NotificationDeliveryMode.APP_ONLY -> "В приложении · $c из $t"
+                    NotificationDeliveryMode.APP_AND_TELEGRAM -> "Приложение + TG · $c из $t"
+                    NotificationDeliveryMode.TELEGRAM_ONLY -> "Telegram · $c из $t"
+                }
             }
             else -> Unit
         }
@@ -559,6 +609,15 @@ fun ProfileScreen(
                             onRequestLogout = onRequestLogout,
                         )
                     }
+                    item(key = "digest-summary") {
+                        DigestSummaryCard(
+                            group = settings.group,
+                            subgroup = settings.subgroup,
+                            repository = profileBackendRepository,
+                            authenticated = session.isAuthenticated && !session.accessToken.isNullOrBlank(),
+                            compact = true,
+                        )
+                    }
                     if (onOpenGroupPicker != null) {
                         item(key = "group-picker") {
                             val subText = when (settings.subgroup) {
@@ -627,11 +686,20 @@ fun ProfileScreen(
                     settings = settings,
                     session = session,
                     repository = profileBackendRepository,
+                    notificationsGranted = notificationsGranted,
+                    onRequestPermission = onRequestNotificationPermission,
                     onBack = { section = ProfileSection.HUB },
                     onOpenAuth = onOpenAuth,
+                    onDeliveryModeChange = onDeliveryModeChange,
+                    onInstantPushChange = onInstantPushChange,
+                    onNotifyMorningDigestChange = onNotifyMorningDigestChange,
+                    onNotifyWeeklyDigestChange = onNotifyWeeklyDigestChange,
+                    onMorningDigestDaysChange = onMorningDigestDaysChange,
                     onNotifyClassesChange = onNotifyClassesChange,
                     onNotifyChangesChange = onNotifyChangesChange,
+                    onNotifyMarksChange = onNotifyMarksChange,
                     onNotifyDeadlinesChange = onNotifyDeadlinesChange,
+                    onNotifyChatChange = onNotifyChatChange,
                     onAutoDayRemindersChange = onAutoDayRemindersChange,
                     onLiveLessonNotificationChange = onLiveLessonNotificationChange,
                     onReminderLeadMinutesChange = onReminderLeadMinutesChange,
@@ -902,6 +970,16 @@ fun ProfileScreen(
     }
 }
 
+internal fun resolveAccountDisplayName(session: AuthSession): String {
+    val rawName = session.displayName.trim()
+    if (rawName.any { it.isLetterOrDigit() }) return rawName
+    val tg = session.telegramUsername?.trim()?.trimStart('@').orEmpty()
+    if (tg.isNotEmpty()) return "@$tg"
+    val login = session.eiosLogin?.trim().orEmpty()
+    if (login.isNotEmpty()) return login
+    return "Студент Цифра 42"
+}
+
 @Composable
 private fun AccountCard(
     session: AuthSession,
@@ -924,7 +1002,7 @@ private fun AccountCard(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (session.isAuthenticated) {
-                            session.displayName.ifBlank { "Студент Zifra 42" }
+                            resolveAccountDisplayName(session)
                         } else {
                             if (isDemoMode) "Гостевой демо-режим" else "Не выполнен вход"
                         },

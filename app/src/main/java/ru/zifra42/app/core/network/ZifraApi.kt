@@ -97,6 +97,17 @@ data class NewsReactionRequest(
     val emoji: String? = null,
 )
 
+@Serializable
+data class NewsCommentCreateRequest(
+    val body: String,
+    val request_id: String,
+)
+
+@Serializable
+data class DeliveryModeRequest(
+    val delivery_mode: String,
+)
+
 /**
  * Контракт реальных HTTP-методов Zifra 42.
  *
@@ -221,6 +232,41 @@ interface ZifraApi {
         @Body request: EiosCourseProgressRequest,
     ): Response<JsonObject>
 
+    @GET("api/eios/rooms")
+    suspend fun eiosRooms(
+        @Header("X-Session-Token") sessionToken: String,
+    ): Response<JsonObject>
+
+    @GET("api/eios/posts")
+    suspend fun eiosRoomPosts(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("roomId") roomId: Long,
+    ): Response<JsonObject>
+
+    @GET("api/app-push/pending")
+    suspend fun appPushPending(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("after") after: Long = 0,
+    ): Response<JsonObject>
+
+    @POST("api/app-push/test")
+    suspend fun appPushTest(
+        @Header("X-Session-Token") sessionToken: String,
+    ): Response<JsonObject>
+
+    @POST("api/app-push/preferences")
+    suspend fun appPushPreferences(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: DeliveryModeRequest,
+    ): Response<JsonObject>
+
+    @GET("api/digest/summary")
+    suspend fun digestSummary(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("group") group: String? = null,
+        @Query("subgroup") subgroup: Int? = null,
+    ): Response<JsonObject>
+
     @GET("api/user/profile")
     suspend fun userProfile(
         @Header("X-Session-Token") sessionToken: String,
@@ -276,5 +322,27 @@ interface ZifraApi {
         @Path("postId") postId: String,
         @Body request: NewsReactionRequest,
         @Header("X-Zifra-News-Palette") palette: String = "extended",
+    ): Response<JsonObject>
+
+    @GET("api/news/{postId}/comments")
+    suspend fun newsComments(
+        @Header("X-Session-Token") sessionToken: String,
+        @Path("postId") postId: String,
+        @Header("X-Zifra-News-Palette") palette: String = "extended",
+    ): Response<JsonObject>
+
+    @POST("api/news/{postId}/comments")
+    suspend fun postNewsComment(
+        @Header("X-Session-Token") sessionToken: String,
+        @Path("postId") postId: String,
+        @Body request: NewsCommentCreateRequest,
+        @Header("X-Zifra-News-Palette") palette: String = "extended",
+    ): Response<JsonObject>
+
+    @retrofit2.http.DELETE("api/news/{postId}/comments/{commentId}")
+    suspend fun deleteNewsComment(
+        @Header("X-Session-Token") sessionToken: String,
+        @Path("postId") postId: String,
+        @Path("commentId") commentId: String,
     ): Response<JsonObject>
 }

@@ -160,6 +160,40 @@ data class EiosDataParsed(
     val specialty: String? = null,
 )
 
+data class EiosRoom(
+    val id: Long,
+    val subject: String,
+    val teachers: String,
+    val postsCount: Int,
+    val lastPostAt: Long? = null,
+)
+
+data class EiosRoomAnswer(
+    val id: String,
+    val body: String,
+    val mark: String?,
+    val status: String?,
+    val files: List<EiosAttachment> = emptyList(),
+)
+
+data class EiosRoomPost(
+    val id: Long,
+    val roomId: Long,
+    val title: String,
+    val body: String,
+    val author: String,
+    val lessonDate: String?,
+    val deadlineLabel: String?,
+    val deadlineTs: Long?,
+    val hasDeadline: Boolean,
+    val files: List<EiosAttachment> = emptyList(),
+    val answer: EiosRoomAnswer? = null,
+) {
+    val isGraded: Boolean get() = !answer?.mark.isNullOrBlank()
+    val isPendingReview: Boolean get() = answer != null && !isGraded
+    val needsSubmission: Boolean get() = answer == null
+}
+
 data class EiosSnapshot(
     val linked: Boolean,
     val fullName: String? = null,
@@ -179,9 +213,11 @@ data class EiosSnapshot(
     val tasks: List<EiosTask> = emptyList(),
     val courses: List<EiosCourse> = emptyList(),
     val threads: List<EiosChatThread> = emptyList(),
+    val rooms: List<EiosRoom> = emptyList(),
     val tasksAvailable: Boolean = true,
     val coursesAvailable: Boolean = true,
     val chatAvailable: Boolean = true,
+    val roomsAvailable: Boolean = true,
 )
 
 sealed interface EiosLoadResult {
@@ -555,6 +591,36 @@ fun parseEiosDataJson(root: JsonObject): EiosDataParsed {
     )
 }
 
+/**
+ * Truncates long task bodies on a sentence, line, or word boundary without
+ * cutting inside a word (avoids broken titles like "на тр").
+ */
+fun truncateAtWordBoundary(raw: String, maxChars: Int = 64): String {
+    val firstLine = raw.lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.isNotEmpty() }
+        ?: return ""
+    if (firstLine.length <= maxChars) return firstLine
+    val head = firstLine.take(maxChars)
+    val sentenceEnd = listOf(head.lastIndexOf('.'), head.lastIndexOf('!'), head.lastIndexOf('?')).maxOrNull() ?: -1
+    if (sentenceEnd >= maxChars / 2) {
+        return head.substring(0, sentenceEnd + 1).trim()
+    }
+    val wordEnd = head.lastIndexOf(' ')
+    val clipped = if (wordEnd >= maxChars / 3) head.substring(0, wordEnd).trimEnd(',', ';', ':', '-') else head.trim()
+    return "$clipped..."
+}
+
+private val bareDateTitleRegex = Regex("""^\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\.?$""")
+
+fun resolveReadableTaskTitle(title: String, description: String, subject: String): String {
+    val cleanTitle = title.trim()
+    if (cleanTitle.isNotEmpty() && !bareDateTitleRegex.matches(cleanTitle)) return cleanTitle
+    val fromBody = truncateAtWordBoundary(description, maxChars = 64)
+    if (fromBody.isNotEmpty() && !bareDateTitleRegex.matches(fromBody)) return fromBody
+    return subject.ifBlank { cleanTitle.ifBlank { "Задание ЭИОС" } }
+}
+
 fun parseEiosDeadlinesJson(
     root: JsonObject,
     nowEpochSec: Long = Instant.now().epochSecond,
@@ -566,9 +632,12 @@ fun parseEiosDeadlinesJson(
         val item = elem as? JsonObject ?: return@mapIndexedNotNull null
         val discipline = item.str("discipline") ?: item.str("subject") ?: "Дисциплина"
         val body = item.str("body").orEmpty()
-        val title = item.str("title")
-            ?: body.takeIf { it.isNotBlank() }?.take(80)
-            ?: "Задание"
+        val rawTitle = item.str("title")
+        val title = when {
+            !rawTitle.isNullOrBlank() -> truncateAtWordBoundary(rawTitle, 96)
+            body.isNotBlank() -> truncateAtWordBoundary(body, 64)
+            else -> "Задание"
+        }
         val deadlineTs = item.long("deadline_ts") ?: item.long("deadlineAt")
         val dueLabel = item.str("deadline_str")
             ?: formatUnixTime(deadlineTs).ifEmpty { "Без срока" }
@@ -813,11 +882,91 @@ fun parseEiosChatMessagesJson(
  * Secondary sections soft-fail independently so grades stay visible even if
  * one upstream EIOS endpoint is temporarily slow or unavailable.
  */
+fun parseEiosRoomsJson(root: JsonObject): List<EiosRoom> {
+    if (root.bool("linked") == false) return emptyList()
+    val list = root.arr("rooms") ?: root.obj("data")?.arr("rooms") ?: return emptyList()
+    return list.mapNotNull { elem ->
+        val item = elem as? JsonObject ?: return@mapNotNull null
+        val id = item.long("id") ?: return@mapNotNull null
+        val subject = item.str("subject") ?: item.str("title") ?: "Предмет"
+        val teachers = item.str("teachers") ?: item.str("teacher").orEmpty()
+        val postsCount = item.int("postsCount") ?: item.int("posts_count") ?: 0
+        val lastPostAt = item.long("lastPostAt") ?: item.long("last_post_at")
+        EiosRoom(
+            id = id,
+            subject = subject,
+            teachers = teachers,
+            postsCount = postsCount,
+            lastPostAt = lastPostAt,
+        )
+    }.sortedWith(compareByDescending<EiosRoom> { it.lastPostAt ?: 0L }.thenBy { it.subject.lowercase() })
+}
+
+fun parseEiosRoomPostsJson(
+    root: JsonObject,
+    roomId: Long,
+    apiBaseUrl: String = BuildConfig.API_BASE_URL,
+): List<EiosRoomPost> {
+    val list = root.arr("posts") ?: root.obj("data")?.arr("posts") ?: return emptyList()
+    return list.mapNotNull { elem ->
+        val item = elem as? JsonObject ?: return@mapNotNull null
+        val id = item.long("id") ?: return@mapNotNull null
+        val body = item.str("body") ?: item.str("text").orEmpty()
+        val rawTitle = item.str("title")
+        val title = when {
+            !rawTitle.isNullOrBlank() -> rawTitle
+            body.isNotBlank() -> truncateAtWordBoundary(body, 72)
+            else -> "Публикация #$id"
+        }
+        val author = item.str("authorName") ?: item.str("author").orEmpty()
+        val lessonDate = item.str("lessonDate") ?: item.str("lesson_date")
+        val deadlineTs = item.long("deadlineAt") ?: item.long("deadline_ts")
+        val deadlineLabel = item.str("deadlineStr") ?: formatUnixTime(deadlineTs).ifEmpty { null }
+        val files = parseAttachmentList(
+            array = item.arr("files"),
+            baseUrl = apiBaseUrl,
+            endpoint = "api/eios/download",
+            idParam = "file_id",
+        )
+        val answerObj = item.obj("answer") ?: item.obj("studentAnswer")
+        val answer = answerObj?.let { ans ->
+            val ansFiles = parseAttachmentList(
+                array = ans.arr("files"),
+                baseUrl = apiBaseUrl,
+                endpoint = "api/eios/download",
+                idParam = "file_id",
+            )
+            EiosRoomAnswer(
+                id = ans.str("id") ?: "ans_$id",
+                body = ans.str("body") ?: ans.str("text").orEmpty(),
+                mark = ans.str("mark")?.let { normalizeEiosMark(it)?.first }
+                    ?: ans.str("grade")?.let { normalizeEiosMark(it)?.first },
+                status = ans.str("status"),
+                files = ansFiles,
+            )
+        }
+        EiosRoomPost(
+            id = id,
+            roomId = roomId,
+            title = title,
+            body = body,
+            author = author,
+            lessonDate = lessonDate,
+            deadlineLabel = deadlineLabel,
+            deadlineTs = deadlineTs,
+            hasDeadline = deadlineTs != null && deadlineTs > 0L || !deadlineLabel.isNullOrBlank(),
+            files = files,
+            answer = answer,
+        )
+    }
+}
+
 class EiosRepository(
     private val api: ZifraApi,
     private val tokenProvider: () -> String?,
     private val apiBaseUrl: String = BuildConfig.API_BASE_URL,
 ) {
+    private val roomPostsCache = mutableMapOf<Long, List<EiosRoomPost>>()
     fun currentAccessToken(): String? = tokenProvider()?.takeIf(String::isNotBlank)
 
     suspend fun loadSnapshot(force: Boolean = false): EiosLoadResult {
@@ -829,6 +978,7 @@ class EiosRepository(
                 val deadlinesDeferred = async { runCatching { api.eiosDeadlines(token) }.getOrNull() }
                 val coursesDeferred = async { runCatching { api.eiosCourses(token) }.getOrNull() }
                 val threadsDeferred = async { runCatching { api.eiosChatThreads(token) }.getOrNull() }
+                val roomsDeferred = async { runCatching { api.eiosRooms(token) }.getOrNull() }
 
                 val dataResp = dataDeferred.await()
                 if (dataResp.code() == 401 || dataResp.code() == 403) {
@@ -849,10 +999,12 @@ class EiosRepository(
                 val deadlinesResp = deadlinesDeferred.await()
                 val coursesResp = coursesDeferred.await()
                 val threadsResp = threadsDeferred.await()
+                val roomsResp = roomsDeferred.await()
 
                 val tasksBody = deadlinesResp?.takeIf { it.isSuccessful }?.body()
                 val coursesBody = coursesResp?.takeIf { it.isSuccessful }?.body()
                 val threadsBody = threadsResp?.takeIf { it.isSuccessful }?.body()
+                val roomsBody = roomsResp?.takeIf { it.isSuccessful }?.body()
 
                 EiosLoadResult.Success(
                     EiosSnapshot(
@@ -878,9 +1030,11 @@ class EiosRepository(
                         },
                         courses = if (coursesBody != null) parseEiosCoursesJson(coursesBody) else emptyList(),
                         threads = if (threadsBody != null) parseEiosChatThreadsJson(threadsBody) else emptyList(),
+                        rooms = if (roomsBody != null) parseEiosRoomsJson(roomsBody) else emptyList(),
                         tasksAvailable = tasksBody != null,
                         coursesAvailable = coursesBody != null,
                         chatAvailable = threadsBody != null,
+                        roomsAvailable = roomsBody != null,
                     ),
                 )
             }
@@ -973,6 +1127,30 @@ class EiosRepository(
             EiosActionResult.Error("Нет соединения с сервером.")
         } catch (_: Throwable) {
             EiosActionResult.Error("Не удалось загрузить материалы курса.")
+        }
+    }
+
+    suspend fun loadRoomPosts(roomId: Long, force: Boolean = false): EiosActionResult<List<EiosRoomPost>> {
+        if (!force) {
+            roomPostsCache[roomId]?.let { return EiosActionResult.Success(it) }
+        }
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        return try {
+            val resp = api.eiosRoomPosts(token, roomId)
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                EiosActionResult.Error("Не удалось загрузить публикации комнаты (код ${resp.code()}).")
+            } else {
+                val parsed = parseEiosRoomPostsJson(body, roomId, apiBaseUrl = apiBaseUrl)
+                roomPostsCache[roomId] = parsed
+                EiosActionResult.Success(parsed)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Не удалось загрузить публикации комнаты.")
         }
     }
 

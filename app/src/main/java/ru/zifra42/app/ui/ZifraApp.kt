@@ -73,7 +73,10 @@ import ru.zifra42.app.core.designsystem.ZifraNavItem
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
+import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.notifications.EiosUpdateScheduler
+import ru.zifra42.app.core.notifications.InstantPushController
+import ru.zifra42.app.core.notifications.MorningDigestScheduler
 import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.BiometricGate
 import ru.zifra42.app.core.security.SyncWindowSecureFlag
@@ -171,10 +174,40 @@ fun ZifraApp(
             secure = settings.privacyScreenEnabled || (!BuildConfig.DEBUG && (showAuth || locked)),
         )
 
-        LaunchedEffect(settings.notifyDeadlines, session.isAuthenticated, session.method) {
+        LaunchedEffect(
+            settings.deliveryMode,
+            settings.instantPushEnabled,
+            settings.notifyMorningDigest,
+            settings.notifyWeeklyDigest,
+            settings.morningDigestDays,
+            settings.notifyChanges,
+            settings.notifyMarks,
+            settings.notifyDeadlines,
+            settings.notifyChat,
+            settings.group,
+            session.isAuthenticated,
+            session.method,
+        ) {
+            val authed = session.isAuthenticated && session.method != AuthMethod.DEMO
+            val appDelivery = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
             EiosUpdateScheduler.sync(
                 context = context,
-                enabled = settings.notifyDeadlines && session.isAuthenticated && session.method != AuthMethod.DEMO,
+                enabled = authed && appDelivery && (
+                    settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
+                    ),
+            )
+            MorningDigestScheduler.syncMorning(
+                context = context,
+                enabled = settings.notifyMorningDigest && appDelivery && settings.group.isNotBlank(),
+                digestDays = settings.morningDigestDays,
+            )
+            MorningDigestScheduler.syncWeekly(
+                context = context,
+                enabled = settings.notifyWeeklyDigest && appDelivery && settings.group.isNotBlank(),
+            )
+            InstantPushController.sync(
+                context = context,
+                enabled = authed && appDelivery && settings.instantPushEnabled,
             )
         }
 
@@ -265,6 +298,7 @@ fun ZifraApp(
                             openBellsFromShortcut = true
                         }
                         "eios" -> switchTab(EiosRoute)
+                        "profile" -> switchTab(ProfileRoute)
                     }
                     onLaunchTargetConsumed()
                 }

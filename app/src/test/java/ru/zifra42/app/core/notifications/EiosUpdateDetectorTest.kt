@@ -63,4 +63,23 @@ class EiosUpdateDetectorTest {
         val next = snapshot(unread = 2)
         assertTrue(EiosUpdateDetector.diff(prev, next).isEmpty())
     }
+
+    @Test
+    fun filtersNoticesByEnabledFlags() {
+        val prev = EiosUpdateDetector.fingerprint(snapshot(unread = 1))
+        val next = snapshot(
+            grades = listOf(EiosGrade("БД", "", "5,00", "5", 0, listOf("5"))),
+            tasks = listOf(EiosTask("t1", "Лаба 1", "БД", "Завтра", EiosTaskBucket.SOON)),
+            unread = 3,
+        )
+        val onlyChat = EiosUpdateDetector.diff(
+            previous = prev,
+            current = next,
+            includeMarks = false,
+            includeDeadlines = false,
+            includeChat = true,
+        )
+        assertEquals(1, onlyChat.size)
+        assertTrue(onlyChat[0] is EiosNotice.UnreadMessages)
+    }
 }
