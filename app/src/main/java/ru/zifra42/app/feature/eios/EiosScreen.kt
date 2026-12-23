@@ -1,0 +1,727 @@
+package ru.zifra42.app.feature.eios
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.LocalZifraColors
+import ru.zifra42.app.core.designsystem.ZifraBottomSheet
+import ru.zifra42.app.core.designsystem.ZifraCard
+import ru.zifra42.app.core.designsystem.ZifraEmptyState
+import ru.zifra42.app.core.designsystem.ZifraIconButton
+import ru.zifra42.app.core.designsystem.ZifraIcons
+import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
+import ru.zifra42.app.core.designsystem.ZifraShapes
+import ru.zifra42.app.core.designsystem.ZifraSpacing
+import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.feature.materials.MaterialSource
+import ru.zifra42.app.feature.materials.MaterialViewerDialog
+
+private enum class EiosTab(val label: String) {
+    GRADES("Оценки"),
+    TASKS("Задания"),
+    COURSES("Курсы"),
+    CHAT("Чат"),
+}
+
+private enum class TaskFilter(val label: String) {
+    ALL("Все"),
+    ACTIVE("Активные"),
+    SOON("Скоро"),
+    OVERDUE("Просрочены"),
+}
+
+private data class DemoGrade(
+    val subject: String,
+    val teacher: String,
+    val average: String,
+    val latest: Int?,
+    val missedHours: Int,
+    val history: List<Int>,
+)
+
+private data class DemoTask(
+    val title: String,
+    val subject: String,
+    val due: String,
+    val status: TaskFilter,
+)
+
+private data class DemoCourse(
+    val title: String,
+    val meta: String,
+    val progress: Float,
+    val sampleFile: String,
+)
+
+private data class DemoChat(
+    val title: String,
+    val preview: String,
+    val time: String,
+    val unread: Int,
+    val initials: String,
+    val messages: List<DemoChatMessage>,
+)
+
+private data class DemoChatMessage(
+    val sender: String,
+    val text: String,
+    val time: String,
+    val isMine: Boolean,
+    val attachmentName: String? = null,
+)
+
+private val demoGrades = listOf(
+    DemoGrade("Высшая математика", "Волкова М.С.", "4,67", 5, 2, listOf(4, 5, 5)),
+    DemoGrade("Основы проектирования баз данных", "Лебедев И.А.", "4,50", 5, 0, listOf(4, 5)),
+    DemoGrade("Разработка программных модулей", "Романова Е.П.", "4,25", 4, 2, listOf(4, 4, 5, 4)),
+)
+
+private val demoTasks = listOf(
+    DemoTask("Практическая работа № 4", "Основы проектирования баз данных", "до 25 декабря", TaskFilter.SOON),
+    DemoTask("Лабораторная работа № 3", "Разработка программных модулей", "до 27 декабря", TaskFilter.ACTIVE),
+    DemoTask("Домашнее задание № 2", "Высшая математика", "до 20 декабря", TaskFilter.OVERDUE),
+    DemoTask("Итоговый тест по разделу", "Высшая математика", "до 30 декабря", TaskFilter.ACTIVE),
+)
+
+private val demoCourses = listOf(
+    DemoCourse("Основы проектирования баз данных", "14 материалов · 3 раздела", 0.72f, "Лекция_04.pdf"),
+    DemoCourse("Разработка программных модулей", "9 материалов · 2 раздела", 0.48f, "Лекция_04.pdf"),
+    DemoCourse("Высшая математика", "12 материалов · 4 раздела", 0.35f, "Лекция_04.pdf"),
+    DemoCourse("Иностранный язык", "7 материалов · 2 раздела", 0.18f, "Лекция_04.pdf"),
+)
+
+private val demoChats = listOf(
+    DemoChat(
+        title = "ИС-251 · группа",
+        preview = "Староста: Завтра консультация в 15:10, кабинет 228.",
+        time = "10:42",
+        unread = 2,
+        initials = "ИС",
+        messages = listOf(
+            DemoChatMessage("Староста", "Коллеги, напоминаю про сдачу практической № 4 в пятницу.", "10:38", false),
+            DemoChatMessage("Вы", "Принял, спасибо! Методичка есть?", "10:40", true),
+            DemoChatMessage("Староста", "Да, прикрепил ниже. Завтра консультация в 15:10, кабинет 228.", "10:42", false, "Лекция_04.pdf"),
+        ),
+    ),
+    DemoChat(
+        title = "Куратор · Волкова М.С.",
+        preview = "Вы: Спасибо, задание посмотрю вечером.",
+        time = "Вчера",
+        unread = 0,
+        initials = "ВМ",
+        messages = listOf(
+            DemoChatMessage("Волкова М.С.", "Добрый день! Не забудьте загрузить конспект по пределам.", "16:15", false),
+            DemoChatMessage("Вы", "Спасибо, задание посмотрю вечером.", "16:28", true),
+        ),
+    ),
+    DemoChat(
+        title = "Команда проекта",
+        preview = "Лебедев И.А.: Схему базы прикрепил в курс.",
+        time = "Вчера",
+        unread = 1,
+        initials = "КП",
+        messages = listOf(
+            DemoChatMessage("Лебедев И.А.", "Схему базы прикрепил в курс.", "14:05", false, "Лекция_04.pdf"),
+        ),
+    ),
+)
+
+/**
+ * Раздел ЭИОС. В debug demo mode показывает согласованный набор примеров
+ * с живым просмотром материалов и чатов. Реальные данные подключаются после
+ * активации серверного входа.
+ */
+@Composable
+fun EiosScreen(
+    isDemo: Boolean,
+    modifier: Modifier = Modifier,
+    isAuthenticated: Boolean = false,
+    onOpenAuth: () -> Unit = {},
+) {
+    val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val largeText = LocalDensity.current.fontScale >= 1.25f
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { EiosTab.entries.size })
+    val tab = EiosTab.entries[pagerState.currentPage]
+    var taskFilter by rememberSaveable { mutableStateOf(TaskFilter.ALL) }
+    var activeChat by remember { mutableStateOf<DemoChat?>(null) }
+    var viewerSource by remember { mutableStateOf<MaterialSource?>(null) }
+
+    fun selectTab(target: EiosTab) {
+        scope.launch {
+            if (animationsEnabled) pagerState.animateScrollToPage(target.ordinal)
+            else pagerState.scrollToPage(target.ordinal)
+        }
+    }
+
+    var lastHapticPage by remember { mutableStateOf(0) }
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != lastHapticPage) {
+            lastHapticPage = pagerState.settledPage
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    val openDemoPdf: (String) -> Unit = { displayName ->
+        viewerSource = MaterialSource.Asset(
+            path = "demo/lecture_04.pdf",
+            displayName = displayName,
+            mimeType = "application/pdf",
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(colors.scheduleAccent.copy(alpha = 0.08f), Color.Transparent),
+                    endY = with(LocalDensity.current) { 200.dp.toPx() },
+                ),
+            ),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().widthIn(max = 840.dp),
+            contentPadding = PaddingValues(
+                start = ZifraSpacing.screenHorizontal,
+                end = ZifraSpacing.screenHorizontal,
+                top = ZifraSpacing.md,
+                bottom = ZifraSpacing.xxl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+        ) {
+            item(key = "title") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("ЭИОС", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
+                        if (isDemo) {
+                            Spacer(Modifier.width(ZifraSpacing.sm))
+                            Box(
+                                modifier = Modifier
+                                    .clip(ZifraShapes.tiny)
+                                    .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    "демо",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.scheduleAccent,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (isDemo) "Примеры данных, курсов и материалов" else "Учёба, задания и материалы",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+            if (!isDemo) {
+                item(key = "locked") {
+                    ZifraEmptyState(
+                        icon = ZifraIcons.Lock,
+                        title = if (isAuthenticated) "ЭИОС пока не привязан" else "Войдите для доступа к ЭИОС",
+                        message = "Оценки, задания, курсы и чат появятся после входа через аккаунт ЭИОС или Telegram-бота.",
+                        actionLabel = "Войти в аккаунт",
+                        onAction = onOpenAuth,
+                    )
+                }
+            } else {
+                item(key = "tabs") {
+                    if (largeText) {
+                        ScrollableChipRow(
+                            options = EiosTab.entries,
+                            selected = tab,
+                            label = { it.label },
+                            onSelect = ::selectTab,
+                        )
+                    } else {
+                        ZifraSegmentedControl(
+                            options = EiosTab.entries,
+                            selected = tab,
+                            label = { it.label },
+                            onSelect = ::selectTab,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                item(key = "tab-content") {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { page ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                        ) {
+                            when (EiosTab.entries[page]) {
+                                EiosTab.GRADES -> GradesSection()
+                                EiosTab.TASKS -> TasksSection(taskFilter) { taskFilter = it }
+                                EiosTab.COURSES -> CoursesSection(onOpenMaterial = openDemoPdf)
+                                EiosTab.CHAT -> ChatSection(onOpenChat = { activeChat = it })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    activeChat?.let { chat ->
+        ZifraBottomSheet(onDismissRequest = { activeChat = null }) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(chat.title, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                    Text("Демо-переписка (только чтение)", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                }
+                ZifraIconButton(
+                    icon = ZifraIcons.Close,
+                    contentDescription = "Закрыть чат",
+                    onClick = { activeChat = null },
+                    tint = colors.textSecondary,
+                )
+            }
+            Spacer(Modifier.height(ZifraSpacing.md))
+            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                chat.messages.forEach { msg ->
+                    ChatBubble(
+                        text = if (msg.isMine) msg.text else "${msg.sender}: ${msg.text}",
+                        timeLabel = msg.time,
+                        isMine = msg.isMine,
+                    )
+                    if (msg.attachmentName != null) {
+                        AttachmentPreview(
+                            fileName = msg.attachmentName,
+                            meta = "203 КБ · PDF",
+                            onClick = {
+                                activeChat = null
+                                openDemoPdf(msg.attachmentName)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    viewerSource?.let { source ->
+        MaterialViewerDialog(
+            source = source,
+            onDismiss = { viewerSource = null },
+        )
+    }
+}
+
+@Composable
+private fun <T> ScrollableChipRow(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+    ) {
+        options.forEach { option ->
+            val active = option == selected
+            Surface(
+                onClick = { if (!active) onSelect(option) },
+                shape = ZifraShapes.control,
+                color = if (active) colors.surfaceSelected else colors.surface,
+                border = BorderStroke(1.dp, if (active) colors.scheduleAccent.copy(alpha = 0.6f) else colors.border),
+            ) {
+                Text(
+                    text = label(option),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (active) colors.textPrimary else colors.textSecondary,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradesSection() {
+    val colors = LocalZifraColors.current
+    // Двухколоночная сводка (как в Mini App): средний балл + посещаемость.
+    ZifraCard {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Средний балл", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "4,47",
+                        style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "из 5,0",
+                        modifier = Modifier.padding(bottom = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(ZifraShapes.full)
+                        .background(colors.surfaceSelected),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.894f)
+                            .fillMaxHeight()
+                            .clip(ZifraShapes.full)
+                            .background(colors.scheduleAccent),
+                    )
+                }
+            }
+            VerticalDivider(modifier = Modifier.height(64.dp), color = colors.divider)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Посещаемость", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                Text(
+                    text = "92%",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
+                    color = colors.success,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "4 ч пропусков · ${demoGrades.size} предм.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
+    }
+    demoGrades.forEach { grade ->
+        ZifraCard {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(ZifraSpacing.lg)
+                    .semantics { stateDescription = "Средний балл ${grade.average}" },
+            ) {
+                if (maxWidth < 220.dp * LocalDensity.current.fontScale) {
+                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                        GradeSubject(grade)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+                        ) {
+                            Text("Средний балл ${grade.average}", style = MaterialTheme.typography.labelLarge)
+                            grade.latest?.let {
+                                Text("Последняя: $it", style = MaterialTheme.typography.labelLarge, color = colors.success)
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                    ) {
+                        GradeSubject(grade, Modifier.weight(1f))
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(ZifraShapes.control)
+                                    .background(colors.success.copy(alpha = 0.14f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = grade.average,
+                                    style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
+                                    color = colors.success,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            grade.latest?.let { latest ->
+                                Text(
+                                    text = "Последняя: $latest",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradeSubject(grade: DemoGrade, modifier: Modifier = Modifier) {
+    val colors = LocalZifraColors.current
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
+        Text(grade.subject, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Text(
+            text = if (grade.missedHours > 0) "${grade.teacher} · ${grade.missedHours} ч проп." else grade.teacher,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+        )
+        Text(
+            text = "История: " + grade.history.joinToString(" · "),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+        )
+    }
+}
+
+@Composable
+private fun TasksSection(
+    filter: TaskFilter,
+    onFilterChange: (TaskFilter) -> Unit,
+) {
+    ScrollableChipRow(
+        options = TaskFilter.entries,
+        selected = filter,
+        label = { it.label },
+        onSelect = onFilterChange,
+    )
+    val visible = if (filter == TaskFilter.ALL) demoTasks else demoTasks.filter { it.status == filter }
+    if (visible.isEmpty()) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Task,
+            title = "Заданий нет",
+            message = "В этой выборке пока ничего нет. Выберите другой фильтр.",
+        )
+    } else {
+        visible.forEach { task ->
+            val colors = LocalZifraColors.current
+            ZifraCard {
+                Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = task.title.replace("№ ", "№\u00A0"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    Text(task.subject, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+                    ) {
+                        Text(task.due, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                        Text(
+                            when (task.status) {
+                                TaskFilter.SOON -> "Скоро"
+                                TaskFilter.OVERDUE -> "Просрочено"
+                                TaskFilter.ACTIVE -> "Активно"
+                                TaskFilter.ALL -> task.due
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (task.status) {
+                                TaskFilter.OVERDUE -> colors.error
+                                TaskFilter.SOON -> colors.warning
+                                else -> colors.scheduleAccent
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoursesSection(onOpenMaterial: (String) -> Unit) {
+    demoCourses.forEach { course ->
+        val colors = LocalZifraColors.current
+        Surface(
+            onClick = { onOpenMaterial(course.sampleFile) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = ZifraShapes.card,
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+        ) {
+            Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(
+                        course.title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = "${(course.progress * 100).toInt()}%",
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
+                        color = colors.scheduleAccent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(course.meta, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(ZifraShapes.full)
+                        .background(colors.surfaceSelected),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(course.progress)
+                            .fillMaxHeight()
+                            .clip(ZifraShapes.full)
+                            .background(colors.scheduleAccent),
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(ZifraIcons.Eios, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = "Открыть пример материала (${course.sampleFile})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.scheduleAccent,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatSection(onOpenChat: (DemoChat) -> Unit) {
+    demoChats.forEach { chat ->
+        val colors = LocalZifraColors.current
+        Surface(
+            onClick = { onOpenChat(chat) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = ZifraShapes.card,
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                        .border(1.dp, colors.scheduleAccent.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        chat.initials,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.scheduleAccent,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(chat.title, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+                    Text(
+                        chat.preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(chat.time, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                    if (chat.unread > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(colors.scheduleAccent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                chat.unread.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (colors.isLight) Color.White else Color(0xFF06090F),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

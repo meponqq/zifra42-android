@@ -1,0 +1,83 @@
+package ru.zifra42.app
+
+import android.content.Context
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import ru.zifra42.app.core.auth.AuthRepository
+import ru.zifra42.app.core.data.DemoScheduleRepository
+import ru.zifra42.app.core.data.RemoteScheduleRepository
+import ru.zifra42.app.core.data.RoomScheduleCache
+import ru.zifra42.app.core.datastore.SettingsStore
+import ru.zifra42.app.core.network.ZifraApi
+import ru.zifra42.app.core.security.DataStoreSessionPersistence
+import ru.zifra42.app.core.security.SecureSessionStore
+import java.util.concurrent.TimeUnit
+
+/**
+ * Ручной граф зависимостей.
+ *
+ * Связывает SettingsStore, RoomScheduleCache, Keystore-защищённый
+ * [SecureSessionStore], [AuthRepository] и Retrofit-клиент. Адрес API задается
+ * только через `BuildConfig.API_BASE_URL`.
+ */
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    // DataStore переживает перезапуск процесса. В debug-сборке стартует
+    // синтетический демо-режим; release его не включает.
+    val settingsStore: SettingsStore = SettingsStore(appContext, defaultDemoMode = BuildConfig.DEBUG)
+
+    // ignoreUnknownKeys: сервер может добавить поле, старый APK не должен падать.
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+        encodeDefaults = true
+    }
+
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor(
+            HttpLoggingInterceptor().apply {
+                // BASIC пишет только метод, публичный URL и статус. Тела,
+                // токены и заголовки Authorization в лог не попадают.
+                level = if (BuildConfig.DEBUG) {
+                    HttpLoggingInterceptor.Level.BASIC
+                } else {
+                    HttpLoggingInterceptor.Level.NONE
+                }
+            },
+        )
+        .build()
+
+    private val api: ZifraApi = Retrofit.Builder()
+        .baseUrl(BuildConfig.API_BASE_URL)
+        .client(httpClient)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(ZifraApi::class.java)
+
+    val scheduleCache = RoomScheduleCache(appContext)
+
+    private val sessionStore = SecureSessionStore(
+        persistence = DataStoreSessionPersistence(appContext),
+    )
+
+    val authRepository: AuthRepository = AuthRepository(
+        api = api,
+        sessionStore = sessionStore,
+        onClearCache = { scheduleCache.clear() },
+    )
+
+    val remoteScheduleRepository: RemoteScheduleRepository = RemoteScheduleRepository(
+        api = api,
+        tokenProvider = { authRepository.currentAccessToken() },
+        cache = scheduleCache,
+    )
+    val demoScheduleRepository: DemoScheduleRepository = DemoScheduleRepository()
+}

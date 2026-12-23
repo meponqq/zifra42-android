@@ -1,0 +1,33 @@
+# Android / Gradle
+.gradle/
+build/
+**/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+
+# Signing material must never be committed.
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+
+# Local AI agent skills (excluded due to mixed upstream licenses)
+.agents/
+

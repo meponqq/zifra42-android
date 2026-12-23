@@ -1,0 +1,728 @@
+package ru.zifra42.app.feature.schedule
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import ru.zifra42.app.core.designsystem.LocalZifraColors
+import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.ZifraCard
+import ru.zifra42.app.core.designsystem.ZifraIcons
+import ru.zifra42.app.core.designsystem.ZifraShapes
+import ru.zifra42.app.core.designsystem.ZifraSpacing
+import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.core.model.CardDensity
+import ru.zifra42.app.core.model.CollegeTime
+import ru.zifra42.app.core.model.Lesson
+import ru.zifra42.app.core.model.LessonState
+import ru.zifra42.app.core.model.LessonTimeline
+import ru.zifra42.app.core.model.ScheduleDay
+import ru.zifra42.app.core.model.formatClock
+import ru.zifra42.app.core.model.formatDayMonthWeekday
+
+/**
+ * Карточка одной пары: время слева, основная информация справа.
+ * Состояние (завершена, идёт, следующая) меняет только поверхность, метку и
+ * нижнюю строку прогресса; геометрия карточки остаётся стабильной.
+ */
+@Composable
+fun ZifraLessonCard(
+    lesson: Lesson,
+    timeline: LessonTimeline,
+    density: CardDensity,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+    liveProgress: Boolean = true,
+    embedded: Boolean = false,
+) {
+    val colors = LocalZifraColors.current
+    val isCurrent = timeline.state == LessonState.CURRENT
+    val isNext = timeline.state == LessonState.NEXT
+    val isPast = timeline.state == LessonState.PAST
+    val isCancelled = timeline.state == LessonState.CANCELLED
+    val container = when {
+        isCurrent -> lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.11f else 0.14f)
+        isNext && embedded -> lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.06f else 0.085f)
+        embedded -> colors.surface
+        isNext -> colors.surfaceElevated
+        isCancelled -> colors.surface
+        else -> colors.surface
+    }
+    val borderBrush = when {
+        isCurrent -> Brush.verticalGradient(
+            colors = listOf(
+                colors.scheduleAccent.copy(alpha = 0.72f),
+                colors.scheduleAccent.copy(alpha = 0.34f),
+            ),
+        )
+        isNext && embedded -> Brush.verticalGradient(
+            colors = listOf(
+                colors.scheduleAccent.copy(alpha = 0.42f),
+                colors.scheduleAccent.copy(alpha = 0.18f),
+            ),
+        )
+        isCancelled -> Brush.verticalGradient(
+            colors = listOf(colors.error.copy(alpha = 0.42f), colors.error.copy(alpha = 0.22f)),
+        )
+        else -> null
+    }
+    val border = colors.border
+    val verticalPadding = if (density == CardDensity.COMPACT) ZifraSpacing.sm else ZifraSpacing.md
+    val horizontalPadding = if (embedded || density == CardDensity.COMPACT) ZifraSpacing.md else ZifraSpacing.lg
+    val startLabel = if (lesson.startMinutes > 0) formatClock(lesson.startMinutes) else lesson.timeLabel
+    val endLabel = if (lesson.endMinutes > 0) formatClock(lesson.endMinutes) else ""
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val largeText = LocalDensity.current.fontScale >= 1.4f
+    val timeWidth = 72.dp
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && animationsEnabled) 0.985f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "lessonPress",
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .semantics { contentDescription = "${lesson.discipline}, ${lesson.timeLabel}" },
+        shape = if (embedded) ZifraShapes.small else ZifraShapes.card,
+        color = container,
+        contentColor = colors.textPrimary,
+        border = when {
+            borderBrush != null -> BorderStroke(1.dp, borderBrush)
+            embedded -> null
+            else -> BorderStroke(1.dp, border)
+        },
+        tonalElevation = 0.dp,
+        shadowElevation = if (isCurrent && !colors.isLight) 4.dp else androidx.compose.ui.unit.Dp.Hairline,
+    ) {
+        Column {
+            val dimmed = isPast || isCancelled
+            if (largeText) {
+                // При системном шрифте 1.6x+ колонка времени сверху: иначе
+                // длинные кириллические слова ломаются посреди слова.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+                        .alpha(if (dimmed) 0.62f else 1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                    ) {
+                        Text(
+                            text = "${lesson.pairNumber} пара",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isCurrent) colors.scheduleAccent else colors.textSecondary,
+                        )
+                        Text(
+                            text = listOf(startLabel.ifBlank { "-" }, endLabel)
+                                .filter(String::isNotBlank).joinToString(" - "),
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium).copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = colors.textPrimary,
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        LessonBody(lesson, timeline.state, Modifier.weight(1f))
+                        trailing?.let {
+                            Spacer(Modifier.width(ZifraSpacing.xs))
+                            it()
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+                        .alpha(if (dimmed) 0.62f else 1f),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier.width(timeWidth),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(ZifraShapes.tiny)
+                                .background(
+                                    when {
+                                        isCurrent -> colors.scheduleAccent
+                                        isNext -> colors.scheduleAccent.copy(alpha = 0.15f)
+                                        else -> Color.Transparent
+                                    },
+                                )
+                                .padding(horizontal = if (isCurrent || isNext) 6.dp else 0.dp, vertical = if (isCurrent || isNext) 2.dp else 0.dp),
+                        ) {
+                            Text(
+                                "${lesson.pairNumber} пара",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    isCurrent -> if (colors.isLight) Color.White else Color(0xFF06090F)
+                                    isNext -> colors.scheduleAccent
+                                    else -> colors.textSecondary
+                                },
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Text(
+                            text = startLabel.ifBlank { "-" },
+                            style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                        )
+                        if (endLabel.isNotBlank()) {
+                            Text(
+                                text = endLabel,
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium),
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                    LessonBody(lesson, timeline.state, Modifier.weight(1f))
+                    trailing?.let {
+                        Spacer(Modifier.width(ZifraSpacing.xs))
+                        it()
+                    }
+                }
+            }
+            if (isCurrent) {
+                Column(
+                    modifier = Modifier.padding(
+                        start = horizontalPadding + if (largeText) 0.dp else timeWidth,
+                        end = horizontalPadding,
+                        bottom = if (density == CardDensity.COMPACT) 10.dp else 14.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${(timeline.progress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.scheduleAccent,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 3,
+                        )
+                        Spacer(Modifier.width(ZifraSpacing.sm))
+                        Text(
+                            text = "осталось ${durationLabel(timeline.minutesLeft)}",
+                            modifier = Modifier.weight(1f),
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                            color = colors.textSecondary,
+                            textAlign = TextAlign.End,
+                            maxLines = 3,
+                        )
+                    }
+                    LessonProgressBar(
+                        lesson = lesson,
+                        live = liveProgress,
+                        staticProgress = timeline.progress,
+                    )
+                }
+            } else if (isNext) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = horizontalPadding + if (largeText) 0.dp else timeWidth,
+                            end = horizontalPadding,
+                            bottom = if (density == CardDensity.COMPACT) 10.dp else 12.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Начнётся через ${durationLabel(timeline.minutesLeft)}",
+                            modifier = Modifier.weight(1f),
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                            color = colors.scheduleAccent,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        if (startLabel.isNotBlank()) {
+                            Text(
+                                text = "в $startLabel",
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                    if (timeline.minutesLeft in 1..45) {
+                        val waitFraction = ((45f - timeline.minutesLeft) / 45f).coerceIn(0.06f, 0.98f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(ZifraShapes.full)
+                                .background(colors.surfaceSelected),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(waitFraction)
+                                    .fillMaxHeight()
+                                    .clip(ZifraShapes.full)
+                                    .background(colors.scheduleAccent.copy(alpha = 0.72f)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LessonBody(
+    lesson: Lesson,
+    state: LessonState,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZifraColors.current
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        LessonBadges(lesson, state)
+        Text(
+            text = lesson.discipline,
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.textPrimary,
+            textDecoration = if (state == LessonState.CANCELLED) TextDecoration.LineThrough else null,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (lesson.teacher.isNotBlank()) {
+            Text(
+                text = lesson.teacher,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = if (lesson.isOnline) ZifraIcons.Link else ZifraIcons.Location,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = lesson.room,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textSecondary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (lesson.subgroup > 0) LessonMetaChip("${lesson.subgroup}-я подгруппа")
+        if (lesson.isSubstitution) {
+            val old = listOfNotNull(lesson.originalDiscipline, lesson.originalTeacher).joinToString(" · ")
+            if (old.isNotBlank()) {
+                Text(
+                    text = "Было: $old",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.warning,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LessonBadges(lesson: Lesson, state: LessonState) {
+    val colors = LocalZifraColors.current
+    val badges = buildList {
+        when (state) {
+            LessonState.CURRENT -> add(Badge("Сейчас", colors.scheduleAccent))
+            LessonState.NEXT -> add(Badge("Следующая", colors.scheduleAccent))
+            LessonState.CANCELLED -> add(Badge("Отменена", colors.error))
+            LessonState.PAST, LessonState.UPCOMING -> Unit
+        }
+        if (lesson.isSubstitution) add(Badge("Замена", colors.warning))
+        if (lesson.isSelfStudy) add(Badge("Самостоятельно", colors.textSecondary))
+    }
+    if (badges.isEmpty()) return
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+    ) {
+        badges.forEach { BadgeView(it) }
+    }
+}
+
+private data class Badge(val text: String, val color: Color)
+
+@Composable
+private fun BadgeView(badge: Badge) {
+    val colors = LocalZifraColors.current
+    val isLive = badge.text == "Сейчас"
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val inspection = LocalInspectionMode.current
+    val dotScale: Float
+    val dotAlpha: Float
+    if (isLive && animationsEnabled && !inspection) {
+        val infinite = rememberInfiniteTransition(label = "liveBadge")
+        val s by infinite.animateFloat(
+            initialValue = 0.78f,
+            targetValue = 1.18f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+            label = "liveDotScale",
+        )
+        val a by infinite.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+            label = "liveDotAlpha",
+        )
+        dotScale = s
+        dotAlpha = a
+    } else {
+        dotScale = 1f
+        dotAlpha = 1f
+    }
+    Row(
+        modifier = Modifier
+            .clip(ZifraShapes.tiny)
+            .background(
+                if (badge.color == colors.textPrimary || badge.color == colors.textSecondary) {
+                    colors.surfaceSelected
+                } else {
+                    badge.color.copy(alpha = 0.16f)
+                },
+            )
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (isLive) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .graphicsLayer {
+                        scaleX = dotScale
+                        scaleY = dotScale
+                        alpha = dotAlpha
+                    }
+                    .clip(CircleShape)
+                    .background(badge.color),
+            )
+        }
+        Text(
+            text = badge.text,
+            style = MaterialTheme.typography.labelSmall,
+            color = badge.color,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun LessonMetaChip(text: String) {
+    val colors = LocalZifraColors.current
+    Box(
+        modifier = Modifier
+            .clip(ZifraShapes.tiny)
+            .background(colors.surfaceSelected)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    ) {
+        Text(text = text, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1)
+    }
+}
+
+/**
+ * Прогресс текущей пары читает часы в собственном leaf-эффекте. Раз в секунду
+ * обновляется только этот индикатор, а не весь экран расписания.
+ */
+@Composable
+private fun LessonProgressBar(
+    lesson: Lesson,
+    live: Boolean,
+    staticProgress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZifraColors.current
+    val duration = (lesson.endMinutes - lesson.startMinutes).coerceAtLeast(1)
+    var progress by remember(lesson.key) {
+        mutableFloatStateOf(if (live) currentProgress(lesson.startMinutes, lesson.endMinutes) else staticProgress)
+    }
+    if (live && !LocalInspectionMode.current) {
+        LaunchedEffect(lesson.key, lesson.startMinutes, lesson.endMinutes) {
+            while (true) {
+                progress = currentProgress(lesson.startMinutes, lesson.endMinutes)
+                delay(1000)
+            }
+        }
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(ZifraShapes.full)
+            .background(colors.surfaceSelected),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress.coerceIn(0.02f, 1f))
+                .fillMaxHeight()
+                .clip(ZifraShapes.full)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            colors.scheduleAccent.copy(alpha = 0.72f),
+                            colors.scheduleAccent,
+                        ),
+                    ),
+                ),
+        )
+    }
+}
+
+private fun currentProgress(start: Int, end: Int): Float {
+    val now = CollegeTime.now()
+    val minutes = now.hour * 60 + now.minute + now.second / 60f
+    return ((minutes - start) / (end - start).coerceAtLeast(1)).coerceIn(0f, 1f)
+}
+
+/** Аккуратная строка перемены с обратным отсчётом, если она идёт сейчас. */
+@Composable
+fun ZifraBreakRow(
+    gapMinutes: Int,
+    nextPair: Int,
+    nowMinutes: Int,
+    breakEndMinutes: Int,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZifraColors.current
+    val active = nowMinutes in 0 until breakEndMinutes && breakEndMinutes - nowMinutes > 0 &&
+        nowMinutes >= breakEndMinutes - gapMinutes
+    val label = if (active) {
+        val remaining = (breakEndMinutes - nowMinutes).coerceAtLeast(0)
+        "До $nextPair пары · ${durationLabel(remaining)}"
+    } else {
+        val title = if (gapMinutes >= 30) "Большая перемена" else "Перемена"
+        "$title · ${durationLabel(gapMinutes)}"
+    }
+    Row(
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HorizontalDivider(modifier = Modifier.weight(1f), color = colors.divider)
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = ZifraSpacing.sm, vertical = ZifraSpacing.xs),
+            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+            color = if (active) colors.scheduleAccent else colors.textSecondary,
+            maxLines = 2,
+        )
+        HorizontalDivider(modifier = Modifier.weight(1f), color = colors.divider)
+    }
+}
+
+/** Компактная карточка дня для недельного режима. */
+@Composable
+fun ZifraWeekDayCard(
+    day: ScheduleDay,
+    isToday: Boolean,
+    onLessonClick: (Lesson) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZifraColors.current
+    val weekTimeWidth = 48.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.8f)
+    ZifraCard(
+        modifier = modifier,
+        color = if (isToday) lerp(colors.surface, colors.accent, 0.04f) else colors.surface,
+        borderColor = if (isToday) colors.accent.copy(alpha = 0.32f) else colors.border,
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = CollegeTime.formatDayMonthWeekday(day.date)
+                        .replaceFirstChar(Char::titlecase),
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                )
+                if (isToday) {
+                    Text("Сегодня", style = MaterialTheme.typography.labelSmall, color = colors.accent)
+                } else if (day.dataAvailable) {
+                    // Для другого дня нельзя применять текущее время: в неделе
+                    // утренние пары будущих дат ещё не прошли.
+                    val active = activePairCount(day.lessons)
+                    Text(
+                        text = if (active > 0) "${active} ${pairWord(active)}" else "Пар нет",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+            if (!day.dataAvailable) {
+                Text(
+                    text = if (day.eiosRequired) "Нужен вход в ЭИОС" else "Нет данных на этот день",
+                    modifier = Modifier.padding(horizontal = ZifraSpacing.lg).padding(bottom = ZifraSpacing.lg),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            } else if (day.lessons.isEmpty()) {
+                Text(
+                    text = "Пар нет - свободный день",
+                    modifier = Modifier.padding(horizontal = ZifraSpacing.lg).padding(bottom = ZifraSpacing.lg),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            } else {
+                day.lessons.forEachIndexed { index, lesson ->
+                    if (index > 0) HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button) { onLessonClick(lesson) }
+                            .padding(horizontal = ZifraSpacing.lg, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                    ) {
+                        Text(
+                            text = if (lesson.startMinutes > 0) formatClock(lesson.startMinutes) else "-",
+                            modifier = Modifier.width(weekTimeWidth),
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium),
+                            color = if (lesson.isCancelled) colors.textSecondary else colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = lesson.discipline,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary,
+                                textDecoration = if (lesson.isCancelled) TextDecoration.LineThrough else null,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = listOf(
+                                    lesson.room,
+                                    if (lesson.isSubstitution) "Замена" else "",
+                                    if (lesson.isCancelled) "Отменена" else "",
+                                ).filter(String::isNotBlank).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    lesson.isCancelled -> colors.error
+                                    lesson.isSubstitution -> colors.warning
+                                    else -> colors.textSecondary
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(ZifraSpacing.sm))
+            }
+        }
+    }
+}
+
+/** Число учебных пар без двойного счёта подгрупп и отменённых занятий. */
+internal fun activePairCount(lessons: List<Lesson>): Int =
+    lessons
+        .filter { !it.isCancelled && it.startMinutes > 0 }
+        .map { it.pairNumber }
+        .distinct()
+        .size
+
+fun durationLabel(minutes: Int): String {
+    if (minutes <= 0) return "меньше минуты"
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return when {
+        hours == 0 -> "$minutes\u00A0мин"
+        rest == 0 -> "$hours\u00A0ч"
+        else -> "$hours\u00A0ч $rest\u00A0мин"
+    }
+}
+
+fun pairWord(count: Int): String {
+    val mod10 = count % 10
+    val mod100 = count % 100
+    return if (mod10 == 1 && mod100 != 11) "пара" else if (mod10 in 2..4 && mod100 !in 12..14) "пары" else "пар"
+}

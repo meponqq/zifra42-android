@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Graphite-плитка и светлый знак Zifra. Никакого мятного наследия. -->
+    <path
+        android:fillColor="#141418"
+        android:pathData="M32,24H76A8,8 0,0 1,84 32V76A8,8 0,0 1,76 84H32A8,8 0,0 1,24 76V32A8,8 0,0 1,32 24Z" />
+    <path
+        android:fillColor="#F5F5F7"
+        android:pathData="M37,39H71V47L49,69H71V77H37V69L59,47H37Z" />
+</vector>

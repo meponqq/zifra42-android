@@ -1,0 +1,232 @@
+package ru.zifra42.app.core.security
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.first
+import java.io.IOException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private val Context.authDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "zifra_auth_v1",
+)
+
+enum class AuthMethod {
+    TELEGRAM_BOT,
+    EIOS,
+    DEMO,
+}
+
+/**
+ * Активная сессия приложения. Access token живёт только в памяти; на диске
+ * сохраняется лишь зашифрованный refresh token и несекретная метаинформация.
+ */
+data class AuthSession(
+    val isAuthenticated: Boolean = false,
+    val method: AuthMethod? = null,
+    val displayName: String = "",
+    val eiosLogin: String? = null,
+    val telegramUsername: String? = null,
+    val deviceId: String? = null,
+    val eiosLinked: Boolean = false,
+    val telegramLinked: Boolean = false,
+    val accessToken: String? = null,
+)
+
+/** Сохранённые данные для восстановления сессии между запусками. */
+data class PersistedSessionData(
+    val method: AuthMethod,
+    val refreshToken: String?,
+    val displayName: String,
+    val eiosLogin: String?,
+    val telegramUsername: String?,
+    val deviceId: String?,
+    val eiosLinked: Boolean,
+    val telegramLinked: Boolean,
+)
+
+/** Абстракция шифрования, позволяющая тестировать хранилище в JVM-тестах. */
+interface SessionCrypto {
+    fun encrypt(plain: String): String
+    fun decrypt(cipherText: String): String?
+}
+
+/** Реализация на Android Keystore (AES-256-GCM). */
+class AndroidKeystoreCrypto(
+    private val alias: String = "zifra42_session_key_v1",
+) : SessionCrypto {
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = keyStore.getKey(alias, null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    override fun encrypt(plain: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(iv.size + encrypted.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
+        return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    override fun decrypt(cipherText: String): String? = runCatching {
+        val combined = Base64.decode(cipherText, Base64.NO_WRAP)
+        if (combined.size <= GCM_IV_LENGTH) return null
+        val iv = combined.copyOfRange(0, GCM_IV_LENGTH)
+        val payload = combined.copyOfRange(GCM_IV_LENGTH, combined.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        String(cipher.doFinal(payload), Charsets.UTF_8)
+    }.getOrNull()
+
+    companion object {
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_IV_LENGTH = 12
+        private const val GCM_TAG_BITS = 128
+    }
+}
+
+/** Хранилище refresh-токена и метаданных сессии. */
+interface SessionPersistence {
+    suspend fun read(): PersistedSessionData?
+    suspend fun write(data: PersistedSessionData)
+    suspend fun clear()
+}
+
+class DataStoreSessionPersistence(
+    context: Context,
+    private val crypto: SessionCrypto = AndroidKeystoreCrypto(),
+) : SessionPersistence {
+    private val store = context.applicationContext.authDataStore
+    private val methodKey = stringPreferencesKey("auth_method")
+    private val refreshKey = stringPreferencesKey("refresh_cipher")
+    private val nameKey = stringPreferencesKey("display_name")
+    private val eiosKey = stringPreferencesKey("eios_login")
+    private val tgKey = stringPreferencesKey("telegram_username")
+    private val deviceKey = stringPreferencesKey("device_id")
+    private val eiosLinkedKey = stringPreferencesKey("eios_linked")
+    private val tgLinkedKey = stringPreferencesKey("tg_linked")
+
+    override suspend fun read(): PersistedSessionData? {
+        val prefs = try {
+            store.data.first()
+        } catch (_: IOException) {
+            emptyPreferences()
+        }
+        val methodRaw = prefs[methodKey] ?: return null
+        val method = AuthMethod.entries.firstOrNull { it.name == methodRaw } ?: return null
+        val refresh = prefs[refreshKey]?.let(crypto::decrypt)
+        return PersistedSessionData(
+            method = method,
+            refreshToken = refresh,
+            displayName = prefs[nameKey].orEmpty(),
+            eiosLogin = prefs[eiosKey],
+            telegramUsername = prefs[tgKey],
+            deviceId = prefs[deviceKey],
+            eiosLinked = prefs[eiosLinkedKey] == "true",
+            telegramLinked = prefs[tgLinkedKey] == "true",
+        )
+    }
+
+    override suspend fun write(data: PersistedSessionData) {
+        store.edit { prefs ->
+            prefs[methodKey] = data.method.name
+            if (!data.refreshToken.isNullOrBlank()) {
+                prefs[refreshKey] = crypto.encrypt(data.refreshToken)
+            } else {
+                prefs.remove(refreshKey)
+            }
+            prefs[nameKey] = data.displayName
+            if (!data.eiosLogin.isNullOrBlank()) prefs[eiosKey] = data.eiosLogin else prefs.remove(eiosKey)
+            if (!data.telegramUsername.isNullOrBlank()) prefs[tgKey] = data.telegramUsername else prefs.remove(tgKey)
+            if (!data.deviceId.isNullOrBlank()) prefs[deviceKey] = data.deviceId else prefs.remove(deviceKey)
+            prefs[eiosLinkedKey] = data.eiosLinked.toString()
+            prefs[tgLinkedKey] = data.telegramLinked.toString()
+        }
+    }
+
+    override suspend fun clear() {
+        store.edit { it.clear() }
+    }
+}
+
+/**
+ * Координатор текущей сессии: access token хранится исключительно в памяти,
+ * refresh token шифруется через [SessionPersistence] + Keystore.
+ */
+class SecureSessionStore(
+    private val persistence: SessionPersistence,
+) {
+    @Volatile
+    private var memoryAccessToken: String? = null
+
+    fun currentAccessToken(): String? = memoryAccessToken
+
+    suspend fun restore(): AuthSession {
+        val stored = persistence.read() ?: return AuthSession()
+        return AuthSession(
+            isAuthenticated = stored.method == AuthMethod.DEMO || !stored.refreshToken.isNullOrBlank(),
+            method = stored.method,
+            displayName = stored.displayName,
+            eiosLogin = stored.eiosLogin,
+            telegramUsername = stored.telegramUsername,
+            deviceId = stored.deviceId,
+            eiosLinked = stored.eiosLinked,
+            telegramLinked = stored.telegramLinked,
+            accessToken = memoryAccessToken,
+        )
+    }
+
+    suspend fun save(session: AuthSession, refreshToken: String?) {
+        memoryAccessToken = session.accessToken
+        val method = session.method ?: return
+        persistence.write(
+            PersistedSessionData(
+                method = method,
+                refreshToken = refreshToken,
+                displayName = session.displayName,
+                eiosLogin = session.eiosLogin,
+                telegramUsername = session.telegramUsername,
+                deviceId = session.deviceId,
+                eiosLinked = session.eiosLinked,
+                telegramLinked = session.telegramLinked,
+            ),
+        )
+    }
+
+    suspend fun storedRefreshToken(): Pair<String?, String?> {
+        val stored = persistence.read()
+        return stored?.refreshToken to stored?.deviceId
+    }
+
+    suspend fun clear() {
+        memoryAccessToken = null
+        persistence.clear()
+    }
+}

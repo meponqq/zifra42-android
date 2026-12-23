@@ -1,0 +1,110 @@
+package ru.zifra42.app.core.network
+
+import kotlinx.serialization.Serializable
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.POST
+import retrofit2.http.Query
+import ru.zifra42.app.core.model.BellsResponse
+import ru.zifra42.app.core.model.GroupsResponse
+import ru.zifra42.app.core.model.HealthResponse
+import ru.zifra42.app.core.model.ScheduleDayDto
+import ru.zifra42.app.core.model.WeekDto
+
+@Serializable
+data class EiosLoginRequest(
+    val username: String,
+    val password: String,
+    val device_name: String,
+    val app_version: String,
+)
+
+@Serializable
+data class TelegramExchangeRequest(
+    val code: String,
+    val state: String,
+    val device_name: String,
+    val app_version: String,
+)
+
+@Serializable
+data class RefreshRequest(
+    val refresh_token: String,
+    val device_id: String? = null,
+)
+
+@Serializable
+data class AppAuthResponse(
+    val access_token: String,
+    val refresh_token: String? = null,
+    val device_id: String? = null,
+    val display_name: String? = null,
+    val eios_login: String? = null,
+    val telegram_username: String? = null,
+    val eios_linked: Boolean = false,
+    val telegram_linked: Boolean = false,
+    val group: String? = null,
+)
+
+/**
+ * Контракт реальных HTTP-методов Zifra 42.
+ *
+ * Пути и имена полей взяты из `server_rs/src/main.rs`, обработчиков
+ * расписания и черновика `APP_AUTH_DRAFT.md`. Личные методы требуют
+ * проверенный сервером `X-Session-Token` (или Bearer после внедрения app-auth).
+ * Android не подписывает Telegram initData самостоятельно.
+ */
+interface ZifraApi {
+    @GET("api/health")
+    suspend fun health(): HealthResponse
+
+    @GET("api/groups")
+    suspend fun groups(
+        @Header("X-Session-Token") sessionToken: String,
+    ): GroupsResponse
+
+    @GET("api/bells")
+    suspend fun bells(
+        @Header("X-Session-Token") sessionToken: String,
+    ): BellsResponse
+
+    @GET("api/schedule")
+    suspend fun scheduleDay(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("group") group: String,
+        @Query("date") date: String,
+        @Query("subgroup") subgroup: Int,
+        @Query("force") force: String,
+    ): Response<ScheduleDayDto>
+
+    @GET("api/week")
+    suspend fun scheduleWeek(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("group") group: String,
+        @Query("date") date: String,
+        @Query("subgroup") subgroup: Int,
+        @Query("force") force: String,
+    ): Response<WeekDto>
+
+    @POST("api/app-auth/eios/login")
+    suspend fun loginWithEios(
+        @Body request: EiosLoginRequest,
+    ): Response<AppAuthResponse>
+
+    @POST("api/app-auth/telegram/exchange")
+    suspend fun exchangeTelegramAuth(
+        @Body request: TelegramExchangeRequest,
+    ): Response<AppAuthResponse>
+
+    @POST("api/app-auth/refresh")
+    suspend fun refreshSession(
+        @Body request: RefreshRequest,
+    ): Response<AppAuthResponse>
+
+    @POST("api/app-auth/revoke")
+    suspend fun revokeSession(
+        @Header("X-Session-Token") sessionToken: String,
+    ): Response<Unit>
+}
