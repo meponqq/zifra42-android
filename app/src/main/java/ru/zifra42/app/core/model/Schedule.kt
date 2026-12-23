@@ -388,3 +388,14 @@ fun nextLessonKey(lessons: List<Lesson>, nowMinutes: Int): String? =
     lessons.filter { !it.isCancelled && it.startMinutes > nowMinutes }
         .minWithOrNull(compareBy<Lesson> { it.startMinutes }.thenBy { it.pairNumber })
         ?.key
+
+private val fourDigitRoomRegex = Regex("""(?:^|\D)([1-9])(\d)(\d{2})(?!\d)""")
+
+/** Decodes a 4-digit Zifra 42 room code like "каб. 1418" into "1 корпус · 4 этаж · каб. 18". */
+fun decodeCollegeRoom(rawRoom: String): String? {
+    val match = fourDigitRoomRegex.find(rawRoom.trim()) ?: return null
+    val building = match.groupValues[1]
+    val floor = match.groupValues[2]
+    val roomNum = match.groupValues[3].trimStart('0').ifEmpty { "0" }
+    return "$building корпус · $floor этаж · каб. $roomNum"
+}

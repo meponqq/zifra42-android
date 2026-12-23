@@ -157,6 +157,14 @@ class ScheduleModelTest {
         assertTrue(sunday.dataAvailable)
     }
 
+    @Test
+    fun `decodeCollegeRoom parses 4-digit room codes`() {
+        assertEquals("1 корпус · 4 этаж · каб. 18", decodeCollegeRoom("каб. 1418"))
+        assertEquals("2 корпус · 2 этаж · каб. 4", decodeCollegeRoom("2204"))
+        assertNull(decodeCollegeRoom("каб. 312"))
+        assertNull(decodeCollegeRoom("Спортзал"))
+    }
+
     private fun lesson(
         key: String,
         start: Int,

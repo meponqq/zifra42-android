@@ -99,9 +99,9 @@ object PhoneScreenCanvas {
     )
 
     val demoPairs: List<PhoneDemoPair> = listOf(
-        PhoneDemoPair(2, "09:55", "11:10", "Математический анализ", "Волкова М.С.", "Каб. 312", 40),
-        PhoneDemoPair(3, "11:50", "13:05", "Базы данных", "Лебедев И.А.", "Каб. 410", 10),
-        PhoneDemoPair(4, "13:15", "14:30", "Разработка ПО", "Романова Е.П.", "Каб. 228", 40),
+        PhoneDemoPair(2, "09:55", "11:10", "Математический анализ", "Волкова М.С.", "Каб. 1312", 40),
+        PhoneDemoPair(3, "11:50", "13:05", "Базы данных", "Лебедев И.А.", "Каб. 1410", 10),
+        PhoneDemoPair(4, "13:15", "14:30", "Разработка ПО", "Романова Е.П.", "Каб. 2228", 40),
         PhoneDemoPair(5, "15:10", "16:25", "Компьютерные сети", "Дистант", "Онлайн", 0),
     )
 
@@ -464,7 +464,7 @@ object PhoneScreenCanvas {
             val y = 456f + idx * 96f
             drawTimeColumn(slot, y, focus = false)
             if (idx == 0) {
-                p.pill(108f, y, 80f, 18f, "Следующая", p.dim, 9.8f)
+                p.pill(108f, y, 80f, 18f, "Ближайшая", p.dim, 9.8f)
             }
             p.label(slot.title, 108f, y + 32f, 16f, p.white, 660, 242f)
             p.label("${slot.teacher} · ${slot.room}", 108f, y + 54f, 12f, p.dim, 480, 236f)
@@ -769,7 +769,7 @@ object PhoneScreenCanvas {
         p.pill(42f, 149f, 54f, 21f, "2 пара", p.accent, 10.5f)
         p.right("09:55-11:10 · 72%", 350f, 160f, 11.5f, p.white, 640, 160f)
         p.label("Разработка программных модулей", 42f, 184f, 13.5f, p.white, 660, 305f)
-        p.label("Романова Е.П. · каб. 228", 42f, 204f, 11.5f, p.dim, 480, 280f)
+        p.label("Романова Е.П. · каб. 2228", 42f, 204f, 11.5f, p.dim, 480, 280f)
         p.meter(42f, 219f, 308f, 0.72f, p.accent, 4.5f)
 
         p.label("Тема", 20f, 272f, 17f, p.white, 700, 120f)

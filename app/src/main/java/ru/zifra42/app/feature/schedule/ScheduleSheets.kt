@@ -87,6 +87,7 @@ import ru.zifra42.app.core.model.CollegeBells
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.ScheduleDay
+import ru.zifra42.app.core.model.decodeCollegeRoom
 import ru.zifra42.app.core.model.formatClock
 import java.time.LocalDate
 
@@ -716,6 +717,7 @@ private fun LessonLocation(lesson: Lesson, onCopyRoom: () -> Unit) {
             icon = icon,
             label = label,
             value = room,
+            subtitle = if (!lesson.isOnline) decodeCollegeRoom(room) else null,
             modifier = Modifier
                 .clip(ZifraShapes.control)
                 .clickable(
@@ -752,6 +754,7 @@ private fun LessonInfo(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalZifraColors.current
@@ -764,12 +767,20 @@ private fun LessonInfo(
         horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
     ) {
         Icon(icon, contentDescription = label, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
-        Text(
-            text = value,
-            modifier = Modifier.weight(1f, fill = false),
-            style = ZifraTypography.tabular(MaterialTheme.typography.bodyLarge),
-            color = colors.textPrimary,
-        )
+        Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = value,
+                style = ZifraTypography.tabular(MaterialTheme.typography.bodyLarge),
+                color = colors.textPrimary,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
         trailing?.invoke()
     }
 }

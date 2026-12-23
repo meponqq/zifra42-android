@@ -92,46 +92,46 @@ internal object DemoData {
     private fun templates(group: String, dayOfWeek: DayOfWeek): List<Template> {
         val base: List<Template> = when (dayOfWeek) {
             DayOfWeek.MONDAY -> listOf(
-                Template(1, math, "Волкова М.С.", "каб. 312"),
-                Template(2, databases, "Лебедев И.А.", "каб. 410"),
-                Template(3, modules, "Романова Е.П.", "каб. 228", subgroup = 1),
-                Template(3, testing, "Кузнецов Д.В.", "каб. 305", subgroup = 2),
+                Template(1, math, "Волкова М.С.", "каб. 1312"),
+                Template(2, databases, "Лебедев И.А.", "каб. 1410"),
+                Template(3, modules, "Романова Е.П.", "каб. 2228", subgroup = 1),
+                Template(3, testing, "Кузнецов Д.В.", "каб. 2305", subgroup = 2),
                 Template(5, pe, "Орлов С.Н.", "Спортзал"),
             )
             DayOfWeek.TUESDAY -> listOf(
-                Template(1, hardware, "Смирнов А.В.", "каб. 118"),
-                Template(2, english, "Белова Н.И.", "каб. 204", subgroup = 1),
-                Template(2, english, "Громова О.П.", "каб. 206", subgroup = 2),
-                Template(4, "Информационные технологии", "Зайцев П.А.", "каб. 312"),
+                Template(1, hardware, "Смирнов А.В.", "каб. 1418"),
+                Template(2, english, "Белова Н.И.", "каб. 1204", subgroup = 1),
+                Template(2, english, "Громова О.П.", "каб. 1206", subgroup = 2),
+                Template(4, "Информационные технологии", "Зайцев П.А.", "каб. 1312"),
             )
             DayOfWeek.WEDNESDAY -> listOf(
-                Template(2, math, "Волкова М.С.", "каб. 312"),
-                Template(3, databases, "Лебедев И.А.", "каб. 410"),
-                Template(4, modules, "Романова Е.П.", "каб. 228", subgroup = 1),
-                Template(4, testing, "Кузнецов Д.В.", "каб. 305", subgroup = 2),
+                Template(2, math, "Волкова М.С.", "каб. 1312"),
+                Template(3, databases, "Лебедев И.А.", "каб. 1410"),
+                Template(4, modules, "Романова Е.П.", "каб. 2228", subgroup = 1),
+                Template(4, testing, "Кузнецов Д.В.", "каб. 2305", subgroup = 2),
             )
             DayOfWeek.THURSDAY -> listOf(
-                Template(1, networks, "Смирнов А.В.", "каб. 118"),
-                Template(2, english, "Белова Н.И.", "каб. 204", subgroup = 1),
-                Template(2, english, "Громова О.П.", "каб. 206", subgroup = 2),
+                Template(1, networks, "Смирнов А.В.", "каб. 1418"),
+                Template(2, english, "Белова Н.И.", "каб. 1204", subgroup = 1),
+                Template(2, english, "Громова О.П.", "каб. 1206", subgroup = 2),
                 Template(
                     pair = 4,
                     discipline = "Проектирование информационных систем",
                     teacher = "Зайцев П.А.",
-                    room = "каб. 412",
+                    room = "каб. 1412",
                     substitution = true,
                     originalDiscipline = databases,
                     originalTeacher = "Лебедев И.А.",
                 ),
             )
             DayOfWeek.FRIDAY -> listOf(
-                Template(1, math, "Волкова М.С.", "каб. 312"),
+                Template(1, math, "Волкова М.С.", "каб. 1312"),
                 Template(2, pe, "Орлов С.Н.", "Спортзал"),
-                Template(4, modules, "Романова Е.П.", "каб. 228", subgroup = 1),
-                Template(4, testing, "Кузнецов Д.В.", "каб. 305", subgroup = 2, cancelled = true),
+                Template(4, modules, "Романова Е.П.", "каб. 2228", subgroup = 1),
+                Template(4, testing, "Кузнецов Д.В.", "каб. 2305", subgroup = 2, cancelled = true),
             )
             DayOfWeek.SATURDAY -> listOf(
-                Template(1, "Консультация по проекту", "Романова Е.П.", "каб. 228"),
+                Template(1, "Консультация по проекту", "Романова Е.П.", "каб. 2228"),
                 Template(2, "Самостоятельная работа", "", "Дистант", selfStudy = true, online = true),
             )
             DayOfWeek.SUNDAY -> emptyList()

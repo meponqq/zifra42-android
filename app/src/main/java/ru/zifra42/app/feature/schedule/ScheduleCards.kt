@@ -481,7 +481,7 @@ private fun LessonBadges(lesson: Lesson, state: LessonState) {
     val badges = buildList {
         when (state) {
             LessonState.CURRENT -> add(Badge("Сейчас", colors.scheduleAccent))
-            LessonState.NEXT -> add(Badge("Следующая", colors.scheduleAccent))
+            LessonState.NEXT -> add(Badge("Ближайшая", colors.scheduleAccent))
             LessonState.CANCELLED -> add(Badge("Отменена", colors.error))
             LessonState.PAST, LessonState.UPCOMING -> Unit
         }

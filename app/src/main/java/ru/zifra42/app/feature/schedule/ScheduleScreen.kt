@@ -32,6 +32,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -85,6 +86,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -140,6 +144,7 @@ import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraToolbarButton
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
+import ru.zifra42.app.core.designsystem.zifraPressScale
 import ru.zifra42.app.core.model.AcademicStatus
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.CollegeTime
@@ -1184,22 +1189,6 @@ private fun ScheduleSummaryRow(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         SummaryText(summary, updateLabel, refreshing, Modifier.weight(1f))
-        if (dayForSummary?.isChanged == true) {
-            Box(
-                modifier = Modifier
-                    .clip(ZifraShapes.full)
-                    .background(colors.warning.copy(alpha = 0.14f))
-                    .border(1.dp, colors.warning.copy(alpha = 0.34f), ZifraShapes.full)
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = "Замены",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.warning,
-                    maxLines = 1,
-                )
-            }
-        }
         if (dayForSummary?.dataAvailable == true) {
             ZifraToolbarButton(
                 icon = ZifraIcons.Share,
@@ -1284,11 +1273,9 @@ private fun LazyListScope.dayContent(
     }
     if (day.isChanged) {
         item(key = "day-changed", contentType = "notice") {
-            InlineNotice(
-                text = "В расписании есть изменения. Проверьте пометки «Замена» в карточках пар.",
-                actionLabel = null,
-                onAction = null,
-                tone = LocalZifraColors.current.warning,
+            ScheduleChangesBanner(
+                day = day,
+                onLessonClick = { callbacks.onLessonClick(it, day.date) },
             )
         }
     }
@@ -1493,6 +1480,274 @@ private fun EmptyDayState(
         actionLabel = "Открыть неделю",
         onAction = onShowWeek,
     )
+}
+
+@Composable
+private fun ScheduleChangesBanner(
+    day: ScheduleDay,
+    onLessonClick: (Lesson) -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val changed = remember(day.lessons) {
+        day.lessons.filter { it.isSubstitution || it.isCancelled }
+    }
+    val allCancelled = changed.isNotEmpty() && changed.all { it.isCancelled }
+    val tone = if (allCancelled) colors.error else colors.warning
+    val icon = if (allCancelled) ZifraIcons.Warning else ZifraIcons.Refresh
+    val bgBrush = remember(tone, colors.surfaceElevated, colors.surface, colors.isLight) {
+        Brush.horizontalGradient(
+            colors = listOf(
+                tone.copy(alpha = if (colors.isLight) 0.12f else 0.16f),
+                colors.surfaceElevated,
+                colors.surface,
+            ),
+        )
+    }
+    val borderBrush = remember(tone, colors.border) {
+        Brush.horizontalGradient(
+            colors = listOf(tone.copy(alpha = 0.45f), colors.border),
+        )
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+    var expanded by rememberSaveable(day.date) { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (animationsEnabled) ZifraMotion.settle() else snap(),
+        label = "changesChevron",
+    )
+
+    val onHeaderClick: () -> Unit = when {
+        changed.size == 1 -> ({ onLessonClick(changed.first()) })
+        changed.size > 1 -> ({ expanded = !expanded })
+        else -> ({})
+    }
+
+    Surface(
+        onClick = onHeaderClick,
+        enabled = changed.isNotEmpty(),
+        interactionSource = interactionSource,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (changed.isNotEmpty()) Modifier.zifraPressScale(interactionSource, pressedScale = 0.985f)
+                else Modifier,
+            ),
+        shape = ZifraShapes.card,
+        color = colors.surfaceElevated,
+        contentColor = colors.textPrimary,
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderBrush),
+        shadowElevation = 1.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(bgBrush)
+                .drawWithCache {
+                    val barW = 3.dp.toPx()
+                    val vPad = 14.dp.toPx()
+                    val barR = CornerRadius(barW / 2f, barW / 2f)
+                    onDrawBehind {
+                        val barH = (size.height - vPad * 2f).coerceAtLeast(12f)
+                        drawRoundRect(
+                            color = tone,
+                            topLeft = Offset(1.dp.toPx(), vPad),
+                            size = Size(barW, barH),
+                            cornerRadius = barR,
+                        )
+                    }
+                },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 15.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(tone.copy(alpha = 0.15f))
+                        .border(1.dp, tone.copy(alpha = 0.30f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tone,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    when {
+                        changed.size == 1 -> {
+                            val lesson = changed.first()
+                            val kind = if (lesson.isCancelled) "Отмена" else "Замена"
+                            val timePart = if (lesson.startMinutes > 0) " · ${formatClock(lesson.startMinutes)}" else ""
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = kind,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = tone,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = "· ${lesson.pairNumber}-я пара$timePart",
+                                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                            Text(
+                                text = lesson.discipline,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val sub = when {
+                                !lesson.originalDiscipline.isNullOrBlank() -> "Вместо: ${lesson.originalDiscipline}"
+                                lesson.room.isNotBlank() -> lesson.room
+                                else -> ""
+                            }
+                            if (sub.isNotEmpty()) {
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        changed.size > 1 -> {
+                            val pairNums = changed.map { it.pairNumber }.distinct().joinToString(", ")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Изменения в расписании",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = tone,
+                                    maxLines = 1,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(ZifraShapes.full)
+                                        .background(tone.copy(alpha = 0.18f))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = "${changed.size}",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = tone,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Пары: $pairNums · подробнее",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "Расписание обновлено",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = tone,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "Есть изменения на этот день",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                when {
+                    changed.size == 1 -> Icon(
+                        imageVector = ZifraIcons.ChevronRight,
+                        contentDescription = "Открыть замену",
+                        tint = tone.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    changed.size > 1 -> Icon(
+                        imageVector = ZifraIcons.Expand,
+                        contentDescription = if (expanded) "Свернуть изменения" else "Показать изменения",
+                        tint = colors.textSecondary,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = chevronRotation },
+                    )
+                }
+            }
+            if (changed.size > 1) {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = fadeIn(tween(if (animationsEnabled) 160 else 0)) + expandVertically(tween(if (animationsEnabled) 200 else 0)),
+                    exit = fadeOut(tween(if (animationsEnabled) 120 else 0)) + shrinkVertically(tween(if (animationsEnabled) 160 else 0)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 15.dp, end = 12.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                        changed.forEach { item ->
+                            val itemTone = if (item.isCancelled) colors.error else colors.warning
+                            val itemLabel = if (item.isCancelled) "Отмена" else "Замена"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(ZifraShapes.small)
+                                    .clickable(role = Role.Button) { onLessonClick(item) }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "${item.pairNumber} пара · ${item.discipline}",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(ZifraShapes.tiny)
+                                        .background(itemTone.copy(alpha = 0.15f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = itemLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = itemTone,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
