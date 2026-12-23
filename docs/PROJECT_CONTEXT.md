@@ -25,10 +25,10 @@ Telegram-бот и секреты находятся в приватном `mepo
   (`SettingsStore`, `LessonNotesStore`), Android Keystore AES-GCM
   (`SecureSessionStore`).
 - **Нативные функции:** WorkManager-напоминания с 4 каналами и действием
-  «Отложить на 5 мин», `BellsSheet` 1:1 с Mini App и 4-нотным звонком
-  `AudioTrack`, экспорт `.ics`, `MaterialViewer` (`PdfRenderer`,
-  `detectTransformGestures`, `ACTION_VIEW`), Home Screen AppWidget, 4 app
-  shortcuts, `profileinstaller:1.4.1`.
+  «Отложить на 5 мин», `BellsSheet` 1:1 с Mini App (borderless, мои пары /
+  все 6 звонков), экспорт `.ics`, `MaterialViewer` (ленивый `PdfRenderer` +
+  `LruCache(5)`, `detectTransformGestures`, `ACTION_VIEW`), Home Screen
+  AppWidget в чистом Graphite, 4 app shortcuts, `profileinstaller:1.4.1`.
 - **Обновления:** `AppUpdater` с каналами `Бета` и `Релиз`, обязательной
   потоковой проверкой SHA-256 и автоматической публикацией через
   `.github/workflows/release.yml`.

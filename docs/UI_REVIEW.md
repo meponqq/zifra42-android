@@ -2,23 +2,24 @@
 
 Дата: 23.12.2026. AVD `ZifraAndroidQA` (`emulator-5582`, Android 35,
 `1080x2400 @420dpi`, SwiftShader), debug APK
-`aa7557500b19f4db9acc925a90cd1862353715e6056d85772c9a2e877ec36766`.
+`e25f86605aca02578f1aeee642304a5396e244bd9d858cc33f3c4abfdd606622`.
 
-## Актуальная матрица скриншотов (чистый Graphite 1:1 с Mini App)
+## Актуальная матрица скриншотов (P1-P5 + Round 2)
 
-**OBSERVED.** Все снимки ниже сняты свежо (`task-1150`) и визуально
-проверены; `logcat AndroidRuntime:E Filament:E` пуст (`ERR_LOG_LINES=0`).
+**OBSERVED.** Все снимки проверены визуально (`task-1382`/`task-1387`/
+`task-1396`/`task-1428`); `logcat AndroidRuntime:E Filament:E` пуст
+(`ERR_LOG_LINES=0`, `BG_LOG_LINES=0`).
 
 | Экран | Что проверено | Снимок |
 |---|---|---|
 | 3D-онбординг 1/4 | Строгий монохром `#F4F4F5` на фоне `#0D0E11`, глубокий чёрный экран в Filament `cockpit.glb`, без голубого оттенка | [onboarding-intro.png](screenshots/onboarding-intro.png) |
-| 3D-онбординг 2/4 | Цельная шторка звонков (`09:55 - 16:25`, `15:10-16:25`, `16:35-17:50`) под полной 6-дневной лентой, чистый монохром | [onboarding-group.png](screenshots/onboarding-group.png) |
-| 3D-онбординг 3/4 | 1:1 с `appScreens.ts`: `refresh`/`exit`, единая карточка GPA/посещаемости (`4.62` / `72%`), фильтры, чистые оценки, без голубого свечения и лишних чипов | [onboarding-eios.png](screenshots/onboarding-eios.png) |
+| 3D-онбординг 2/4 | Воздушная borderless шторка звонков, расчётные часы `10:58` (`11:10 - 12 мин`), динамическая подсказка под кнопкой | [onboarding-group.png](screenshots/onboarding-group.png) |
+| 3D-онбординг 3/4 | 1:1 с `appScreens.ts`: `refresh`/`exit`, «Что делать сегодня», единая карточка GPA/посещаемости (`4.62` / `72%`), цветные оценки | [onboarding-eios.png](screenshots/onboarding-eios.png) |
 | 3D-онбординг 4/4 | Палитра `Сапфир`: все 6 свотчей различимы, иконки режимов темы и мини-карточки палитр 1:1 | [onboarding-appearance.png](screenshots/onboarding-appearance.png) |
-| Главная (Graphite) | Монохромные белые акценты (`4 пара`, прогресс-бар, активный таб), 2 параллельные подгруппы, нет голубого | [home-dark.png](screenshots/home-dark.png) |
-| Шторка звонков | 1:1 с `BellsModal.svelte`: borderless `bell-now` (`13:41 Сейчас в колледже`), личные пары сегодня, `Большая перемена` с `Coffee`, `Все 6 звонков колледжа`, кнопка `Звук звонка` | [bells-sheet.png](screenshots/bells-sheet.png) |
-| ЭИОС (demo) | Монохромный сегмент/прогресс-бар, читаемые карточки предметов и бейджи оценок | [eios-dark.png](screenshots/eios-dark.png) |
-| Профиль | Карточка аккаунта, `Группа и подгруппа`, живой мини-предпросмотр в монохромном Graphite, карточки палитр | [profile-dark.png](screenshots/profile-dark.png) |
+| Главная (Graphite) | 6-дневная полоса `DayStrip`, скользящий `День`/`Неделя`, плоские вложенные карточки, отступ `6.dp` между параллельными подгруппами, акцент-полоса `isCurrent` вписана внутрь скруглений | [home-dark.png](screenshots/home-dark.png) |
+| Шторка звонков | 1:1 с `BellsModal.svelte`: borderless `bell-now` (`14:02 Сейчас в колледже`), воздух у перемены перед `4-й парой`, `Coffee` на большой перемене, `Все 6 звонков колледжа`, без кнопки звука звонка | [bells-sheet.png](screenshots/bells-sheet.png) |
+| ЭИОС (demo) | Карточка «Что делать сегодня», выровненная по верху сводка GPA/посещаемости, цветовая кодировка `4,67` / `4,50` / `4,25` | [eios-dark.png](screenshots/eios-dark.png) |
+| Профиль | Чистый монохромный верх без цветового glow, аккаунт, группа/подгруппа, живой мини-предпросмотр Graphite, карточки палитр | [profile-dark.png](screenshots/profile-dark.png) |
 
 ## Дополнительные актуальные снимки
 
@@ -29,8 +30,7 @@
 
 ## Ограничения QA
 
-- **OBSERVED:** в нижней части профиля проверены переключатель `Канал
-  обновлений` (`Релиз` / `Бета`) и версия `0.1.0-beta.1` (снимок
-  `build/profile-updates.png` вне Git).
+- **OBSERVED:** проверена светлая тема Graphite (временный снимок удалён
+  после проверки): контрастный монохром, чёткие границы карточек и дока.
 - **UNKNOWN:** проверка на физическом устройстве (аппаратный GPU 60/90/120 Гц,
   release R8, TalkBack, размещение виджета на launcher).

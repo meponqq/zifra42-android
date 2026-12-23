@@ -11,15 +11,15 @@
 | Адаптивные анимации и haptic | `uiMotion.ts` | `ZifraMotionPolicy`, `ZifraHaptics` | TESTED |
 | 3D-онбординг (4 шага, raycast, поворот) | `IntroModal`, `Intro3D` | Filament `1.82.0` (`cockpit.glb`), `PhoneScreenCanvas`, `OnboardingScreen` | TESTED |
 | Расписание день/неделя, свайпы, группа/подгруппа | `ScheduleView.svelte` | `ScheduleScreen`, `ScheduleCards`, `GroupPickerSheet` | TESTED |
-| Календарь со свайпом месяцев | `ZifraCalendar` | `HorizontalPager` на 240 месяцев | IMPLEMENTED |
-| Шторка звонков (мои пары/все 6, звук) | `BellsModal.svelte` | `BellsSheet` + `AudioTrack` + 4-bar wave | TESTED |
+| Календарь со свайпом месяцев и `Сегодня`/`Завтра` | `ZifraCalendar` | `HorizontalPager` на 240 месяцев + быстрые кнопки `Сегодня`/`Завтра` | TESTED |
+| Шторка звонков (мои пары/все 6, без звука) | `BellsModal.svelte` | `BellsSheet` (borderless `bell-now`, `Coffee`, 6 звонков) | TESTED |
 | Детали пары, копирование кабинета, заметки | `PairDetailModal.svelte` | `LessonDetailSheet` + `LessonNotesStore` | TESTED |
 | Офлайн-кэш расписания | `scheduleStorage.ts` | Room 2.8.5 `RoomScheduleCache` (TTL 30 дней) | TESTED |
 | Экспорт `.ics` | `scheduleIcs.ts` | `ScheduleIcs` + `FileProvider` | TESTED (unit) |
 | Уведомления (напоминания 5/10/15/30 мин, каналы) | `notificationPreferences` | WorkManager, 4 канала, «Отложить на 5 мин», `OngoingLessonNotifier` | TESTED |
-| Просмотр PDF/изображений, download, Share, `ACTION_VIEW` | `documentViewer.svelte.ts` | `MaterialViewer` (`PdfRenderer`, `detectTransformGestures`) | IMPLEMENTED |
+| Просмотр PDF/изображений, download, Share, `ACTION_VIEW` | `documentViewer.svelte.ts` | `MaterialViewer` (ленивый `PdfDocumentSession` + `LruCache(5)`, `detectTransformGestures`) | IMPLEMENTED |
 | Виджет главного экрана и app shortcuts | нет прямого аналога | `ZifraScheduleWidgetProvider`, `shortcuts.xml` | IMPLEMENTED |
 | Автообновления Beta/Stable + SHA-256 | нет прямого аналога | `AppUpdater`, `UpdateBottomSheet`, `release.yml` | TESTED (unit) |
 | Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository`, `SecureSessionStore` | BLOCKED (сервер) |
-| ЭИОС: оценки, задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosScreen` (синтетика) | DEMO / BLOCKED |
+| ЭИОС: оценки, «Что делать сегодня», задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosScreen` (цветной GPA, «Что делать сегодня», синтетика) | DEMO / BLOCKED |
 | Поиск, избранное, биометрия, 2-панельный планшет | - | - | TODO |

@@ -16,7 +16,7 @@
 | Архитектура | MVVM + Repository + UDF, StateFlow, Coroutines, ручной `AppContainer` |
 | Сеть и кэш | Retrofit 3, OkHttp 5, `kotlinx.serialization`, Room 2.8.5 (TTL 30 дней) |
 | Хранилища | DataStore Preferences (`SettingsStore`, `LessonNotesStore`), Keystore AES-GCM |
-| 3D и медиа | Google Filament 1.82.0 (`cockpit.glb`, Apache-2.0), `PdfRenderer`, `AudioTrack` |
+| 3D и медиа | Google Filament 1.82.0 (`cockpit.glb`, Apache-2.0), `PdfRenderer` + `LruCache(5)` |
 | Релизы | GitHub Actions (авто-Beta на `main` + Stable по тегу `v*`), SHA-256 `AppUpdater` |
 | Backend | `https://zifra42.dpdns.org/` |
 
@@ -28,14 +28,15 @@
 - **3D-онбординг:** 4 интерактивных шага на Filament `cockpit.glb`,
   монохромная сцена на шагах 1..3, аналитический raycast по экрану, поворот
   корпуса и обзор 360°, синхронные звонки и чистый предпросмотр ЭИОС.
-- **Расписание:** день/неделя, свайпы с `VelocityTracker`,
-  `HorizontalPager`-календарь (240 месяцев), `BellsSheet` 1:1 с
-  `BellsModal.svelte` (мои пары сегодня / все 6 звонков, живые часы колледжа,
-  кнопка «Звук звонка» с 4-bar wave), личные заметки к парам, экспорт `.ics`.
+- **Расписание:** день/неделя, свайпы с `VelocityTracker`, 6-дневная полоса
+  `DayStrip`, `HorizontalPager`-календарь (240 месяцев) с `Сегодня`/`Завтра`,
+  `BellsSheet` 1:1 с `BellsModal.svelte` (мои пары сегодня / все 6 звонков,
+  живые часы колледжа), личные заметки к парам, экспорт `.ics`.
 - **Нативные функции:** 4 канала уведомлений, WorkManager-напоминания
   (5/10/15/30 мин, «Отложить на 5 мин»), живое уведомление текущей пары,
-  `MaterialViewer` (PDF/изображения, zoom, download, Share, `ACTION_VIEW`),
-  Home Screen AppWidget, 4 app shortcuts, `profileinstaller:1.4.1`,
+  `MaterialViewer` (ленивый `PdfRenderer` + `LruCache(5)`, изображения, zoom,
+  download, Share, `ACTION_VIEW`), Home Screen AppWidget в монохромном
+  Graphite, 4 app shortcuts, `profileinstaller:1.4.1`,
   opt-in `-PreleaseAbiSplits=true`.
 - **Энергоэффективность:** `ZifraMotionPolicy` (`HIGH`/`BALANCED`/`LOW_POWER`),
   `repeatOnLifecycle` для таймеров и тикеров, `pause()`/`resume()` для
@@ -53,7 +54,7 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 ```
 
 Проверено на `emulator-5582`: **64/64 JVM-теста** (`15` suites), **12/12
-instrumented-тестов**, `lintDebug`: `0 errors, 9 warnings, 2 hints`.
+instrumented-тестов**, `lintDebug`: `0 errors, 3 warnings, 0 hints`.
 
 ## Как выглядит
 

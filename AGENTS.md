@@ -38,25 +38,26 @@
   лентой, чистый ЭИОС 1:1 с `appScreens.ts`), `PhoneRaycast`,
   `DeviceTiltSensor` (`ON_RESUME`/`ON_PAUSE`).
 - **Расписание и `BellsSheet`:** день/неделя, свайпы с `VelocityTracker`,
-  `HorizontalPager`-календарь (240 месяцев), `BellsSheet` 1:1 с
+  6-дневная полоса `DayStrip` без прокрутки, `HorizontalPager`-календарь
+  (240 месяцев) с быстрыми кнопками `Сегодня`/`Завтра`, `BellsSheet` 1:1 с
   `BellsModal.svelte` (borderless `bell-now` строка, мои пары сегодня /
-  `Все 6 звонков колледжа`, большие перемены с `Coffee`, кнопка «Звук
-  звонка» с `AudioTrack` и 4-bar wave), личные заметки (`LessonNotesStore`),
-  экспорт `.ics`, Room `2.8.5` кэш (TTL 30 дней).
+  `Все 6 звонков колледжа`, большие перемены с `Coffee`), личные заметки
+  (`LessonNotesStore`), экспорт `.ics`, Room `2.8.5` кэш (TTL 30 дней).
 - **Нативные функции и производительность:** `ZifraMotionPolicy`
   (`HIGH`/`BALANCED`/`LOW_POWER`), `ZifraHaptics`, `repeatOnLifecycle` для
   таймеров/тикеров, 4 канала уведомлений + WorkManager (5/10/15/30 мин,
   «Отложить на 5 мин»), `OngoingLessonNotifier`, `ScheduleChangeDetector`,
-  `MaterialViewer` (`PdfRenderer`, `detectTransformGestures`, `ACTION_VIEW`),
-  Home Screen AppWidget (`ZifraScheduleWidgetProvider`), 4 app shortcuts,
+  `MaterialViewer` (ленивый `PdfDocumentSession` + `LruCache(5)`,
+  `detectTransformGestures`, `ACTION_VIEW`), Home Screen AppWidget в чистом
+  Graphite (`ZifraScheduleWidgetProvider`), 4 app shortcuts,
   `profileinstaller:1.4.1`, opt-in `-PreleaseAbiSplits=true`.
 - **Двухканальные авторелизы и обновления:** `.github/workflows/release.yml`
   (авто-Beta `v0.1.0-beta.<run_number>` на `push` в `main` + Stable по
   чистому тегу `v*` или `workflow_dispatch`), переключатель `Релиз` / `Бета`
   в профиле и `AppUpdater` с обязательной потоковой проверкой SHA-256.
 - **Тесты и качество:** **64/64 JVM-теста** (`15` suites), **12/12
-  instrumented-тестов** на `emulator-5582`, lint `0 errors, 9 warnings,
-  2 hints`.
+  instrumented-тестов** на `emulator-5582`, lint `0 errors, 3 warnings,
+  0 hints` (только уведомления о новых версиях Gradle/Kotlin).
 
 ## Обязательные правила
 
@@ -93,13 +94,16 @@ PNG с AVD снимать в `/sdcard` и забирать через `adb pull`
 
 ## Проверено 23.12.2026
 
-- APK (debug, universal): `51 485 015` байт, SHA-256
-  `aa7557500b19f4db9acc925a90cd1862353715e6056d85772c9a2e877ec36766`.
+- APK (debug, universal): `52 266 114` байт, SHA-256
+  `e25f86605aca02578f1aeee642304a5396e244bd9d858cc33f3c4abfdd606622`.
 - `testDebugUnitTest`: `64/64 PASS` (`15` suites).
 - `connectedDebugAndroidTest` (`emulator-5582`): `12/12 PASS` (2
   `AppStressInstrumentedTest`, 2 `RoomScheduleCacheTest`, 3
   `OnboardingScreenUiTest`, 5 `ScheduleScreenUiTest`).
-- `lintDebug`: `0 errors, 9 warnings, 2 hints`.
+- `lintDebug`: `0 errors, 3 warnings, 0 hints`.
+- Live AVD телеметрия: `COLD 3964ms`, `HOT 104ms`, `BG_LOG_LINES=0`,
+  `ERR_LOG_LINES=0`, `Activities: 1`, `TOTAL PSS: 142123 KB`, `gfxinfo` jank
+  `21.21%` (SwiftShader).
 - Свежие скриншоты: `onboarding-intro.png`, `onboarding-group.png`,
   `onboarding-eios.png`, `onboarding-appearance.png`, `home-dark.png`,
   `bells-sheet.png`, `eios-dark.png`, `profile-dark.png`.

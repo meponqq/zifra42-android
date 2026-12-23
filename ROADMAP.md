@@ -13,25 +13,38 @@
   `appScreens.ts`, raycast, `DeviceTiltSensor`, 3-slot `ByteBuffer` ring,
   `pause()`/`resume()`, async preload на `Dispatchers.IO`.
 - [x] Главный экран расписания: день/неделя, группа/подгруппа, свайпы с
-  `VelocityTracker`, `HorizontalPager`-календарь (240 месяцев), карточки
-  всех состояний, прогресс, копирование кабинета, заметки
-  (`LessonNotesStore`), экспорт `.ics`.
+  `VelocityTracker`, 6-дневная полоса `DayStrip` без горизонтальной
+  прокрутки, `HorizontalPager`-календарь (240 месяцев) с быстрыми кнопками
+  `Сегодня` / `Завтра`, карточки всех состояний без двойных рамок,
+  аккуратно вписанная акцент-полоса `isCurrent`, отступ `6.dp` между
+  параллельными активными подгруппами, прогресс, копирование кабинета,
+  заметки (`LessonNotesStore`), экспорт `.ics`.
 - [x] `BellsSheet` 1:1 с `BellsModal.svelte`: borderless `bell-now` строка,
   мои пары сегодня / `Все 6 звонков колледжа`, большие перемены с `Coffee`,
-  кнопка «Звук звонка» с `AudioTrack` и 4-bar wave.
+  без лишней кнопки звука звонка; в 3D-онбординге шторка звонков тоже
+  borderless с расчётным временем колледжа (`selected.end - minsLeft`).
 - [x] Room `2.8.5` офлайн-кэш (TTL 30 дней) с очисткой в профиле.
 - [x] Нативные уведомления: 4 канала, WorkManager (5/10/15/30 мин),
   «Отложить на 5 мин», `OngoingLessonNotifier`, `ScheduleChangeDetector`.
-- [x] `MaterialViewer`: локальный PDF (`PdfRenderer`) и изображения,
-  `detectTransformGestures`, double tap, download, ShareSheet, `ACTION_VIEW`.
-- [x] Home Screen AppWidget, 4 app shortcuts, `profileinstaller:1.4.1`,
-  opt-in `-PreleaseAbiSplits=true`, `ZifraMotionPolicy`, `ZifraHaptics`,
-  `repeatOnLifecycle` для таймеров и тикеров.
+- [x] `MaterialViewer`: ленивый `PdfDocumentSession` (`PdfRenderer` +
+  `LruCache(5)` вместо загрузки всех страниц в память) и локальные
+  изображения, `detectTransformGestures`, double tap, download, ShareSheet,
+  `ACTION_VIEW` (`Dispatchers.IO`).
+- [x] Home Screen AppWidget в чистом монохромном Graphite, 4 app shortcuts,
+  `profileinstaller:1.4.1`, opt-in `-PreleaseAbiSplits=true`,
+  `ZifraMotionPolicy`, `ZifraHaptics`, `repeatOnLifecycle` для таймеров и
+  тикеров, уплотнённая типографика `ZifraTypography`.
+- [x] Паритет ЭИОС (demo) и формы входа: карточка «Что делать сегодня»,
+  цветовая кодировка GPA, адаптивный unread badge, сохранение открытого
+  чата при просмотре PDF; `AuthScreen` с `drawWithCache`, IME-guard,
+  `KeyboardType.Text` и `semantics`.
 - [x] Двухканальные авторелизы GitHub (Beta на `push` в `main` + Stable по
   тегу `v*` / `workflow_dispatch`), переключатель `Релиз` / `Бета` в
   профиле, `AppUpdater` с обязательной проверкой SHA-256.
-- [x] Тесты: 64/64 JVM (`15` suites), 12/12 instrumented, lint `0 errors`,
-  live AVD стресс-тест (`BG_LOG_LINES=0`, `Activities: 1 -> 1`, `99p 150ms`).
+- [x] P1-P5 и Round 2 полировка + тесты: 64/64 JVM (`15` suites), 12/12
+  instrumented, lint `0 errors, 3 warnings, 0 hints` (только уведомления о
+  новых версиях Gradle/Kotlin), live AVD проверка (`BG_LOG_LINES=0`,
+  `ERR_LOG_LINES=0`, `Activities: 1`, `HOT 104ms`, `gfxinfo` jank `21.21%`).
 - [x] Очистка репозитория: удалены 17 старых прогонов CI, устаревшие
   скриншоты и историческая археология в документации.
 
