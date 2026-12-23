@@ -5,6 +5,38 @@
 пикселей, плотность 420 dpi, около 411dp ширины), без физического
 устройства и без production-данных.
 
+## Раунд 16: Цельная 3D-шторка, BellsSheet и live стресс-тест, 23.12.2026
+
+**OBSERVED.** На `emulator-5582` (`ZifraAndroidQA`, Android 35, `1080x2400 @420dpi`)
+визуально проверены все 5 контрольных скриншотов финальной сборки:
+
+| Экран | Что проверено | Снимок |
+|---|---|---|
+| Intro (1/4) | Глубокий OLED-контраст Filament (`baseColorFactor(0)`, `emissiveFactor(1.18)`), чёткий текст и логотип `Ц42` | [onboarding-intro.png](screenshots/onboarding-intro.png) |
+| Group + Bells (2/4) | Убран плавающий блок 3 пар и зазор с «Каб. 312»; полная 6-дневная лента (`Пн 21`..`Сб 26`) открыта над цельной шторкой звонков (`4 пары 09:55 - 16:25`, `5-я 15:10 - 16:25`, `6-я 16:35 - 17:50`) | [onboarding-group.png](screenshots/onboarding-group.png) |
+| EIOS (3/4) | Чёткие векторные иконки вкладок (`Оценки`/`Задания`/`Курсы`/`Чат`), высокий контраст | [onboarding-eios.png](screenshots/onboarding-eios.png) |
+| Appearance (4/4) | Все 6 свотчей различимы (выбран `Сапфир`), векторные иконки режимов темы и мини-карточки палитр 1:1 с профилем | [onboarding-appearance.png](screenshots/onboarding-appearance.png) |
+| Real `BellsSheet` | Часы `13:23 в колледже`, статус-плашка `Идёт 4-я пара · осталось 1 ч 7 мин`, 40-минутные большие перемены, кнопка «Послушать звонок» | [bells-sheet.png](screenshots/bells-sheet.png) |
+
+**OBSERVED.** Live AVD стресс-тест (`task-955`: 20 переключений вкладок, 10
+свайпов дней, 2x открытие/закрытие `BellsSheet`, 5 с в фоне, HOT relaunch,
+`am send-trim-memory RUNNING_LOW`):
+
+| Метрика | До стресса | После стресса |
+|---|---:|---:|
+| `Activities` / `AppContexts` | `1` / `5` | `1` / `5` |
+| `Views` / `ViewRootImpl` | `19` / `2` | `26` / `3` |
+| `Native Heap` | `17312 KB` | `21148 KB` |
+| `Dalvik Heap` | `7888 KB` | `9708 KB` |
+| `TOTAL PSS` | `137751 KB` | `152512 KB` |
+| `BG_LOG_LINES` (5 с в фоне) | `0` | `0` |
+| Hot relaunch | - | `164ms` (`HOT`) |
+| `AndroidRuntime:E` / `Filament:E` | `0` | `0` |
+
+`dumpsys gfxinfo ru.zifra42.app` (589 кадров, debug APK + программный
+SwiftShader): `Janky frames: 168 (28.52%)` (улучшение с `39.61%`),
+`50p 36ms`, `90p 65ms`, `95p 85ms` (было `101ms`), `99p 150ms` (было `300ms`).
+
 ## Раунд 15: Story-онбординг и оптимизация анимаций, 23.12.2026
 
 **OBSERVED.** На `emulator-5582` (`ZifraAndroidQA`, Android 35) проверены все

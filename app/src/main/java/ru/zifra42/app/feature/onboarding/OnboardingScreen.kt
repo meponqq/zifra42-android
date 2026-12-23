@@ -57,6 +57,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -146,11 +149,14 @@ fun OnboardingScreen(
     var showBells by rememberSaveable { mutableStateOf(false) }
     var countdownSeconds by remember { mutableIntStateOf(12 * 60 + 48) }
 
-    LaunchedEffect(step, animationsEnabled, inspection) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(step, animationsEnabled, inspection, lifecycleOwner) {
         if (step != 0 || !animationsEnabled || inspection) return@LaunchedEffect
-        while (countdownSeconds > 0) {
-            delay(1000)
-            countdownSeconds = (countdownSeconds - 1).coerceAtLeast(0)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (countdownSeconds > 0) {
+                delay(1000)
+                countdownSeconds = (countdownSeconds - 1).coerceAtLeast(0)
+            }
         }
     }
 

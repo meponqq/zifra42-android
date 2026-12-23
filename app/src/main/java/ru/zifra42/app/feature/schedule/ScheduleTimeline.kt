@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ru.zifra42.app.core.datastore.lessonNoteKey
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.LessonState
 import ru.zifra42.app.core.model.LessonTimeline
 import ru.zifra42.app.core.model.nextLessonKey
 import ru.zifra42.app.core.model.timelineFor
+import java.time.LocalDate
 
 /**
  * Переиспользуемая вертикальная лента пар: карточки, перемены и состояния.
@@ -27,11 +29,14 @@ fun ScheduleTimeline(
     modifier: Modifier = Modifier,
     density: CardDensity = CardDensity.COMFORTABLE,
     embedded: Boolean = false,
+    date: LocalDate? = null,
+    notesByKey: Map<String, String> = emptyMap(),
     onLessonClick: (Lesson) -> Unit = {},
 ) {
     val nextKey = if (nowMinutes < 0) null else nextLessonKey(lessons, nowMinutes)
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         lessons.forEachIndexed { index, lesson ->
+            val note = date?.let { notesByKey[lessonNoteKey(it, lesson.pairNumber, lesson.discipline)] }
             androidx.compose.runtime.key(lesson.key) {
                 ZifraLessonCard(
                     lesson = lesson,
@@ -40,6 +45,7 @@ fun ScheduleTimeline(
                     onClick = { onLessonClick(lesson) },
                     liveProgress = embedded,
                     embedded = embedded,
+                    note = note,
                 )
             }
             if (index < lessons.lastIndex) {

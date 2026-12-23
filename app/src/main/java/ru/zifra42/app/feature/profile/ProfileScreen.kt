@@ -34,23 +34,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -67,6 +73,7 @@ import kotlinx.coroutines.launch
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.datastore.SettingsStore
 import ru.zifra42.app.core.designsystem.LocalZifraColors
+import ru.zifra42.app.core.designsystem.ZifraBottomSheet
 import ru.zifra42.app.core.designsystem.ZifraBrandLogo
 import ru.zifra42.app.core.designsystem.ZifraButton
 import ru.zifra42.app.core.designsystem.ZifraButtonStyle
@@ -91,6 +98,10 @@ import ru.zifra42.app.core.notifications.LessonReminderScheduler
 import ru.zifra42.app.core.notifications.OngoingLessonNotifier
 import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.AuthSession
+import ru.zifra42.app.core.update.AppUpdater
+import ru.zifra42.app.core.update.ReleaseInfo
+import ru.zifra42.app.core.update.UpdateCheckResult
+import ru.zifra42.app.core.update.UpdateDownloadState
 
 private const val GITHUB_URL = "https://github.com/meponqq/zifra42-android"
 private const val RELEASES_URL = "https://github.com/meponqq/zifra42-android/releases"
@@ -105,15 +116,33 @@ fun ProfileRoute(
     settingsStore: SettingsStore,
     modifier: Modifier = Modifier,
     session: AuthSession = AuthSession(),
+    appUpdater: AppUpdater? = null,
     onOpenAuth: () -> Unit = {},
     onLogout: suspend () -> Unit = {},
     onClearScheduleCache: suspend () -> Unit = {},
+    onOpenGroupPicker: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var showClearCacheDialog by rememberSaveable { mutableStateOf(false) }
     var showLogoutDialog by rememberSaveable { mutableStateOf(false) }
+    var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var downloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+
+    fun triggerUpdateCheck() {
+        val updater = appUpdater ?: return
+        showUpdateSheet = true
+        checkingUpdate = true
+        updateResult = null
+        downloadState = UpdateDownloadState.Idle
+        scope.launch {
+            updateResult = updater.checkLatestRelease()
+            checkingUpdate = false
+        }
+    }
 
     val sendSampleNotification: () -> Unit = {
         LessonReminderScheduler.sendTestNotification(context, settings.group, settings.reminderLeadMinutes)
@@ -174,6 +203,8 @@ fun ProfileRoute(
         onResetAppearance = { showResetDialog = true },
         onOpenNotificationSettings = { openNotificationSettings(context) },
         onClearScheduleCache = { showClearCacheDialog = true },
+        onOpenGroupPicker = onOpenGroupPicker,
+        onCheckUpdates = if (appUpdater != null) ::triggerUpdateCheck else null,
         onOpenUrl = { url -> openUrl(context, url) },
     )
     if (showLogoutDialog) {
@@ -221,6 +252,30 @@ fun ProfileRoute(
             onDismiss = { showClearCacheDialog = false },
         )
     }
+    if (showUpdateSheet && appUpdater != null) {
+        UpdateBottomSheet(
+            checking = checkingUpdate,
+            result = updateResult,
+            downloadState = downloadState,
+            onRetryCheck = ::triggerUpdateCheck,
+            onDownload = { release ->
+                scope.launch {
+                    appUpdater.downloadAndVerify(release) { st -> downloadState = st }
+                }
+            },
+            onInstall = { file ->
+                try {
+                    context.startActivity(appUpdater.buildInstallIntent(file))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "Не удалось открыть установщик пакетов", Toast.LENGTH_SHORT).show()
+                } catch (_: Throwable) {
+                    Toast.makeText(context, "Разрешите установку из неизвестных источников", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onOpenReleasesPage = { openUrl(context, RELEASES_URL) },
+            onDismiss = { showUpdateSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -249,20 +304,24 @@ fun ProfileScreen(
     onResetAppearance: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onClearScheduleCache: () -> Unit = {},
+    onOpenGroupPicker: (() -> Unit)? = null,
+    onCheckUpdates: (() -> Unit)? = null,
     onOpenUrl: (String) -> Unit = {},
 ) {
     val colors = LocalZifraColors.current
     val systemDark = isSystemInDarkTheme()
+    val glowColor = colors.scheduleAccent.copy(alpha = 0.08f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(colors.scheduleAccent.copy(alpha = 0.08f), Color.Transparent),
+            .drawWithCache {
+                val glowBrush = Brush.verticalGradient(
+                    colors = listOf(glowColor, Color.Transparent),
                     endY = 260f,
-                ),
-            ),
+                )
+                onDrawBehind { drawRect(glowBrush) }
+            },
         contentAlignment = Alignment.TopCenter,
     ) {
         LazyColumn(
@@ -275,7 +334,7 @@ fun ProfileScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
         ) {
-            item(key = "title") {
+            item(key = "title", contentType = "title") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Профиль", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
                     Text(
@@ -285,7 +344,7 @@ fun ProfileScreen(
                     )
                 }
             }
-            item(key = "account") {
+            item(key = "account", contentType = "account") {
                 AccountCard(
                     session = session,
                     group = settings.group,
@@ -294,7 +353,24 @@ fun ProfileScreen(
                     onRequestLogout = onRequestLogout,
                 )
             }
-            item(key = "appearance") {
+            if (onOpenGroupPicker != null) {
+                item(key = "group-picker", contentType = "group") {
+                    val subText = when (settings.subgroup) {
+                        1 -> "1-я подгруппа"
+                        2 -> "2-я подгруппа"
+                        else -> "Вся группа"
+                    }
+                    ZifraCard {
+                        ZifraListItem(
+                            title = "Группа и подгруппа",
+                            subtitle = if (settings.group.isBlank()) "Не выбрана" else "${settings.group} · $subText",
+                            leadingIcon = ZifraIcons.School,
+                            onClick = onOpenGroupPicker,
+                        )
+                    }
+                }
+            }
+            item(key = "appearance", contentType = "appearance") {
                 Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
                     SectionLabel("Оформление")
                     LiveAppearancePreview(settings = settings, systemDark = systemDark)
@@ -498,6 +574,15 @@ fun ProfileScreen(
                                 leadingIcon = ZifraIcons.Task,
                                 onClick = { onOpenUrl(RELEASES_URL) },
                             )
+                            if (onCheckUpdates != null) {
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ZifraListItem(
+                                    title = "Проверить обновления",
+                                    subtitle = "Релизы GitHub с проверкой SHA-256",
+                                    leadingIcon = ZifraIcons.Download,
+                                    onClick = onCheckUpdates,
+                                )
+                            }
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                             ZifraListItem(
                                 title = "Обратная связь",
@@ -889,4 +974,244 @@ private fun openNotificationSettings(context: Context) {
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, "Настройки уведомлений недоступны", Toast.LENGTH_SHORT).show()
     }
+}
+
+@Composable
+private fun UpdateBottomSheet(
+    checking: Boolean,
+    result: UpdateCheckResult?,
+    downloadState: UpdateDownloadState,
+    onRetryCheck: () -> Unit,
+    onDownload: (ReleaseInfo) -> Unit,
+    onInstall: (java.io.File) -> Unit,
+    onOpenReleasesPage: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    ZifraBottomSheet(onDismissRequest = onDismiss) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Обновление приложения", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Текущая версия: ${BuildConfig.VERSION_NAME}",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                    color = colors.textSecondary,
+                )
+            }
+            ZifraIconButtonFallbackClose(onDismiss)
+        }
+        Spacer(Modifier.height(ZifraSpacing.md))
+
+        when {
+            checking -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = ZifraSpacing.xl),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md, Alignment.CenterHorizontally),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = colors.accent)
+                    Text("Проверяем релизы GitHub...", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                }
+            }
+            result is UpdateCheckResult.UpToDate -> {
+                Text(
+                    "У вас установлена актуальная версия (${result.currentVersion}).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textPrimary,
+                )
+                Spacer(Modifier.height(ZifraSpacing.md))
+                ZifraButton(
+                    text = "Открыть релизы GitHub",
+                    onClick = onOpenReleasesPage,
+                    style = ZifraButtonStyle.SECONDARY,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            result is UpdateCheckResult.NoReleases -> {
+                Text(
+                    "На GitHub пока нет опубликованных релизов. Проверьте позже.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                )
+                Spacer(Modifier.height(ZifraSpacing.md))
+                ZifraButton(
+                    text = "Повторить",
+                    onClick = onRetryCheck,
+                    style = ZifraButtonStyle.SECONDARY,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            result is UpdateCheckResult.Error -> {
+                Text(
+                    result.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.error,
+                )
+                Spacer(Modifier.height(ZifraSpacing.md))
+                ZifraButton(
+                    text = "Повторить проверку",
+                    onClick = onRetryCheck,
+                    style = ZifraButtonStyle.SECONDARY,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            result is UpdateCheckResult.UpdateAvailable -> {
+                val release = result.release
+                val sizeMb = if (release.apkAsset.size > 0L) {
+                    String.format(java.util.Locale.US, "%.1f МБ", release.apkAsset.size / 1_048_576.0)
+                } else {
+                    ""
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    Surface(
+                        shape = ZifraShapes.small,
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(ZifraSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = release.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = listOf(release.apkAsset.name, sizeMb).filter(String::isNotBlank).joinToString(" · "),
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                color = colors.textSecondary,
+                            )
+                            if (!release.expectedSha256.isNullOrBlank()) {
+                                Text(
+                                    text = "SHA-256: ${release.expectedSha256.take(16)}...${release.expectedSha256.takeLast(8)}",
+                                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                    color = colors.scheduleAccent,
+                                )
+                            } else {
+                                Text(
+                                    text = "Контрольная сумма SHA-256 не указана в релизе.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.warning,
+                                )
+                            }
+                        }
+                    }
+
+                    if (release.body.isNotBlank()) {
+                        Surface(
+                            shape = ZifraShapes.small,
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = release.body.take(1400),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(ZifraSpacing.md),
+                            )
+                        }
+                    }
+
+                    when (downloadState) {
+                        UpdateDownloadState.Idle -> {
+                            ZifraButton(
+                                text = "Скачать и проверить",
+                                onClick = { onDownload(release) },
+                                enabled = !release.expectedSha256.isNullOrBlank(),
+                                leadingIcon = ZifraIcons.Download,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        is UpdateDownloadState.Downloading -> {
+                            LinearProgressIndicator(
+                                progress = { downloadState.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                color = colors.scheduleAccent,
+                                trackColor = colors.surfaceSelected,
+                            )
+                            Text(
+                                text = "Загрузка: ${(downloadState.progress * 100).toInt()}%",
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                color = colors.textSecondary,
+                            )
+                        }
+                        UpdateDownloadState.Verifying -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accent)
+                                Text("Проверяем SHA-256...", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                            }
+                        }
+                        is UpdateDownloadState.ReadyToInstall -> {
+                            Text(
+                                text = "SHA-256 подтверждён",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.success,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            ZifraButton(
+                                text = "Установить обновление",
+                                onClick = { onInstall(downloadState.file) },
+                                leadingIcon = ZifraIcons.Check,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        is UpdateDownloadState.ChecksumMismatch -> {
+                            Text(
+                                text = "Ошибка SHA-256! Файл удалён.\nОжидалось: ${downloadState.expected.take(16)}...\nПолучено: ${downloadState.actual.take(16)}...",
+                                style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                                color = colors.error,
+                            )
+                            ZifraButton(
+                                text = "Скачать заново",
+                                onClick = { onDownload(release) },
+                                style = ZifraButtonStyle.SECONDARY,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        is UpdateDownloadState.Error -> {
+                            Text(downloadState.message, style = MaterialTheme.typography.bodySmall, color = colors.error)
+                            ZifraButton(
+                                text = "Повторить загрузку",
+                                onClick = { onDownload(release) },
+                                style = ZifraButtonStyle.SECONDARY,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    ZifraButton(
+                        text = "Страница релиза на GitHub",
+                        onClick = onOpenReleasesPage,
+                        style = ZifraButtonStyle.GHOST,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun ZifraIconButtonFallbackClose(onClick: () -> Unit) {
+    ru.zifra42.app.core.designsystem.ZifraIconButton(
+        icon = ZifraIcons.Close,
+        contentDescription = "Закрыть",
+        onClick = onClick,
+        tint = LocalZifraColors.current.textSecondary,
+    )
 }

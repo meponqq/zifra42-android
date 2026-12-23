@@ -1,0 +1,353 @@
+package ru.zifra42.app.core.update
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import ru.zifra42.app.BuildConfig
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.MessageDigest
+
+private const val GITHUB_RELEASES_LATEST_URL =
+    "https://api.github.com/repos/meponqq/zifra42-android/releases/latest"
+private const val GITHUB_RELEASES_LIST_URL =
+    "https://api.github.com/repos/meponqq/zifra42-android/releases?per_page=1"
+private const val CHECKSUMS_FILE_NAME = "SHA256SUMS.txt"
+
+@Serializable
+data class ReleaseAsset(
+    val name: String,
+    @SerialName("browser_download_url") val browserDownloadUrl: String,
+    val size: Long = 0L,
+    @SerialName("content_type") val contentType: String = "",
+)
+
+@Serializable
+private data class GitHubReleaseDto(
+    @SerialName("tag_name") val tagName: String,
+    val name: String = "",
+    val body: String = "",
+    @SerialName("html_url") val htmlUrl: String = "",
+    val prerelease: Boolean = false,
+    val draft: Boolean = false,
+    val assets: List<ReleaseAsset> = emptyList(),
+)
+
+data class ReleaseInfo(
+    val tagName: String,
+    val name: String,
+    val body: String,
+    val htmlUrl: String,
+    val isPrerelease: Boolean,
+    val apkAsset: ReleaseAsset,
+    val expectedSha256: String?,
+)
+
+sealed interface UpdateCheckResult {
+    data class UpToDate(val currentVersion: String) : UpdateCheckResult
+    data class UpdateAvailable(val release: ReleaseInfo) : UpdateCheckResult
+    data object NoReleases : UpdateCheckResult
+    data class Error(val message: String) : UpdateCheckResult
+}
+
+sealed interface UpdateDownloadState {
+    data object Idle : UpdateDownloadState
+    data class Downloading(val progress: Float) : UpdateDownloadState
+    data object Verifying : UpdateDownloadState
+    data class ReadyToInstall(val file: File, val sha256: String) : UpdateDownloadState
+    data class ChecksumMismatch(val expected: String, val actual: String) : UpdateDownloadState
+    data class Error(val message: String) : UpdateDownloadState
+}
+
+/**
+ * Pure JVM-testable version comparator supporting SemVer + alpha/beta/rc prerelease suffixes.
+ * Examples:
+ * - v0.1.0-alpha.2 > 0.1.0-alpha.1
+ * - 0.1.0 > 0.1.0-alpha.9
+ * - 0.2.0 > 0.1.9
+ */
+fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
+    val remote = parseSemVer(remoteTag) ?: return false
+    val current = parseSemVer(currentVersion) ?: return false
+    return compareSemVer(remote, current) > 0
+}
+
+private data class ParsedSemVer(
+    val major: Int,
+    val minor: Int,
+    val patch: Int,
+    val preRelease: List<String>,
+)
+
+private fun parseSemVer(raw: String): ParsedSemVer? {
+    val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+    if (cleaned.isEmpty()) return null
+    val mainAndPre = cleaned.substringBefore('+').split('-', limit = 2)
+    val nums = mainAndPre[0].split('.')
+    if (nums.isEmpty()) return null
+    val major = nums.getOrNull(0)?.toIntOrNull() ?: return null
+    val minor = nums.getOrNull(1)?.toIntOrNull() ?: 0
+    val patch = nums.getOrNull(2)?.toIntOrNull() ?: 0
+    val pre = if (mainAndPre.size > 1 && mainAndPre[1].isNotBlank()) {
+        mainAndPre[1].split('.')
+    } else {
+        emptyList()
+    }
+    return ParsedSemVer(major, minor, patch, pre)
+}
+
+private fun compareSemVer(a: ParsedSemVer, b: ParsedSemVer): Int {
+    if (a.major != b.major) return a.major.compareTo(b.major)
+    if (a.minor != b.minor) return a.minor.compareTo(b.minor)
+    if (a.patch != b.patch) return a.patch.compareTo(b.patch)
+    if (a.preRelease.isEmpty() && b.preRelease.isEmpty()) return 0
+    if (a.preRelease.isEmpty()) return 1
+    if (b.preRelease.isEmpty()) return -1
+    val len = maxOf(a.preRelease.size, b.preRelease.size)
+    for (i in 0 until len) {
+        val partA = a.preRelease.getOrNull(i) ?: return -1
+        val partB = b.preRelease.getOrNull(i) ?: return 1
+        val numA = partA.toIntOrNull()
+        val numB = partB.toIntOrNull()
+        val cmp = when {
+            numA != null && numB != null -> numA.compareTo(numB)
+            numA != null -> -1
+            numB != null -> 1
+            else -> partA.compareTo(partB)
+        }
+        if (cmp != 0) return cmp
+    }
+    return 0
+}
+
+/** Parses standard sha256sum output lines (`<64-hex>  <file>` or `<64-hex> *<file>`). */
+fun parseSha256Sums(content: String): Map<String, String> {
+    val result = linkedMapOf<String, String>()
+    val regex = Regex("^\\s*([0-9a-fA-F]{64})\\s+\\*?([^\\s]+)\\s*$")
+    for (line in content.lineSequence()) {
+        val match = regex.matchEntire(line) ?: continue
+        val hash = match.groupValues[1].lowercase()
+        val name = match.groupValues[2].substringAfterLast('/')
+        result[name] = hash
+    }
+    return result
+}
+
+/** Fallback parser extracting a SHA-256 hex digest next to `fileName` inside release notes. */
+fun extractInlineSha256(releaseBody: String, fileName: String): String? {
+    val escaped = Regex.escape(fileName)
+    val rowRegex = Regex("$escaped[^\\n]*?([0-9a-fA-F]{64})")
+    val match = rowRegex.find(releaseBody)
+    if (match != null) return match.groupValues[1].lowercase()
+    val reversedRegex = Regex("([0-9a-fA-F]{64})[^\\n]*?$escaped")
+    return reversedRegex.find(releaseBody)?.groupValues?.get(1)?.lowercase()
+}
+
+/** Selects the best APK asset for the device's ABI list, falling back to universal APK. */
+fun selectBestApkAsset(assets: List<ReleaseAsset>, supportedAbis: List<String>): ReleaseAsset? {
+    val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
+    if (apks.isEmpty()) return null
+    for (abi in supportedAbis) {
+        apks.firstOrNull { it.name.contains(abi, ignoreCase = true) }?.let { return it }
+    }
+    apks.firstOrNull { it.name.contains("universal", ignoreCase = true) }?.let { return it }
+    return apks.first()
+}
+
+/** Streams a file in 64KB chunks to compute lowercase SHA-256 hex without loading it into RAM. */
+fun computeFileSha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(64 * 1024)
+    FileInputStream(file).use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+fun verifyFileSha256(file: File, expectedHex: String): Boolean {
+    val normalized = expectedHex.trim().lowercase()
+    if (!normalized.matches(Regex("^[0-9a-f]{64}$"))) return false
+    if (!file.exists() || !file.isFile) return false
+    return computeFileSha256(file) == normalized
+}
+
+/**
+ * User-triggered GitHub Releases updater with mandatory SHA-256 verification.
+ * Performs zero background polling and cleans up stale/tampered APKs immediately.
+ */
+class AppUpdater(
+    private val context: Context,
+    private val httpClient: OkHttpClient,
+    private val json: Json,
+) {
+    suspend fun checkLatestRelease(
+        currentVersion: String = BuildConfig.VERSION_NAME,
+    ): UpdateCheckResult = withContext(Dispatchers.IO) {
+        try {
+            val dto = fetchLatestReleaseDto() ?: return@withContext UpdateCheckResult.NoReleases
+            if (dto.draft) return@withContext UpdateCheckResult.NoReleases
+            if (!isNewerVersion(dto.tagName, currentVersion)) {
+                return@withContext UpdateCheckResult.UpToDate(currentVersion)
+            }
+            val apk = selectBestApkAsset(dto.assets, Build.SUPPORTED_ABIS.toList())
+                ?: return@withContext UpdateCheckResult.Error("В релизе ${dto.tagName} не найден APK-файл.")
+            val expectedSha = fetchExpectedSha256(dto, apk.name)
+            UpdateCheckResult.UpdateAvailable(
+                ReleaseInfo(
+                    tagName = dto.tagName,
+                    name = dto.name.ifBlank { dto.tagName },
+                    body = dto.body,
+                    htmlUrl = dto.htmlUrl,
+                    isPrerelease = dto.prerelease,
+                    apkAsset = apk,
+                    expectedSha256 = expectedSha,
+                ),
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            UpdateCheckResult.Error(error.message ?: "Не удалось проверить обновления.")
+        }
+    }
+
+    private fun fetchLatestReleaseDto(): GitHubReleaseDto? {
+        val latestReq = Request.Builder()
+            .url(GITHUB_RELEASES_LATEST_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        httpClient.newCall(latestReq).execute().use { resp ->
+            if (resp.isSuccessful) {
+                val body = resp.body.string()
+                return json.decodeFromString<GitHubReleaseDto>(body)
+            }
+            if (resp.code != 404) {
+                throw IOException("GitHub API вернул HTTP ${resp.code}")
+            }
+        }
+        val listReq = Request.Builder()
+            .url(GITHUB_RELEASES_LIST_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        httpClient.newCall(listReq).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("GitHub API вернул HTTP ${resp.code}")
+            val list = json.decodeFromString<List<GitHubReleaseDto>>(resp.body.string())
+            return list.firstOrNull { !it.draft }
+        }
+    }
+
+    private fun fetchExpectedSha256(release: GitHubReleaseDto, apkName: String): String? {
+        val sumsAsset = release.assets.firstOrNull {
+            it.name.equals(CHECKSUMS_FILE_NAME, ignoreCase = true)
+        }
+        if (sumsAsset != null) {
+            val req = Request.Builder()
+                .url(sumsAsset.browserDownloadUrl)
+                .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+            runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val map = parseSha256Sums(resp.body.string())
+                        map[apkName]?.let { return it }
+                    }
+                }
+            }
+        }
+        return extractInlineSha256(release.body, apkName)
+    }
+
+    suspend fun downloadAndVerify(
+        release: ReleaseInfo,
+        onState: (UpdateDownloadState) -> Unit,
+    ): UpdateDownloadState = withContext(Dispatchers.IO) {
+        val expected = release.expectedSha256?.trim()?.lowercase()
+        if (expected.isNullOrBlank() || !expected.matches(Regex("^[0-9a-f]{64}$"))) {
+            return@withContext UpdateDownloadState.Error(
+                "В релизе отсутствует SHA-256 контрольная сумма. Скачайте APK вручную со страницы GitHub.",
+            ).also(onState)
+        }
+
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        // Remove stale APK files before downloading a fresh release.
+        updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+
+        val safeName = release.apkAsset.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val targetFile = File(updatesDir, safeName)
+        try {
+            onState(UpdateDownloadState.Downloading(0f))
+            val req = Request.Builder()
+                .url(release.apkAsset.browserDownloadUrl)
+                .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IOException("Ошибка загрузки: HTTP ${resp.code}")
+                }
+                val body = resp.body
+                val total = if (body.contentLength() > 0L) body.contentLength() else release.apkAsset.size
+                var downloaded = 0L
+                val buf = ByteArray(32 * 1024)
+                var lastPct = -1
+                body.byteStream().use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            if (total > 0L) {
+                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    onState(UpdateDownloadState.Downloading(pct / 100f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            onState(UpdateDownloadState.Verifying)
+            val actual = computeFileSha256(targetFile)
+            if (actual != expected) {
+                runCatching { targetFile.delete() }
+                return@withContext UpdateDownloadState.ChecksumMismatch(expected, actual).also(onState)
+            }
+            UpdateDownloadState.ReadyToInstall(targetFile, actual).also(onState)
+        } catch (error: CancellationException) {
+            runCatching { targetFile.delete() }
+            throw error
+        } catch (error: Exception) {
+            runCatching { targetFile.delete() }
+            UpdateDownloadState.Error(error.message ?: "Не удалось загрузить обновление.").also(onState)
+        }
+    }
+
+    fun buildInstallIntent(apkFile: File): Intent {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile,
+        )
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+}

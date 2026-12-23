@@ -67,8 +67,18 @@ Node.js не нужен.
   пружинным индикатором (<600dp) и вертикальный `ZifraNavigationRail` (>=600dp).
 - `MaterialViewer`: полноэкранный просмотр PDF (`PdfRenderer`) и локальных
   изображений, zoom/double tap, скачивание в `Downloads/Zifra 42` и Share.
-- Тесты: **54 JVM unit-теста** (13 suites) + **10 instrumented-тестов**
-  (2 Room DAO + 5 Compose UI расписания + 3 Compose UI onboarding).
+- Тесты: **63 JVM unit-теста** (15 suites) + **12 instrumented-тестов**
+  (2 Room DAO + 5 Compose UI расписания + 3 Compose UI onboarding + 2
+  `AppStressInstrumentedTest`).
+- Раунд 16: цельная шторка 3D-онбординга (полная 6-дневная лента + глубокий
+  OLED-контраст Filament + async `cockpit.glb` + `pause()`/`resume()`),
+  `repeatOnLifecycle` для таймеров и тикеров, 4-нотный звонок `AudioTrack` в
+  `BellsSheet`, личные заметки к парам (`LessonNotesStore`), свайпаемый
+  `HorizontalPager`-календарь, `ACTION_VIEW` в `MaterialViewer`, shimmer на
+  `ZifraSkeleton`, Home Screen AppWidget, 4 app shortcuts,
+  `profileinstaller:1.4.1`, opt-in `-PreleaseAbiSplits=true` и встроенное
+  обновление через GitHub Releases с обязательной проверкой SHA-256
+  (`AppUpdater` + `.github/workflows/release.yml`).
 - Оптимизация анимаций для любых Android-устройств: `ZifraMotionPolicy`
   (`HIGH`/`BALANCED`/`LOW_POWER`, системный `ANIMATOR_DURATION_SCALE`, режим
   энергосбережения и `isLowRamDevice`), пул из 3 direct `ByteBuffer` и

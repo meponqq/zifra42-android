@@ -1,5 +1,8 @@
 package ru.zifra42.app.feature.schedule
 
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,9 +28,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +49,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
 import ru.zifra42.app.core.designsystem.ZifraButton
@@ -55,11 +68,15 @@ import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTextField
 import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.model.CollegeBells
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.formatClock
 import java.time.LocalDate
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
 
 @Composable
 private fun SheetTitle(
@@ -222,8 +239,13 @@ fun LessonDetailSheet(
     onDismiss: () -> Unit,
     onRemind: (() -> Unit)? = null,
     reminderLeadMinutes: Int = 10,
+    note: String = "",
+    onSaveNote: ((String) -> Unit)? = null,
 ) {
     val colors = LocalZifraColors.current
+    val haptics = rememberZifraHaptics()
+    var editingNote by rememberSaveable(lesson.key, date.toString()) { mutableStateOf(false) }
+    var draftNote by rememberSaveable(lesson.key, date.toString(), note) { mutableStateOf(note) }
     val time = if (lesson.startMinutes > 0 && lesson.endMinutes > 0) {
         "${formatClock(lesson.startMinutes)} - ${formatClock(lesson.endMinutes)}"
     } else {
@@ -275,6 +297,67 @@ fun LessonDetailSheet(
                 LessonInfo(ZifraIcons.Task, "Формат", selfStudy)
             }
             LessonLocation(lesson, onCopyRoom)
+            if (onSaveNote != null) {
+                Spacer(Modifier.height(ZifraSpacing.sm))
+                if (editingNote) {
+                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
+                        ZifraTextField(
+                            value = draftNote,
+                            onValueChange = { draftNote = it.take(500) },
+                            label = "Личная заметка",
+                            placeholder = "Что задали или взять на пару",
+                            singleLine = false,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm, Alignment.End),
+                        ) {
+                            if (note.isNotBlank()) {
+                                TextButton(onClick = {
+                                    onSaveNote("")
+                                    draftNote = ""
+                                    editingNote = false
+                                    haptics.tick()
+                                }) {
+                                    Text("Удалить", color = colors.error)
+                                }
+                            }
+                            TextButton(onClick = {
+                                draftNote = note
+                                editingNote = false
+                            }) {
+                                Text("Отмена", color = colors.textSecondary)
+                            }
+                            ZifraButton(
+                                text = "Сохранить",
+                                onClick = {
+                                    onSaveNote(draftNote)
+                                    editingNote = false
+                                    haptics.confirm()
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    LessonInfo(
+                        icon = ZifraIcons.Task,
+                        label = "Личная заметка",
+                        value = note.ifBlank { "Добавить заметку к паре" },
+                        modifier = Modifier
+                            .clip(ZifraShapes.control)
+                            .clickable(role = Role.Button) { editingNote = true }
+                            .heightIn(min = ZifraSpacing.touchTarget),
+                        trailing = {
+                            Icon(
+                                ZifraIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                    )
+                }
+            }
             Spacer(Modifier.height(ZifraSpacing.lg))
             LessonActions(
                 onShare = onShare,
@@ -395,20 +478,87 @@ private fun LessonActions(
     }
 }
 
-/** Шторка расписания звонков с подсветкой текущей пары или перемены. */
+/** Шторка расписания звонков с живым статусом, часами колледжа и звуком звонка. */
 @Composable
 fun BellsSheet(
     nowMinutes: Int,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalZifraColors.current
+    val haptics = rememberZifraHaptics()
     val bells = CollegeBells.official
+    val scope = rememberCoroutineScope()
+    var playing by remember { mutableStateOf(false) }
+    var chimeJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            chimeJob?.cancel()
+            chimeJob = null
+        }
+    }
+
+    val activeBell = bells.firstOrNull { nowMinutes in it.startMinutes until it.endMinutes }
+    val activeBreak = bells.zipWithNext().firstOrNull { (a, b) ->
+        nowMinutes in a.endMinutes until b.startMinutes
+    }
+    val statusText = when {
+        activeBell != null -> "Идёт ${activeBell.pair}-я пара · осталось ${durationLabel(activeBell.endMinutes - nowMinutes)}"
+        activeBreak != null -> {
+            val label = if (activeBreak.second.startMinutes - activeBreak.first.endMinutes >= 30) "Большая перемена" else "Перемена"
+            "$label · до ${activeBreak.second.pair}-й пары ${durationLabel(activeBreak.second.startMinutes - nowMinutes)}"
+        }
+        nowMinutes < (bells.firstOrNull()?.startMinutes ?: 0) -> "До начала занятий ${durationLabel((bells.firstOrNull()?.startMinutes ?: 0) - nowMinutes)}"
+        else -> "Общая сетка · 6 пар по 75 мин"
+    }
+
     ZifraBottomSheet(onDismissRequest = onDismiss) {
-        SheetTitle(
-            title = "Расписание звонков",
-            subtitle = "Время колледжа (Asia/Novokuznetsk)",
-            onClose = onDismiss,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Расписание звонков", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Общая сетка колледжа · 6 пар",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = formatClock(nowMinutes.coerceIn(0, 1439)),
+                    style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "в колледже",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
+            ZifraIconButton(
+                icon = ZifraIcons.Close,
+                contentDescription = "Закрыть",
+                onClick = onDismiss,
+                tint = colors.textSecondary,
+            )
+        }
+        Spacer(Modifier.height(ZifraSpacing.md))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = ZifraShapes.control,
+            color = if (activeBell != null || activeBreak != null) colors.scheduleAccent.copy(alpha = 0.14f) else colors.surfaceElevated,
+            border = if (activeBell != null || activeBreak != null) BorderStroke(1.dp, colors.scheduleAccent.copy(alpha = 0.45f)) else null,
+        ) {
+            Text(
+                text = statusText,
+                modifier = Modifier.padding(horizontal = ZifraSpacing.md, vertical = 10.dp),
+                style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge).copy(fontWeight = FontWeight.SemiBold),
+                color = if (activeBell != null || activeBreak != null) colors.scheduleAccent else colors.textPrimary,
+            )
+        }
         Spacer(Modifier.height(ZifraSpacing.md))
         Column(
             modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -476,6 +626,86 @@ fun BellsSheet(
                     }
                 }
             }
+            Spacer(Modifier.height(ZifraSpacing.sm))
+            ZifraButton(
+                text = if (playing) "Звучит звонок..." else "Послушать звонок",
+                onClick = {
+                    if (playing) return@ZifraButton
+                    haptics.click()
+                    playing = true
+                    chimeJob = scope.launch {
+                        try {
+                            playCollegeChime()
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Throwable) {
+                            // Ignore audio failure on headless/muted devices.
+                        } finally {
+                            playing = false
+                        }
+                    }
+                },
+                enabled = !playing,
+                style = ZifraButtonStyle.SECONDARY,
+                leadingIcon = ZifraIcons.NotificationsActive,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(ZifraSpacing.xs))
         }
+    }
+}
+
+/** Synthesizes the 4-note college chime (C5-E5-G5-C6) cleanly via AudioTrack with guaranteed release. */
+private suspend fun playCollegeChime() = withContext(Dispatchers.Default) {
+    val sampleRate = 22_050
+    val durationSec = 1.45
+    val totalSamples = (sampleRate * durationSec).toInt()
+    val pcm = ShortArray(totalSamples)
+    val notes = arrayOf(
+        doubleArrayOf(523.25, 0.00, 0.30),
+        doubleArrayOf(659.25, 0.22, 0.30),
+        doubleArrayOf(783.99, 0.44, 0.35),
+        doubleArrayOf(1046.50, 0.70, 0.65),
+    )
+    for (n in notes) {
+        val freq = n[0]
+        val start = (n[1] * sampleRate).toInt()
+        val len = (n[2] * sampleRate).toInt()
+        val attack = (0.01 * sampleRate).toInt().coerceAtLeast(1)
+        for (i in 0 until len) {
+            val idx = start + i
+            if (idx >= totalSamples) break
+            val t = i.toDouble() / sampleRate
+            val env = if (i < attack) i.toDouble() / attack else exp(-4.8 * (t - 0.01) / n[2])
+            val sample = (sin(2.0 * PI * freq * t) * 0.28 * env * Short.MAX_VALUE).toInt()
+            val mixed = pcm[idx].toInt() + sample
+            pcm[idx] = mixed.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+    val byteCount = pcm.size * 2
+    val track = AudioTrack.Builder()
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build(),
+        )
+        .setAudioFormat(
+            AudioFormat.Builder()
+                .setSampleRate(sampleRate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build(),
+        )
+        .setBufferSizeInBytes(byteCount)
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .build()
+    try {
+        track.write(pcm, 0, pcm.size)
+        track.play()
+        delay(1450L)
+    } finally {
+        runCatching { track.stop() }
+        runCatching { track.release() }
     }
 }

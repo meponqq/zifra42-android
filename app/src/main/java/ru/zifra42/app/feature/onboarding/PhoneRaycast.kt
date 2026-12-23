@@ -156,15 +156,17 @@ fun resolveScreenAction(
             else -> PhoneScreenAction.CycleDefault
         }
         1 -> when {
-            y in 152f..338f -> {
-                val row = ((y - 152f) / 62f).toInt().coerceIn(0, 2)
-                PhoneScreenAction.SelectPair(row)
+            // Dismiss/toggle when tapping the dimmed header/calendar zone above the single sheet or the close X.
+            y < 204f || (x >= 326f && y in 220f..282f) ->
+                if (showBells) PhoneScreenAction.ToggleBells else PhoneScreenAction.CycleDefault
+            // In detail view, tapping the remind/bells row or bottom CTA button toggles the bells sheet.
+            !showBells && (y in 534f..596f || y >= 654f) -> PhoneScreenAction.ToggleBells
+            // In bells view, tapping inside the 6-bell list focuses that pair.
+            showBells && y in 344f..724f -> {
+                val idx = ((y - 344f) / 62f).toInt().coerceIn(0, PhoneScreenCanvas.demoPairs.lastIndex)
+                PhoneScreenAction.SelectPair(idx)
             }
-            y in 356f..440f -> PhoneScreenAction.ToggleBells
-            else -> {
-                val _unused = showBells
-                PhoneScreenAction.CycleDefault
-            }
+            else -> PhoneScreenAction.CycleDefault
         }
         2 -> when {
             y in 94f..156f -> {

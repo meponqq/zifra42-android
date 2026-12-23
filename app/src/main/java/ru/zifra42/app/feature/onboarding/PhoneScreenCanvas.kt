@@ -101,8 +101,8 @@ object PhoneScreenCanvas {
     val demoPairs: List<PhoneDemoPair> = listOf(
         PhoneDemoPair(2, "09:55", "11:10", "Математический анализ", "Волкова М.С.", "Каб. 312", 40),
         PhoneDemoPair(3, "11:50", "13:05", "Базы данных", "Лебедев И.А.", "Каб. 410", 10),
-        PhoneDemoPair(4, "13:15", "14:30", "Разработка ПО", "Романова Е.П.", "Каб. 228", 10),
-        PhoneDemoPair(5, "14:40", "15:55", "Компьютерные сети", "Дистант", "Онлайн", 0),
+        PhoneDemoPair(4, "13:15", "14:30", "Разработка ПО", "Романова Е.П.", "Каб. 228", 40),
+        PhoneDemoPair(5, "15:10", "16:25", "Компьютерные сети", "Дистант", "Онлайн", 0),
     )
 
     private val officialBells = listOf(
@@ -110,8 +110,8 @@ object PhoneScreenCanvas {
         Triple(2, "09:55", "11:10"),
         Triple(3, "11:50", "13:05"),
         Triple(4, "13:15", "14:30"),
-        Triple(5, "14:40", "15:55"),
-        Triple(6, "16:05", "17:20"),
+        Triple(5, "15:10", "16:25"),
+        Triple(6, "16:35", "17:50"),
     )
 
     private class ResourcesCache(context: Context) {
@@ -416,7 +416,7 @@ object PhoneScreenCanvas {
 
         // Day summary row.
         p.label("4 пары", 18f, 199f, 14f, p.white, 680, 80f)
-        p.label("09:55 - 15:55", 80f, 199f, 13f, p.dim, 480, 140f)
+        p.label("09:55 - 16:25", 80f, 199f, 13f, p.dim, 480, 140f)
         p.roundBox(337f, 181f, 38f, 36f, 10f, p.shade, p.border)
         p.iconShare(356f, 199f, 15f, p.dim)
 
@@ -480,74 +480,105 @@ object PhoneScreenCanvas {
         val selected = demoPairs[activeIdx]
         val clamped = progress.coerceIn(0f, 1f)
 
-        // Dim overlay scaled with slide progress.
-        p.c.drawColor(ColorUtils.setAlphaComponent(Color.BLACK, (160 * clamped).toInt()))
+        // Dim overlay scaled with slide progress, keeping the top bar, date, and full 6-day calendar strip legible.
+        p.c.drawColor(ColorUtils.setAlphaComponent(Color.BLACK, (170 * clamped).toInt()))
 
-        // Top picker card revealed as sheet rises.
-        if (clamped > 0.05f) {
-            p.c.save()
-            p.c.clipRect(14f, 338f - 186f * clamped, 379f, 338f)
-            p.roundBox(14f, 152f, 365f, 186f, 16f, p.panel, p.border)
-            demoPairs.take(3).forEachIndexed { row, slot ->
-                val current = row == (activeIdx % 3)
-                val y = 154f + row * 61f
-                if (current) {
-                    p.roundBox(18f, y + 3f, 357f, 55f, 13f, ColorUtils.setAlphaComponent(p.accent, 36), ColorUtils.setAlphaComponent(p.accent, 140))
-                }
-                p.label(slot.start, 32f, y + 30f, 14f, if (current) p.accent else p.dim, 680, 56f)
-                p.label(slot.title, 98f, y + 30f, 14f, p.white, 640, 236f)
-                if (current) p.iconCheck(352f, y + 30f, 15f, p.accent)
-                else p.iconChevronRight(352f, y + 30f, 14f, p.dim)
-            }
-            p.c.restore()
-        }
-
-        // Sliding bottom sheet (pair details OR official 6 bells).
-        val shift = (1f - clamped) * 460f
+        // Single cohesive bottom sheet starting cleanly below the full 6-day calendar strip.
+        val sheetTop = 204f
+        val sheetH = LOGICAL_H - sheetTop + 28f
+        val shift = (1f - clamped) * sheetH
         p.c.save()
         p.c.translate(0f, shift)
-        p.roundBox(0f, 356f, LOGICAL_W, 460f, 26f, p.panel, p.border)
-        p.roundBox(176f, 369f, 41f, 5f, 3f, p.dim)
+        p.roundBox(0f, sheetTop, LOGICAL_W, sheetH, 26f, p.panel, p.border)
+        p.roundBox(176f, sheetTop + 13f, 41f, 4.5f, 3f, ColorUtils.setAlphaComponent(p.dim, 150))
 
         if (showBells) {
-            p.label("Расписание звонков", 22f, 400f, 18f, p.white, 700, 300f)
-            p.label("Официальное время пар колледжа", 22f, 424f, 12f, p.dim, 480, 320f)
-            officialBells.forEachIndexed { i, (pair, start, end) ->
-                val y = 446f + i * 51f
+            // Faithful BellsModal replica: header + live college clock + status pill + 6 bells + big break row.
+            p.label("Расписание звонков", 22f, sheetTop + 44f, 19f, p.white, 720, 270f)
+            p.label("Общая сетка · 6 пар по 75 мин", 22f, sheetTop + 68f, 11.5f, p.dim, 480, 240f)
+            p.right("10:15", 332f, sheetTop + 44f, 17f, p.white, 700, 66f)
+            p.right("в колледже", 332f, sheetTop + 64f, 9.5f, p.dim, 480, 74f)
+            p.iconClose(358f, sheetTop + 44f, 15f, p.dim)
+
+            p.roundBox(20f, sheetTop + 88f, 353f, 36f, 11f, ColorUtils.setAlphaComponent(p.accent, 28), ColorUtils.setAlphaComponent(p.accent, 110))
+            p.iconDot(36f, sheetTop + 106f, 3.8f, p.accent)
+            p.label("Идёт 2-я пара · осталось 12 мин", 48f, sheetTop + 106f, 12f, p.accent, 680, 310f)
+
+            var rowY = sheetTop + 140f
+            officialBells.forEach { (pair, start, end) ->
                 val isCurrent = pair == selected.num
                 p.roundBox(
-                    20f, y, 353f, 43f, 12f,
+                    20f, rowY, 353f, 49f, 13f,
                     if (isCurrent) ColorUtils.setAlphaComponent(p.accent, 34) else p.shade,
-                    if (isCurrent) ColorUtils.setAlphaComponent(p.accent, 140) else p.border,
+                    if (isCurrent) ColorUtils.setAlphaComponent(p.accent, 150) else p.border,
                 )
-                p.label("$pair-я пара", 36f, y + 21.5f, 14f, if (isCurrent) p.accent else p.white, if (isCurrent) 700 else 580, 120f)
-                p.right("$start - $end", 355f, y + 21.5f, 14f, if (isCurrent) p.accent else p.dim, 640, 160f)
-            }
-        } else {
-            p.label("${selected.num}-я пара", 22f, 400f, 17f, p.white, 700, 200f)
-            p.label("Среда, 23 декабря · ${selected.start}-${selected.end}", 22f, 426f, 12.5f, p.dim, 480, 320f)
-            p.label(selected.title, 22f, 466f, 20f, p.white, 700, 350f)
+                p.label("$pair-я пара", 36f, rowY + (if (isCurrent) 18f else 24.5f), 14f, if (isCurrent) p.white else p.white, if (isCurrent) 720 else 580, 140f)
+                if (isCurrent) {
+                    p.label("Сейчас", 36f, rowY + 36f, 10.5f, p.accent, 680, 100f)
+                }
+                p.right("$start - $end", 357f, rowY + 24.5f, 14.5f, if (isCurrent) p.accent else p.dim, if (isCurrent) 700 else 580, 160f)
+                rowY += 57f
 
-            p.roundBox(20f, 496f, 353f, 240f, 18f, p.shade, p.border)
-            val rows = listOf(
-                "Преподаватель" to selected.teacher,
-                "Кабинет" to selected.room,
-                "Напомнить за 10 мин" to "Включить уведомление",
-                "Поделиться" to "Отправить одногруппникам",
-            )
-            rows.forEachIndexed { i, (top, main) ->
-                val y = 496f + i * 60f
-                if (i > 0) p.roundBox(22f, y, 349f, 1f, 0f, p.border)
-                p.roundBox(34f, y + 14f, 32f, 32f, 9f, p.border)
-                p.iconDot(50f, y + 30f, 5f, if (i == 2) p.accent else p.white)
-                if (i < 2) {
-                    p.label(top, 78f, y + 20f, 11f, p.dim, 500, 240f)
-                    p.label(main, 78f, y + 39f, 14f, p.white, 640, 250f)
-                } else {
-                    p.label(top, 78f, y + 30f, 14f, if (i == 2) p.accent else p.white, 640, 240f)
-                    p.iconChevronRight(350f, y + 30f, 14f, p.dim)
+                if (pair == 2) {
+                    p.roundBox(20f, rowY - 2f, 353f, 26f, 9f, ColorUtils.setAlphaComponent(p.accent, 16))
+                    p.label("Большая перемена · 40 мин", 34f, rowY + 11f, 10.5f, p.accent, 600, 210f)
+                    p.right("11:10 - 11:50", 357f, rowY + 11f, 10.5f, p.accent, 650, 120f)
+                    rowY += 32f
                 }
             }
+        } else {
+            // Faithful PairDetailModal replica: status pill, hero title, live progress card, vector-icon detail card.
+            p.pill(22f, sheetTop + 34f, 84f, 22f, "•  Сейчас", p.accent, 10.5f)
+            p.iconClose(356f, sheetTop + 44f, 16f, p.dim)
+
+            val parts = splitTitle(selected.title, 22)
+            p.label(parts.first, 22f, sheetTop + 82f, 21f, p.white, 730, 344f)
+            val afterTitleY = if (parts.second.isNotEmpty()) {
+                p.label(parts.second, 22f, sheetTop + 108f, 21f, p.white, 730, 344f)
+                sheetTop + 134f
+            } else {
+                sheetTop + 110f
+            }
+            p.label("${selected.num}-я пара · Среда, 23 дек · ${selected.start}-${selected.end}", 22f, afterTitleY, 12f, p.dim, 500, 344f)
+
+            val liveY = afterTitleY + 22f
+            p.roundBox(20f, liveY, 353f, 58f, 15f, ColorUtils.setAlphaComponent(p.accent, 26), ColorUtils.setAlphaComponent(p.accent, 110))
+            p.label("Идёт сейчас · осталось 12 мин", 34f, liveY + 20f, 12f, p.dim, 520, 240f)
+            p.right("83%", 357f, liveY + 20f, 12.5f, p.accent, 720, 60f)
+            p.meter(34f, liveY + 39f, 323f, 0.83f, p.accent, 5.5f)
+
+            val cardY = liveY + 74f
+            val online = selected.room.equals("Онлайн", ignoreCase = true) || selected.room.equals("Дистант", ignoreCase = true)
+            p.roundBox(20f, cardY, 353f, 244f, 18f, p.shade, p.border)
+            val rows = listOf(
+                Triple("Преподаватель", selected.teacher, 0),
+                Triple(if (online) "Формат" else "Кабинет", if (online) "Дистант (онлайн)" else selected.room, if (online) 1 else 2),
+                Triple("Напомнить за 10 мин", "Расписание звонков", 3),
+                Triple("Поделиться парой", "Отправить одногруппникам", 4),
+            )
+            rows.forEachIndexed { i, (top, main, iconId) ->
+                val y = cardY + i * 61f
+                if (i > 0) p.roundBox(22f, y, 349f, 1f, 0f, p.border)
+                p.roundBox(34f, y + 13f, 34f, 34f, 10f, ColorUtils.setAlphaComponent(if (iconId == 3) p.accent else p.white, 24))
+                val tint = if (iconId == 3) p.accent else p.white
+                when (iconId) {
+                    0 -> p.iconUser(51f, y + 30f, 16f, tint)
+                    1 -> p.iconLaptop(51f, y + 30f, 16f, tint)
+                    2 -> p.iconDoor(51f, y + 30f, 16f, tint)
+                    3 -> p.iconBell(51f, y + 30f, 16f, tint)
+                    else -> p.iconShare(51f, y + 30f, 16f, tint)
+                }
+                if (i < 2) {
+                    p.label(top, 80f, y + 20f, 11f, p.dim, 500, 240f)
+                    p.label(main, 80f, y + 40f, 14f, p.white, 660, 250f)
+                } else {
+                    p.label(top, 80f, y + 22f, 13.5f, if (i == 2) p.accent else p.white, 660, 232f)
+                    p.label(main, 80f, y + 40f, 11f, p.dim, 480, 232f)
+                    p.iconChevronRight(351f, y + 30f, 14f, p.dim)
+                }
+            }
+            p.roundBox(20f, cardY + 260f, 353f, 44f, 14f, p.accent)
+            p.center("Посмотреть звонки", 196.5f, cardY + 282f, 13.5f, p.ink, 700, 300f)
         }
         p.c.restore()
     }
@@ -565,7 +596,15 @@ object PhoneScreenCanvas {
         p.roundBox(indicatorX, 103f, 86f, 42f, 11f, ColorUtils.setAlphaComponent(p.accent, 42), ColorUtils.setAlphaComponent(p.accent, 150))
         val labels = listOf("Оценки", "Задания", "Курсы", "Чат")
         labels.forEachIndexed { i, title ->
-            p.center(title, 62f + i * 89f, 124f, 12f, if (i == tab) p.accent else p.dim, if (i == tab) 700 else 560, 82f)
+            val col = if (i == tab) p.accent else p.dim
+            val cx = 62f + i * 89f
+            when (i) {
+                0 -> p.iconBook(cx - 27f, 124f, 12f, col)
+                1 -> p.iconPencil(cx - 29f, 124f, 12f, col)
+                2 -> p.iconCap(cx - 26f, 124f, 12f, col)
+                else -> p.iconChat(cx - 21f, 124f, 12f, col)
+            }
+            p.center(title, cx + 6f, 124f, 11f, col, if (i == tab) 700 else 560, 62f)
         }
 
         // Action banner.
@@ -697,7 +736,13 @@ object PhoneScreenCanvas {
         p.roundBox(18f + activeModeIdx * 119f, 322f, 118f, 38f, 11f, p.accent)
         listOf("Светлая", "Тёмная", "OLED").forEachIndexed { idx, label ->
             val col = if (idx == activeModeIdx) p.ink else p.dim
-            p.center(label, 77f + idx * 119f, 341f, 12.5f, col, if (idx == activeModeIdx) 700 else 560, 105f)
+            val cx = 77f + idx * 119f
+            when (idx) {
+                0 -> p.iconSun(cx - 34f, 341f, 13f, col)
+                1 -> p.iconMoon(cx - 32f, 341f, 13f, col)
+                else -> p.iconBolt(cx - 28f, 341f, 13f, col)
+            }
+            p.center(label, cx + 8f, 341f, 12f, col, if (idx == activeModeIdx) 700 else 560, 82f)
         }
 
         paletteSpecs.forEachIndexed { i, spec ->
@@ -959,6 +1004,115 @@ object PhoneScreenCanvas {
             c.drawCircle(cx, cy - r * 0.45f, r * 0.42f, strokePaint)
             rect.set(cx - r * 0.9f, cy + r * 0.1f, cx + r * 0.9f, cy + r * 1.4f)
             c.drawArc(rect, 195f, 150f, false, strokePaint)
+        }
+
+        fun iconClose(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.8f
+            val r = s * 0.38f
+            c.drawLine(cx - r, cy - r, cx + r, cy + r, strokePaint)
+            c.drawLine(cx + r, cy - r, cx - r, cy + r, strokePaint)
+        }
+
+        fun iconDoor(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.6f
+            val r = s * 0.42f
+            c.drawLine(cx - r * 1.05f, cy + r, cx + r * 1.05f, cy + r, strokePaint)
+            rect.set(cx - r * 0.7f, cy - r, cx + r * 0.7f, cy + r)
+            c.drawRect(rect, strokePaint)
+            c.drawCircle(cx + r * 0.32f, cy + r * 0.05f, 1.1f, fillPaint.apply { color = col })
+        }
+
+        fun iconLaptop(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.6f
+            val r = s * 0.42f
+            rect.set(cx - r * 0.85f, cy - r * 0.65f, cx + r * 0.85f, cy + r * 0.45f)
+            c.drawRoundRect(rect, 2f, 2f, strokePaint)
+            c.drawLine(cx - r * 1.1f, cy + r * 0.72f, cx + r * 1.1f, cy + r * 0.72f, strokePaint)
+        }
+
+        fun iconSun(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.5f
+            val r = s * 0.25f
+            c.drawCircle(cx, cy, r, strokePaint)
+            val o = s * 0.46f
+            val i = s * 0.34f
+            c.drawLine(cx, cy - o, cx, cy - i, strokePaint)
+            c.drawLine(cx, cy + i, cx, cy + o, strokePaint)
+            c.drawLine(cx - o, cy, cx - i, cy, strokePaint)
+            c.drawLine(cx + i, cy, cx + o, cy, strokePaint)
+        }
+
+        fun iconMoon(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.5f
+            val r = s * 0.40f
+            rect.set(cx - r, cy - r, cx + r, cy + r)
+            c.drawArc(rect, -60f, 230f, false, strokePaint)
+            path.rewind()
+            path.moveTo(cx + r * 0.5f, cy - r * 0.86f)
+            path.quadTo(cx - r * 0.05f, cy - r * 0.1f, cx + r * 0.72f, cy + r * 0.66f)
+            c.drawPath(path, strokePaint)
+        }
+
+        fun iconBolt(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.5f
+            val r = s * 0.42f
+            path.rewind()
+            path.moveTo(cx + r * 0.15f, cy - r)
+            path.lineTo(cx - r * 0.65f, cy + r * 0.08f)
+            path.lineTo(cx + r * 0.05f, cy + r * 0.08f)
+            path.lineTo(cx - r * 0.15f, cy + r)
+            path.lineTo(cx + r * 0.65f, cy - r * 0.08f)
+            path.lineTo(cx - r * 0.05f, cy - r * 0.08f)
+            path.close()
+            c.drawPath(path, strokePaint)
+        }
+
+        fun iconPencil(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.5f
+            val r = s * 0.40f
+            path.rewind()
+            path.moveTo(cx - r, cy + r)
+            path.lineTo(cx - r * 0.8f, cy + r * 0.35f)
+            path.lineTo(cx + r * 0.45f, cy - r * 0.9f)
+            path.lineTo(cx + r, cy - r * 0.35f)
+            path.lineTo(cx - r * 0.25f, cy + r * 0.9f)
+            path.close()
+            c.drawPath(path, strokePaint)
+        }
+
+        fun iconCap(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.5f
+            val r = s * 0.44f
+            path.rewind()
+            path.moveTo(cx, cy - r * 0.65f)
+            path.lineTo(cx + r, cy - r * 0.1f)
+            path.lineTo(cx, cy + r * 0.45f)
+            path.lineTo(cx - r, cy - r * 0.1f)
+            path.close()
+            c.drawPath(path, strokePaint)
+            c.drawLine(cx - r * 0.55f, cy + r * 0.2f, cx - r * 0.55f, cy + r * 0.72f, strokePaint)
+            c.drawLine(cx + r * 0.55f, cy + r * 0.2f, cx + r * 0.55f, cy + r * 0.72f, strokePaint)
+        }
+
+        fun iconChat(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.5f
+            val r = s * 0.42f
+            rect.set(cx - r, cy - r * 0.78f, cx + r, cy + r * 0.52f)
+            c.drawRoundRect(rect, 3f, 3f, strokePaint)
+            path.rewind()
+            path.moveTo(cx - r * 0.45f, cy + r * 0.52f)
+            path.lineTo(cx - r * 0.65f, cy + r * 0.95f)
+            path.lineTo(cx, cy + r * 0.52f)
+            c.drawPath(path, strokePaint)
         }
     }
 }

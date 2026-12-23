@@ -57,9 +57,37 @@
   download в `Downloads/Zifra 42`, ShareSheet через FileProvider. В debug
   Gallery открывается demo-PDF `assets/demo/lecture_04.pdf`; реальные
   EIOS-вложения и remote URL пока не подключены.
-- JVM unit-тесты: 54 в 13 suites (включая `PhoneRaycastTest` и
-  `ZifraMotionPolicyTest`); плюс 10 instrumented-тестов (2 Room DAO +
-  5 Compose UI расписания + 3 Compose UI onboarding).
+- JVM unit-тесты: 63 в 15 suites (включая `PhoneRaycastTest`,
+  `ZifraMotionPolicyTest`, `AppUpdaterTest` и `StressAndLeakGuardTest`);
+  плюс 12 instrumented-тестов (2 Room DAO + 5 Compose UI расписания +
+  3 Compose UI onboarding + 2 `AppStressInstrumentedTest`).
+- Раунд 16 (цельная шторка 3D-экрана, виджет, shortcuts, заметки, автообновление
+  SHA-256 и фоновая оптимизация):
+  - `PhoneScreenCanvas.kt` + `InteractivePhoneStage.kt`: на шаге 2 убран
+    перекрывающий плавающий блок выбора 3 пар, возвращена полная 6-дневная
+    лента над цельной шторкой звонков/деталей (включая синхронные с
+    `CollegeTime` интервалы `15:10-16:25` и `16:35-17:50`), добавлены
+    векторные иконки вместо заглушек, глубокий OLED-контраст
+    (`baseColorFactor(0)`, `emissiveFactor(1.18)`), async preload
+    `cockpit.glb` на `Dispatchers.IO` и `pause()`/`resume()` в
+    `FilamentCockpitRenderer`.
+  - Энергоэффективность и нулевые утечки: `repeatOnLifecycle` для
+    1s-таймера в `OnboardingScreen` (`RESUMED`), минутного тикера в
+    `ScheduleScreen` и прогресс-бара в `ScheduleCards` (`STARTED`),
+    перечитывание `ANIMATOR_DURATION_SCALE`/`isPowerSaveMode` на `ON_RESUME`.
+  - Функции: реальный `BellsSheet` с живым статусом и 4-нотным звонком
+    `AudioTrack`, личные заметки к парам (`LessonNotesStore`), свайпаемый
+    `HorizontalPager`-календарь, `MaterialViewer` с `detectTransformGestures`
+    и `ACTION_VIEW`, shimmer на `ZifraSkeleton`, выбор группы из профиля,
+    сохранение прокрутки вкладок Navigation 3, Home Screen AppWidget
+    (`ZifraScheduleWidgetProvider`, `updatePeriodMillis=1800000`),
+    4 app shortcuts, `androidx.profileinstaller:1.4.1`, opt-in
+    `-PreleaseAbiSplits=true`.
+  - Автообновление (`core/update/AppUpdater.kt` + `UpdateBottomSheet` +
+    `.github/workflows/release.yml`): проверка GitHub Releases, обязательная
+    верификация SHA-256 (потоковый 64 KB хеш, немедленное удаление
+    повреждённого файла), установка через `FileProvider` и release notes в
+    формате кратких групп коммитов.
 - Раунд 15 (Story-онбординг, нативные касания и адаптивная оптимизация
   анимаций): `ZifraMotionPolicy.kt` (`HIGH`/`BALANCED`/`LOW_POWER`,
   `ANIMATOR_DURATION_SCALE`, `PowerManager.isPowerSaveMode`, `isLowRamDevice`),
@@ -97,11 +125,10 @@
 - серверные уведомления об изменениях/дедлайнах, повторяющиеся напоминания
   (сейчас есть одно напоминание на пару с интервалом 5/10/15/30 минут),
   Glance-виджеты;
-- реальные EIOS-вложения и remote URL, внешнее приложение для MaterialViewer
-  (локальный PDF просмотр, download и Share уже есть);
+- реальные EIOS-вложения и remote URL (локальный PDF просмотр, download,
+  Share и «Открыть в другом приложении» уже есть);
 - двухпанельный планшетный контент, импорт ICS в системный календарь (экспорт
-  .ics уже есть),
-  поиск, избранное, заметки, deep links, биометрия.
+  .ics уже есть), поиск, избранное, биометрия.
 
 `AppContainer.sessionToken` пока `null`; release показывает состояние входа.
 Это честный BLOCKED, а не забытая кнопка. Demo-данные доступны только в
@@ -275,14 +302,22 @@ manifest `~/.android/cache/preview/.../_app@debug.json` и daemon log.
 
 ## Проверено на 23.12.2026
 
-- `:app:assembleDebug` BUILD SUCCESSFUL; APK 51 723 115 байт (debug, с
+- `:app:assembleDebug` BUILD SUCCESSFUL; APK 51 646 167 байт (debug, с
   нативными библиотеками Google Filament для всех ABI),
-  SHA-256 `6da0d26d2666d440c7b35f71ba39d57584b71d299ba085f265f5ae8339a5c4d1`.
-- GitHub Actions `Android CI` run `51257781905` (коммит `1fc0ccf`): `success`.
-- `:app:testDebugUnitTest`: 44 tests, 0 failures, 0 errors (11 suites).
-- `:app:connectedDebugAndroidTest`: 9 instrumented-тестов (2 Room DAO +
-  5 Compose UI расписания + 2 Compose UI onboarding), 0 failures/errors на
-  `emulator-5582` (`ZifraAndroidQA`).
+  SHA-256 `f8ef116cd87fa27e843b868af6ae65db4aeffe1cb51c62b688cd56b828d92bdc`.
+- GitHub Actions `Android CI`: прогоны `51257781905` (`1fc0ccf`), `51259336631`
+  (`1d26cb3`) и `51262970908` (`3173429`) завершились `success`.
+- `:app:testDebugUnitTest`: 63 tests, 0 failures, 0 errors (15 suites).
+- `:app:connectedDebugAndroidTest`: 12 instrumented-тестов (2 Room DAO +
+  5 Compose UI расписания + 3 Compose UI onboarding + 2
+  `AppStressInstrumentedTest`), 0 failures/errors на `emulator-5582`
+  (`ZifraAndroidQA`, до правки 5 строк демо-звонков в `PhoneScreenCanvas.kt`).
+- Live AVD стресс-тест (`emulator-5582`): `BG_LOG_LINES=0` за 5 с в фоне,
+  HOT relaunch `164ms`, `Activities: 1 -> 1`, `AppContexts: 5 -> 5`,
+  `Native Heap 17312 -> 21148 KB`, `TOTAL PSS 137751 -> 152512 KB`,
+  `gfxinfo` (589 кадров): jank `28.52%`, `50p 36ms`, `90p 65ms`, `95p 85ms`,
+  `99p 150ms`; `logcat AndroidRuntime:E Filament:E` пустой.
+- lint: 0 errors, 9 warnings, 2 hints.
 - Preview: 25 объявленных preview (добавлен `PreviewHomeTabletRail900`);
   24 первых лежат в `preview-final3/`, планшетный - в `preview-tablet/`.
 - Эмулятор: AVD `ZifraAndroidQA`, Android 35, 1080x2400 @420dpi; установлен

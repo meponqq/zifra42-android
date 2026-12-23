@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -58,6 +59,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.filament.Camera
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
@@ -77,9 +81,11 @@ import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import com.google.android.filament.utils.Utils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
@@ -225,6 +231,12 @@ fun InteractivePhoneStage(
 
     val useFilament = !inspection && !filamentFailed
     val rendererHolder = remember { arrayOfNulls<FilamentCockpitRenderer>(1) }
+    val glbBytes by produceState<ByteArray?>(initialValue = null, key1 = useFilament) {
+        if (!useFilament) return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching { context.assets.open("intro/cockpit.glb").use { it.readBytes() } }.getOrNull()
+        }
+    }
 
     fun computePose(): PhonePoseRad {
         val basePose = interpolatePose(latestPagerOffset())
@@ -536,7 +548,8 @@ fun InteractivePhoneStage(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (useFilament) {
+        if (useFilament && glbBytes != null) {
+            val loadedBytes = glbBytes ?: ByteArray(0)
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -544,7 +557,7 @@ fun InteractivePhoneStage(
                         isOpaque = false
                     }
                     runCatching {
-                        val r = FilamentCockpitRenderer(ctx, textureView, bmpW, bmpH) {
+                        val r = FilamentCockpitRenderer(loadedBytes, textureView, bmpW, bmpH) {
                             filamentFailed = true
                         }
                         rendererHolder[0] = r
@@ -562,13 +575,24 @@ fun InteractivePhoneStage(
                     r.updateAccent(beamColor)
                 },
             )
-            DisposableEffect(Unit) {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    val r = rendererHolder[0] ?: return@LifecycleEventObserver
+                    when (event) {
+                        Lifecycle.Event.ON_RESUME -> r.resume()
+                        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> r.pause()
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
                     rendererHolder[0]?.destroy()
                     rendererHolder[0] = null
                 }
             }
-        } else {
+        } else if (!useFilament) {
             val frameShape = RoundedCornerShape(24.dp)
             Box(
                 modifier = Modifier
@@ -601,7 +625,7 @@ fun InteractivePhoneStage(
 }
 
 private class FilamentCockpitRenderer(
-    context: Context,
+    glbBytes: ByteArray,
     private val textureView: TextureView,
     private val texWidth: Int,
     private val texHeight: Int,
@@ -641,6 +665,7 @@ private class FilamentCockpitRenderer(
     private var viewHeight = 0
     private var baseDistance = 8.4f
     private var destroyed = false
+    private var paused = false
     private var dirty = true
     private var frameScheduled = false
 
@@ -678,7 +703,7 @@ private class FilamentCockpitRenderer(
         vw.isShadowingEnabled = false
 
         setupLighting(eng, sc)
-        loadCockpitGlb(context, eng, sc)
+        loadCockpitGlb(glbBytes, eng, sc)
 
         uiHelper.isOpaque = false
         uiHelper.renderCallback = object : UiHelper.RendererCallback {
@@ -717,9 +742,22 @@ private class FilamentCockpitRenderer(
     }
 
     private fun scheduleFrame() {
-        if (destroyed || frameScheduled || swapChain == null) return
+        if (destroyed || paused || frameScheduled || swapChain == null) return
         frameScheduled = true
         choreographer.postFrameCallback(this)
+    }
+
+    fun pause() {
+        if (destroyed || paused) return
+        paused = true
+        frameScheduled = false
+        choreographer.removeFrameCallback(this)
+    }
+
+    fun resume() {
+        if (destroyed || !paused) return
+        paused = false
+        if (dirty) scheduleFrame()
     }
 
     private fun setupLighting(eng: Engine, sc: Scene) {
@@ -769,8 +807,7 @@ private class FilamentCockpitRenderer(
         sc.addEntity(fillLightEntity)
     }
 
-    private fun loadCockpitGlb(context: Context, eng: Engine, sc: Scene) {
-        val bytes = context.assets.open("intro/cockpit.glb").use { it.readBytes() }
+    private fun loadCockpitGlb(bytes: ByteArray, eng: Engine, sc: Scene) {
         val buffer = ByteBuffer.allocateDirect(bytes.size).apply {
             put(bytes)
             rewind()
@@ -834,10 +871,10 @@ private class FilamentCockpitRenderer(
             runCatching { mi.setParameter("emissiveMap", tex, screenSampler) }
         }
         if (mat.hasParameter("baseColorFactor")) {
-            runCatching { mi.setParameter("baseColorFactor", 0.20f, 0.20f, 0.20f, 1.0f) }
+            runCatching { mi.setParameter("baseColorFactor", 0.0f, 0.0f, 0.0f, 1.0f) }
         }
         if (mat.hasParameter("emissiveFactor")) {
-            runCatching { mi.setParameter("emissiveFactor", 1.0f, 1.0f, 1.0f) }
+            runCatching { mi.setParameter("emissiveFactor", 1.18f, 1.18f, 1.18f) }
         }
         if (mat.hasParameter("metallicFactor")) {
             runCatching { mi.setParameter("metallicFactor", 0.0f) }
@@ -967,7 +1004,7 @@ private class FilamentCockpitRenderer(
 
     override fun doFrame(frameTimeNanos: Long) {
         frameScheduled = false
-        if (destroyed) return
+        if (destroyed || paused) return
         val sc = swapChain ?: return
         val ren = renderer ?: return
         val vw = view ?: return

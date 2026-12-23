@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Android 13+: пользователь явно разрешает напоминания о парах. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Установка скачанных и проверенных по SHA-256 релизов с GitHub. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- allowBackup=false: refresh-токены не должны уезжать в облако. -->
     <application
@@ -40,7 +42,23 @@
                     android:host="auth"
                     android:pathPrefix="/callback" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <receiver
+            android:name=".feature.widget.ZifraScheduleWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_schedule_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="ru.zifra42.app.WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_schedule_info" />
+        </receiver>
 
         <receiver
             android:name=".core.notifications.NotificationActionReceiver"

@@ -18,6 +18,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * Adaptive rendering tier calibrated to device capabilities, battery saver,
@@ -128,19 +131,28 @@ fun rememberZifraPerformanceProfile(userAnimationsEnabled: Boolean): ZifraPerfor
         mutableStateOf(readAnimatorDurationScale(appContext))
     }
 
-    DisposableEffect(appContext) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(appContext, lifecycleOwner) {
         val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        fun refresh() {
+            isPowerSave = runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)
+            animatorScale = readAnimatorDurationScale(appContext)
+        }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                isPowerSave = runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)
-                animatorScale = readAnimatorDurationScale(appContext)
+                refresh()
             }
         }
         val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         runCatching {
             ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             runCatching { appContext.unregisterReceiver(receiver) }
         }
     }

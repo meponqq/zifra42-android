@@ -1,8 +1,12 @@
 package ru.zifra42.app.core.designsystem
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -81,6 +85,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import ru.zifra42.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1012,8 +1017,23 @@ fun ZifraSkeleton(
     shape: Shape = RoundedCornerShape(8.dp),
 ) {
     val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val perfProfile = LocalZifraPerformanceProfile.current
+    val inspection = LocalInspectionMode.current
+    val shimmerAlpha = if (animationsEnabled && perfProfile.tier != PerformanceTier.LOW_POWER && !inspection) {
+        val infinite = rememberInfiniteTransition(label = "skeletonShimmer")
+        infinite.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+            label = "skeletonAlpha",
+        )
+    } else {
+        null
+    }
     Box(
         modifier = modifier
+            .graphicsLayer { alpha = shimmerAlpha?.value ?: 1f }
             .clip(shape)
             .background(colors.surfaceElevated),
     )

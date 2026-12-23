@@ -29,7 +29,7 @@
 | День/неделя | `ScheduleView.svelte`, `WeekView.svelte`, `schedule.svelte.ts` | `/api/schedule`, `/api/week` | `ScheduleUiState.viewMode`, `ScheduleScreenContent`, `ZifraWeekDayCard` | IMPLEMENTED | demo-эмулятор, Preview; реальный API BLOCKED |
 | Группа и подгруппа | `GroupPickerControls`, `settings.group/subgroup` | `/api/groups` | `GroupPickerSheet`, DataStore group/subgroup, demo-список | TESTED (demo) | AVD: открыта шторка, ПИ-241 -> ИС-251, данные переключились; реальный API BLOCKED |
 | Горизонтальный календарь недели | `DayStrip.svelte` | - | `WeekCalendar` на `LazyRow`, 6 дней, стабильные ключи | IMPLEMENTED | эмулятор + Preview; свайп по неделе не отдельно измерялся |
-| Полный выбор даты | `ScheduleView.svelte`, календарь | `/api/academic_calendar` | `ZifraCalendar` в `CalendarSheet` | IMPLEMENTED | Preview и gallery; клик-сценарий не прокликан |
+| Полный выбор даты | `ScheduleView.svelte`, календарь | `/api/academic_calendar` | `ZifraCalendar` (`HorizontalPager` на 240 месяцев) в `CalendarSheet` | IMPLEMENTED | синхронизация `<`/`>` и haptic; сборка/тесты зелёные |
 | Переключение стрелками, «Сегодня», свайп дат | `ScheduleView`, `groupSwipe.ts` | - | `SelectDate`, `onPrevious/Next`, horizontal drag | IMPLEMENTED | стрелки/кнопки видны; свайп не инструментально проверен |
 | Карточка пары: номер, время, предмет, ФИО, кабинет, подгруппа | `PairCard.svelte` | `/api/schedule` | `ZifraLessonCard`, DTO-маппер | IMPLEMENTED | demo-эмулятор, Preview; реальный API BLOCKED |
 | Состояния завершена/сейчас/следующая/будущая | `schedule.svelte.ts`, `PairCard` | - | `LessonState`, `timelineFor`, `ZifraLessonCard` | TESTED | unit-тесты границ времени; визуально Preview/эмулятор |
@@ -67,17 +67,18 @@
 
 | Функция | Исходный компонент | API | Android-реализация | Статус | Проверка |
 |---|---|---|---|---|---|
-| Полноэкранный просмотр PDF/изображений, zoom/pan/reset | viewer в Mini App, `documentViewer.svelte.ts` | `/api/eios/download` | `MaterialViewerDialog`: PdfRenderer/ BitmapFactory, pinch 1-5x, double tap, pan, page navigation, loading/error | IMPLEMENTED / PARTIAL QA | AVD: 2-страничный demo PDF из UI Gallery, страницы 1/2 -> 2/2; zoom не UI-тестирован; image path не проверен |
-| Скачивание/ShareSheet/внешнее приложение | `fileActions.ts`, viewer | `/api/eios/download`, `/course_file` | download MediaStore `Downloads/Zifra 42`, ShareSheet через FileProvider | PARTIAL | AVD: файл создан и найден; Share chooser не проверен; в external app не открывает; remote EIOS не подключён |
+| Полноэкранный просмотр PDF/изображений, zoom/pan/reset | viewer в Mini App, `documentViewer.svelte.ts` | `/api/eios/download` | `MaterialViewerDialog`: PdfRenderer/BitmapFactory, `detectTransformGestures` 1-5x, pan clamping, double tap вокруг точки касания, page nav | IMPLEMENTED / PARTIAL QA | AVD: 2-страничный demo PDF из UI Gallery, страницы 1/2 -> 2/2; zoom не UI-тестирован; image path не проверен |
+| Скачивание/ShareSheet/внешнее приложение | `fileActions.ts`, viewer | `/api/eios/download`, `/course_file` | download MediaStore `Downloads/Zifra 42`, ShareSheet и «Открыть в другом приложении» (`ACTION_VIEW`) через FileProvider | PARTIAL | AVD: файл создан и найден; chooser и `ACTION_VIEW` не автоматизированы; remote EIOS не подключён |
 | Onboarding 4 шага, прогресс, «Назад»/«Пропустить», выбор группы (demo), обзор, палитра | `OnboardingWizard`, `TourOverlay` | `/api/user/onboarding` | `OnboardingScreen` + DataStore `onboarding_completed`; повтор из профиля «Знакомство» | IMPLEMENTED / TESTED (demo) | AVD: шаги 1-4, выбор ПИ-241 и Сапфира, «Начать», «Пропустить», рестарт не показывает снова, повтор из профиля; тур-подсказок и выбора учебного дня нет |
 | Напоминание о выбранной паре за 5/10/15/30 минут | - | локально, WorkManager | `LessonReminderScheduler`, `LessonReminderWorker`, кнопка в detail sheet, запрос `POST_NOTIFICATIONS`, настройка в профиле `reminderLeadMinutes` | TESTED (demo) | AVD: в 09:50 поставлено на пару 09:55, notification shade показал «Скоро 2-я пара…»; AVD: выбор 15 минут меняет подпись и кнопку detail sheet, выключение скрывает напоминание; unit-тесты задержки |
 | Уведомления о выбранной паре: тумблер и системные настройки | `notificationPreferences` | локально | `notifyClasses` управляет напоминанием и отменяет WorkManager-тег; кнопка открывает системные настройки уведомлений | IMPLEMENTED | код/компиляция; UI-проверка на AVD после правки не выполнялась |
 | Уведомления об изменениях/дедлайнах | `notificationPreferences`, бот | серверные уведомления | только поля `notifyChanges`/`notifyDeadlines` в `UserSettings`; UI и доставки нет | TODO | - |
 | Повторяющиеся напоминания | - | локально | интервал настройки 5/10/15/30 работает, но напоминание ставится на одну пару | TODO | - |
-| Виджеты Glance | нет прямого переноса | - | нет | TODO | - |
+| Виджет главного экрана | нет прямого переноса | - | `ZifraScheduleWidgetProvider` (RemoteViews, `updatePeriodMillis=1800000`, `goAsync()`) | IMPLEMENTED | сборка/lint; размещение на launcher физического устройства не проверялось |
 | Экспорт `.ics` из листа календаря | `scheduleIcs.ts` | `/api/week.ics` (не используется) | `ScheduleIcs` + `shareScheduleIcs`, FileProvider `exports`, `ACTION_SEND text/calendar` | IMPLEMENTED / UNIT-TESTED | 3 unit-теста (UTC, skip cancelled, escaping); AVD-chooser и импорт в системный календарь не проверены; серверный `/api/week.ics` TODO |
-| Заметки к парам, избранное, глобальный поиск | `StudyPlan`, stores | - | нет | TODO | - |
-| Биометрия, deep links, shortcuts | нет прямого переноса | - | нет | TODO | - |
+| Заметки к парам | `StudyPlan`, stores | - | `LessonNotesStore` (отдельный DataStore `zifra_lesson_notes`), редактор в `LessonDetailSheet`, бейдж на карточке | IMPLEMENTED | компиляция/стресс-тест ключей; избранное и глобальный поиск TODO |
+| App shortcuts | нет прямого переноса | - | `res/xml/shortcuts.xml` (Сегодня, Неделя, Звонки, ЭИОС) + обработка `extra_target` | IMPLEMENTED | сборка/lint; биометрия TODO |
+| Обновление приложения (GitHub Releases + SHA-256) | нет прямого переноса | GitHub Releases API | `AppUpdater` + `UpdateBottomSheet` + `.github/workflows/release.yml` (потоковая 64 KB проверка SHA-256, `FileProvider`) | IMPLEMENTED / UNIT-TESTED | 5 unit-тестов `AppUpdaterTest`; первый реальный релиз/тег не публиковался |
 | Экспорт/импорт настроек | нет | - | нет | TODO | - |
 | Планшетный/адаптивный интерфейс | `DesktopSidebar.svelte` | - | `ZifraAdaptiveScaffold`: <600dp нижняя панель, >=600dp `ZifraNavigationRail`; brand в рельсе не дублируется в шапке | TESTED (layout) | Preview 900x720; AVD 1800x1200 @240dpi (1200dp): рельс, клик Профиль/Главная; двухпанельного контента и landscape-телефона нет |
 
@@ -99,9 +100,9 @@
 
 ## Доказательства
 
-- JVM unit-тестов: 18, failures 0 (4 test suite).
-- Реальный emulator smoke: debug APK установлен, три вкладки открываются,
-  сняты снимки dark Home, EIOS demo, Profile, debug Gallery.
-- Preview Android CLI: список 24 функций, один фактический PNG-рендер.
-- Реальные приватные данные и production не использовались. Физическое
-  устройство и TalkBack не проверялись.
+- JVM unit-тестов: 63, failures 0 (15 test suites, включая `AppUpdaterTest` и `StressAndLeakGuardTest`).
+- Instrumented тестов (`emulator-5582`): 12/12 PASS (2 `AppStressInstrumentedTest`, 2 Room DAO, 3 Onboarding UI, 5 Schedule UI; прогон до 5-строчной синхронизации демо-звонков в `PhoneScreenCanvas.kt`).
+- Live AVD стресс-тест (`emulator-5582`): `BG_LOG_LINES=0`, HOT relaunch `164ms`, `Activities: 1 -> 1`, `AppContexts: 5 -> 5`, `gfxinfo` jank `28.52%`, `99p 150ms`, `AndroidRuntime:E` и `Filament:E` пустые.
+- Реальный emulator smoke: debug APK установлен, проверены все 4 шага 3D-онбординга и реальный `BellsSheet`.
+- Preview Android CLI: 25 объявленных preview.
+- Реальные приватные данные и production не использовались. Физическое устройство и TalkBack не проверялись.

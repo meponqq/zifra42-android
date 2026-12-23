@@ -8,18 +8,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import kotlinx.coroutines.launch
 import ru.zifra42.app.AppContainer
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.data.DemoData
@@ -34,8 +36,10 @@ import ru.zifra42.app.feature.eios.EiosScreen
 import ru.zifra42.app.feature.gallery.UIGalleryScreen
 import ru.zifra42.app.feature.onboarding.OnboardingRoute
 import ru.zifra42.app.feature.profile.ProfileRoute as ProfileDestination
+import ru.zifra42.app.feature.schedule.GroupPickerSheet
 import ru.zifra42.app.feature.schedule.ScheduleRoute
 import ru.zifra42.app.feature.schedule.ScheduleViewModel
+import ru.zifra42.app.feature.schedule.ScheduleViewMode
 import ru.zifra42.app.ui.navigation.EiosRoute
 import ru.zifra42.app.ui.navigation.GalleryRoute
 import ru.zifra42.app.ui.navigation.HomeRoute
@@ -52,10 +56,15 @@ private val navigationItems = listOf(
  * Корневая композиция Zifra 42.
  *
  * Связывает настройки DataStore, Keystore-защищённую сессию, 3D-онбординг,
- * экран двойного входа (Telegram-бот / ЭИОС) и корневые вкладки Navigation 3.
+ * экран двойного входа (Telegram-бот / ЭИОС), заметки, ярлыки/виджет и
+ * сохранение позиции скролла между вкладками Navigation 3.
  */
 @Composable
-fun ZifraApp(container: AppContainer) {
+fun ZifraApp(
+    container: AppContainer,
+    launchTarget: String? = null,
+    onLaunchTargetConsumed: () -> Unit = {},
+) {
     val settings by container.settingsStore.settings.collectAsStateWithLifecycle(
         initialValue = UserSettings(demoMode = BuildConfig.DEBUG),
     )
@@ -87,6 +96,10 @@ fun ZifraApp(container: AppContainer) {
         val backStack = rememberNavBackStack(HomeRoute)
         val snackbarHostState = remember { SnackbarHostState() }
         val haptics = rememberZifraHaptics()
+        val scope = rememberCoroutineScope()
+        var openBellsFromShortcut by remember { mutableStateOf(false) }
+        var showProfileGroupPicker by rememberSaveable { mutableStateOf(false) }
+
         val scheduleViewModel: ScheduleViewModel = viewModel(
             factory = viewModelFactory {
                 initializer {
@@ -98,6 +111,37 @@ fun ZifraApp(container: AppContainer) {
                 }
             },
         )
+        val scheduleState by scheduleViewModel.state.collectAsStateWithLifecycle()
+
+        fun switchTab(target: androidx.navigation3.runtime.NavKey) {
+            if (target == backStack.lastOrNull()) return
+            haptics.tick()
+            // Move-to-top keeps visited root tabs inside SaveableStateHolder so scroll position stays intact.
+            backStack.remove(target)
+            backStack.add(target)
+        }
+
+        LaunchedEffect(launchTarget) {
+            val target = launchTarget ?: return@LaunchedEffect
+            when (target) {
+                "today" -> {
+                    scheduleViewModel.today()
+                    scheduleViewModel.setViewMode(ScheduleViewMode.DAY)
+                    switchTab(HomeRoute)
+                }
+                "week" -> {
+                    scheduleViewModel.setViewMode(ScheduleViewMode.WEEK)
+                    switchTab(HomeRoute)
+                }
+                "bells" -> {
+                    switchTab(HomeRoute)
+                    openBellsFromShortcut = true
+                }
+                "eios" -> switchTab(EiosRoute)
+            }
+            onLaunchTargetConsumed()
+        }
+
         val currentRoute = backStack.lastOrNull() ?: HomeRoute
         val currentKey = currentRoute.tabKey()
         val items = remember {
@@ -118,11 +162,7 @@ fun ZifraApp(container: AppContainer) {
                     "gallery" -> GalleryRoute
                     else -> HomeRoute
                 }
-                if (target != backStack.lastOrNull()) {
-                    haptics.tick()
-                    backStack.clear()
-                    backStack.add(target)
-                }
+                switchTab(target)
             },
             snackbarHostState = snackbarHostState,
         ) { innerPadding ->
@@ -143,6 +183,9 @@ fun ZifraApp(container: AppContainer) {
                             reminderLeadMinutes = settings.reminderLeadMinutes,
                             autoDayReminders = settings.autoDayReminders,
                             liveLessonNotification = settings.liveLessonNotification,
+                            lessonNotesStore = container.lessonNotesStore,
+                            initialOpenBells = openBellsFromShortcut,
+                            onOpenBellsConsumed = { openBellsFromShortcut = false },
                             onOpenAuth = { showAuth = true },
                         )
                     }
@@ -158,15 +201,36 @@ fun ZifraApp(container: AppContainer) {
                             settings = settings,
                             settingsStore = container.settingsStore,
                             session = session,
+                            appUpdater = container.appUpdater,
                             onOpenAuth = { showAuth = true },
                             onLogout = { container.authRepository.logout() },
                             onClearScheduleCache = { container.scheduleCache.clear() },
+                            onOpenGroupPicker = { showProfileGroupPicker = true },
                         )
                     }
                     if (BuildConfig.DEBUG) {
                         entry<GalleryRoute> { UIGalleryScreen() }
                     }
                 },
+            )
+        }
+
+        if (showProfileGroupPicker) {
+            GroupPickerSheet(
+                groups = scheduleState.groups.ifEmpty {
+                    if (BuildConfig.DEBUG && settings.demoMode) DemoData.groups else emptyList()
+                },
+                selectedGroup = settings.group,
+                selectedSubgroup = settings.subgroup,
+                onGroupSelected = { group ->
+                    scope.launch { container.settingsStore.selectGroup(group) }
+                    showProfileGroupPicker = false
+                },
+                onSubgroupSelected = { subgroup ->
+                    scope.launch { container.settingsStore.setSubgroup(subgroup) }
+                    showProfileGroupPicker = false
+                },
+                onDismiss = { showProfileGroupPicker = false },
             )
         }
     }

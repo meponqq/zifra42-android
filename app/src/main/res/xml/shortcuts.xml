@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shortcut_today"
+        android:shortcutShortLabel="@string/shortcut_today">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="ru.zifra42.app.MainActivity"
+            android:targetPackage="ru.zifra42.app">
+            <extra android:name="extra_target" android:value="today" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shortcut_week"
+        android:shortcutShortLabel="@string/shortcut_week">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="ru.zifra42.app.MainActivity"
+            android:targetPackage="ru.zifra42.app">
+            <extra android:name="extra_target" android:value="week" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shortcut_bells"
+        android:shortcutShortLabel="@string/shortcut_bells">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="ru.zifra42.app.MainActivity"
+            android:targetPackage="ru.zifra42.app">
+            <extra android:name="extra_target" android:value="bells" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shortcut_eios"
+        android:shortcutShortLabel="@string/shortcut_eios">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="ru.zifra42.app.MainActivity"
+            android:targetPackage="ru.zifra42.app">
+            <extra android:name="extra_target" android:value="eios" />
+        </intent>
+    </shortcut>
+</shortcuts>

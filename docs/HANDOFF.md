@@ -25,6 +25,33 @@ Debug UI Gallery открывает встроенный 2-страничный 
 страницы 1/2 -> 2/2 и скачивание в `Downloads/Zifra 42`; zoom, Share и
 image-путь не UI-тестированы. Реальные EIOS-вложения и remote URL не подключены.
 
+**Дополнение, раунд 16.** Переработана шторка шага 2 на 3D-экране
+(`PhoneScreenCanvas.kt`): убран перекрывающий блок 3 пар, полная 6-дневная
+лента открыта над цельной шторкой звонков/деталей (синхронной с `CollegeTime`:
+`15:10-16:25`, `16:35-17:50`, `breakAfter=40`, `09:55 - 16:25`), добавлены
+векторные иконки, глубокий OLED-контраст Filament (`baseColorFactor(0)`,
+`emissiveFactor(1.18)`), async preload `cockpit.glb` на `Dispatchers.IO` и
+`pause()`/`resume()`. Выполнена фоновая оптимизация (`repeatOnLifecycle` для
+1s-таймера, минутного тикера и прогресс-бара, перечитывание
+`ANIMATOR_DURATION_SCALE`/`isPowerSaveMode` на `ON_RESUME`). Добавлены: живой
+`BellsSheet` с 4-нотным звонком `AudioTrack`, личные заметки
+(`LessonNotesStore`), `HorizontalPager`-календарь, `MaterialViewer` с
+`detectTransformGestures` и `ACTION_VIEW`, shimmer на `ZifraSkeleton`, выбор
+группы из профиля, сохранение прокрутки вкладок, Home Screen AppWidget
+(`ZifraScheduleWidgetProvider`), 4 app shortcuts, `profileinstaller:1.4.1`,
+opt-in `-PreleaseAbiSplits=true`, `AppUpdater` (GitHub Releases + потоковая
+проверка SHA-256) и `.github/workflows/release.yml`. Итог: **63 JVM-теста**
+(15 suites), **12 instrumented-тестов** (прогон до 5-строчной синхронизации
+демо-звонков в `PhoneScreenCanvas.kt`), lint `0 errors / 9 warnings / 2 hints`,
+APK `51 646 167` байт, SHA-256
+`f8ef116cd87fa27e843b868af6ae65db4aeffe1cb51c62b688cd56b828d92bdc`.
+Live AVD стресс-тест (`emulator-5582`): `BG_LOG_LINES=0` за 5 с в фоне,
+HOT relaunch `164ms`, `Activities: 1 -> 1`, `AppContexts: 5 -> 5`,
+`Native Heap 17312 -> 21148 KB`, `TOTAL PSS 137751 -> 152512 KB`,
+`gfxinfo` (589 кадров): jank `28.52%`, `50p 36ms`, `90p 65ms`, `95p 85ms`,
+`99p 150ms`; `AndroidRuntime:E` и `Filament:E` пустые. Все 3 предыдущих CI
+прогона (`51257781905`, `51259336631`, `51262970908`) завершились `success`.
+
 **Дополнение, раунд 15.** Завершены story-онбординг, нативная физика касаний
 (`ZifraHaptics`, `PhoneRaycast`, `DeviceTiltSensor` с `ON_PAUSE`/`ON_RESUME`)
 и оптимизация анимаций под все классы Android-устройств по `docs/UI_REFERENCES.md`

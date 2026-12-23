@@ -76,4 +76,17 @@ class PhoneRaycastTest {
         assertEquals(PhoneScreenAction.JumpToStep(2), resolveScreenAction(0, 0.5f, v, 0, false))
         assertEquals(PhoneScreenAction.JumpToStep(3), resolveScreenAction(2, 0.8f, v, 0, false))
     }
+
+    @Test
+    fun step1SingleSheetHitZonesMatchBellsAndDetail() {
+        val dimTopV = 120f / PhoneScreenCanvas.LOGICAL_H
+        assertEquals(PhoneScreenAction.ToggleBells, resolveScreenAction(1, 0.5f, dimTopV, 0, true))
+        val closeX = 356f / PhoneScreenCanvas.LOGICAL_W
+        val closeV = 248f / PhoneScreenCanvas.LOGICAL_H
+        assertEquals(PhoneScreenAction.ToggleBells, resolveScreenAction(1, closeX, closeV, 0, true))
+        val ctaV = 684f / PhoneScreenCanvas.LOGICAL_H
+        assertEquals(PhoneScreenAction.ToggleBells, resolveScreenAction(1, 0.5f, ctaV, 0, false))
+        val bellRowV = 360f / PhoneScreenCanvas.LOGICAL_H
+        assertEquals(PhoneScreenAction.SelectPair(0), resolveScreenAction(1, 0.5f, bellRowV, 0, true))
+    }
 }

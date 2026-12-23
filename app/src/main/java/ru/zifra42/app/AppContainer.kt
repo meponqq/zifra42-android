@@ -11,10 +11,12 @@ import ru.zifra42.app.core.auth.AuthRepository
 import ru.zifra42.app.core.data.DemoScheduleRepository
 import ru.zifra42.app.core.data.RemoteScheduleRepository
 import ru.zifra42.app.core.data.RoomScheduleCache
+import ru.zifra42.app.core.datastore.LessonNotesStore
 import ru.zifra42.app.core.datastore.SettingsStore
 import ru.zifra42.app.core.network.ZifraApi
 import ru.zifra42.app.core.security.DataStoreSessionPersistence
 import ru.zifra42.app.core.security.SecureSessionStore
+import ru.zifra42.app.core.update.AppUpdater
 import java.util.concurrent.TimeUnit
 
 /**
@@ -63,6 +65,8 @@ class AppContainer(context: Context) {
         .create(ZifraApi::class.java)
 
     val scheduleCache = RoomScheduleCache(appContext)
+    val lessonNotesStore = LessonNotesStore(appContext)
+    val appUpdater = AppUpdater(appContext, httpClient, json)
 
     private val sessionStore = SecureSessionStore(
         persistence = DataStoreSessionPersistence(appContext),

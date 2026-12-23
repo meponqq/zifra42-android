@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zifra 42</string>
+    <string name="widget_schedule_name">Расписание Zifra 42</string>
+    <string name="shortcut_today">Сегодня</string>
+    <string name="shortcut_week">Неделя</string>
+    <string name="shortcut_bells">Звонки</string>
+    <string name="shortcut_eios">ЭИОС</string>
 </resources>
 

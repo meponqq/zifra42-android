@@ -3,6 +3,7 @@ package ru.zifra42.app.feature.schedule
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -87,16 +88,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,6 +113,8 @@ import kotlinx.coroutines.launch
 import ru.zifra42.app.core.data.LoadFailureKind
 import ru.zifra42.app.core.data.userMessage
 import ru.zifra42.app.core.calendar.ScheduleIcs
+import ru.zifra42.app.core.datastore.LessonNotesStore
+import ru.zifra42.app.core.datastore.lessonNoteKey
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBrandLogo
@@ -173,13 +177,25 @@ fun ScheduleRoute(
     reminderLeadMinutes: Int = 10,
     autoDayReminders: Boolean = false,
     liveLessonNotification: Boolean = false,
+    lessonNotesStore: LessonNotesStore? = null,
+    initialOpenBells: Boolean = false,
+    onOpenBellsConsumed: () -> Unit = {},
     onOpenAuth: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val notesByKey by remember(lessonNotesStore) {
+        lessonNotesStore?.notes ?: kotlinx.coroutines.flow.flowOf(emptyMap())
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<ScheduleSheet?>(null) }
+    LaunchedEffect(initialOpenBells) {
+        if (initialOpenBells) {
+            sheet = ScheduleSheet.BELLS
+            onOpenBellsConsumed()
+        }
+    }
     var selectedLessonKey by remember { mutableStateOf<String?>(null) }
     var selectedLessonDate by remember { mutableStateOf<LocalDate?>(null) }
     val reminderScheduler = remember(context) { LessonReminderScheduler(context) }
@@ -292,7 +308,7 @@ fun ScheduleRoute(
         }
     }
 
-    ScheduleScreenContent(state = state, callbacks = callbacks, modifier = modifier)
+    ScheduleScreenContent(state = state, callbacks = callbacks, modifier = modifier, notesByKey = notesByKey)
 
     when (sheet) {
         ScheduleSheet.BELLS -> BellsSheet(
@@ -359,7 +375,7 @@ fun ScheduleRoute(
                     shareText(context, lessonShareText(selectedLesson), "Поделиться занятием")
                 },
                 onCopyRoom = {
-                    clipboard.setText(AnnotatedString(selectedLesson.room))
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("room", selectedLesson.room))
                     scope.launch {
                         snackbarHostState.showSnackbar("Кабинет скопирован: ${selectedLesson.room}")
                     }
@@ -382,6 +398,19 @@ fun ScheduleRoute(
                     null
                 },
                 reminderLeadMinutes = reminderLeadMinutes,
+                note = notesByKey[lessonNoteKey(reminderDate, selectedLesson.pairNumber, selectedLesson.discipline)].orEmpty(),
+                onSaveNote = if (lessonNotesStore != null) {
+                    { text ->
+                        scope.launch {
+                            lessonNotesStore.setNote(
+                                lessonNoteKey(reminderDate, selectedLesson.pairNumber, selectedLesson.discipline),
+                                text,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
                 onDismiss = { sheet = null },
             )
         }
@@ -401,6 +430,7 @@ fun ScheduleScreenContent(
     modifier: Modifier = Modifier,
     nowMinutesOverride: Int? = null,
     density: CardDensity = CardDensity.COMFORTABLE,
+    notesByKey: Map<String, String> = emptyMap(),
 ) {
     val colors = LocalZifraColors.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
@@ -552,6 +582,7 @@ fun ScheduleScreenContent(
                             today = if (nowMinutesOverride != null) state.selectedDate else CollegeTime.now().toLocalDate(),
                             nowMinutes = nowMinutes,
                             density = density,
+                            notesByKey = notesByKey,
                             callbacks = callbacks,
                         )
                     } else {
@@ -609,17 +640,21 @@ private fun SwipeDayPeekIndicator(
 @Composable
 private fun rememberCollegeMinute(enabled: Boolean): State<Int> {
     val inspection = LocalInspectionMode.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     return produceState(
         initialValue = currentCollegeMinute(),
         key1 = enabled,
         key2 = inspection,
+        key3 = lifecycleOwner,
     ) {
         if (!enabled || inspection) return@produceState
-        while (true) {
-            val now = CollegeTime.now()
-            val millisIntoMinute = now.second * 1000L + now.nano / 1_000_000L
-            delay((60_000L - millisIntoMinute).coerceAtLeast(500L))
-            value = currentCollegeMinute()
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = currentCollegeMinute()
+                val now = CollegeTime.now()
+                val millisIntoMinute = now.second * 1000L + now.nano / 1_000_000L
+                delay((60_000L - millisIntoMinute).coerceAtLeast(500L))
+            }
         }
     }
 }
@@ -952,6 +987,7 @@ private fun LazyListScope.dayContent(
     state: ScheduleUiState,
     nowMinutes: Int,
     density: CardDensity,
+    notesByKey: Map<String, String>,
     callbacks: ScheduleCallbacks,
 ) {
     val day = state.day
@@ -1054,6 +1090,8 @@ private fun LazyListScope.dayContent(
                     nowMinutes = targetMinute,
                     density = density,
                     embedded = true,
+                    date = targetDay.date,
+                    notesByKey = notesByKey,
                     onLessonClick = { callbacks.onLessonClick(it, targetDay.date) },
                 )
                 if (fold) {
@@ -1069,6 +1107,8 @@ private fun LazyListScope.dayContent(
                                 nowMinutes = targetMinute,
                                 density = density,
                                 embedded = true,
+                                date = targetDay.date,
+                                notesByKey = notesByKey,
                                 onLessonClick = { callbacks.onLessonClick(it, targetDay.date) },
                             )
                         }

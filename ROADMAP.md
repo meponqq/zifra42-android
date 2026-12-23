@@ -5,6 +5,18 @@
 скриншотом или Preview. Реальное подключение к серверу не считается
 выполненным, пока для него нет auth и подтверждённого ответа API.
 
+- [x] Раунд 16: цельная шторка звонков/деталей в 3D-телефоне (без перекрытия
+  ленты из 6 дней, OLED-контраст Filament, синхронные с `CollegeTime` звонки
+  `15:10-16:25` / `16:35-17:50`, async `cockpit.glb` и `pause()`/`resume()`),
+  `repeatOnLifecycle` для фоновой тишины, живой `BellsSheet` с 4-нотным
+  звонком `AudioTrack`, заметки `LessonNotesStore`, `HorizontalPager`-календарь,
+  `MaterialViewer` (`detectTransformGestures` + `ACTION_VIEW`), shimmer на
+  `ZifraSkeleton`, выбор группы из профиля, сохранение прокрутки вкладок,
+  Home Screen AppWidget, 4 app shortcuts, `profileinstaller:1.4.1`,
+  `-PreleaseAbiSplits=true`, `AppUpdater` (GitHub Releases + SHA-256) и
+  `.github/workflows/release.yml`. 63 JVM-теста (15 suites), 12 instrumented-
+  тестов, live AVD стресс-тест (`BG_LOG_LINES=0`, `Activities: 1 -> 1`,
+  `99p 150ms`), lint 0 errors / 9 warnings / 2 hints.
 - [x] Раунд 15: Story-онбординг с синхронным 1:1 Filament 3D-экраном,
   `ZifraHaptics`, `PhoneRaycast` (прямые тапы по 3D-экрану + glass ripple +
   360° обзор двойным тапом), `DeviceTiltSensor` с `ON_PAUSE`/`ON_RESUME`,

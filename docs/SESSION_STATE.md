@@ -1,5 +1,94 @@
 # Состояние сессии
 
+## 23.12.2026. Раунд 16: Цельная 3D-шторка, энергоэффективность, виджет, заметки и SHA-256 апдейтер
+
+**OBSERVED.** Выполнены переработка 3D-экрана шага 2, фоновая оптимизация без
+утечек, новые нативные функции и контур обновлений через GitHub Releases:
+
+- **3D-онбординг и Filament (`PhoneScreenCanvas.kt`, `InteractivePhoneStage.kt`,
+  `PhoneRaycast.kt`, `PhoneRaycastTest.kt`):**
+  - На шаге 2 удалён плавающий блок выбора 3 пар (`y=152..338`), перекрывавший
+    календарную ленту; возвращена полная 6-дневная лента (`Пн 21`..`Сб 26`) над
+    единой шторкой звонков/деталей без зазора с «Каб. 312».
+  - В `PhoneScreenCanvas.kt` добавлены векторные иконки (`iconClose`,
+    `iconDoor`, `iconLaptop`, `iconSun`, `iconMoon`, `iconBolt`, `iconPencil`,
+    `iconCap`, `iconChat`), обновлены 4 вкладки ЭИОС и переключатель режима
+    темы; демо-звонки синхронизированы с `CollegeTime` из `Schedule.kt`
+    (`15:10-16:25`, `16:35-17:50`, `breakAfter = 40`, диапазон `09:55 - 16:25`).
+  - Глубокий OLED-контраст Filament (`baseColorFactor(0f,0f,0f,1f)` +
+    `emissiveFactor(1.18f,1.18f,1.18f)`), async preload `cockpit.glb` на
+    `Dispatchers.IO` через `produceState`, `pause()`/`resume()` в
+    `FilamentCockpitRenderer` по `LocalLifecycleOwner`.
+- **Энергоэффективность и нулевые утечки:** `repeatOnLifecycle` для
+  1s-таймера в `OnboardingScreen` (`RESUMED`), минутного тикера в
+  `ScheduleScreen` и прогресс-бара в `ScheduleCards` (`STARTED`);
+  `ZifraMotionPolicy` перечитывает `ANIMATOR_DURATION_SCALE` и
+  `isPowerSaveMode` на `ON_RESUME`.
+- **Нативные функции и UX:**
+  - `ScheduleSheets.kt`: живой статус и часы справа в `BellsSheet`, кнопка
+    «Послушать звонок» (4-нотный синтез `AudioTrack` `MODE_STATIC` с
+    `stop()`/`release()` в `finally` и `DisposableEffect`), редактор «Личная
+    заметка» в `LessonDetailSheet` через `LessonNotesStore.kt` (DataStore
+    `"zifra_lesson_notes"`).
+  - `ZifraCalendar.kt`: `HorizontalPager` на 240 месяцев с синхронизацией
+    стрелок `<`/`>` и haptic.
+  - `MaterialViewer.kt`: `detectTransformGestures` + pan clamping +
+    double-tap zoom вокруг точки касания + «Открыть в другом приложении»
+    (`ACTION_VIEW` через `FileProvider`).
+  - `ZifraComponents.kt`: compositor-only shimmer pulse на `ZifraSkeleton`
+    (выключен на `LOW_POWER`).
+  - `ProfileScreen.kt` + `ZifraApp.kt`: пункт «Группа и подгруппа»,
+    сохранение прокрутки/состояния вкладок (`backStack.remove`/`add`), замена
+    deprecated `LocalClipboardManager` на системный `ClipboardManager`.
+  - Home Screen AppWidget (`ZifraScheduleWidgetProvider.kt`,
+    `widget_schedule.xml`, `widget_bg_graphite.xml`, `widget_schedule_info.xml`,
+    `updatePeriodMillis=1800000`, `goAsync()`), 4 app shortcuts
+    (`res/xml/shortcuts.xml`), `androidx.profileinstaller:1.4.1`, opt-in
+    `-PreleaseAbiSplits=true`.
+- **Автообновление и релизный workflow (`AppUpdater.kt`, `AppUpdaterTest.kt`,
+  `UpdateBottomSheet`, `.github/workflows/release.yml`):** проверка GitHub
+  Releases, обязательная потоковая 64 KB проверка SHA-256 с немедленным
+  удалением несовпадающих APK, установка через `FileProvider`
+  (`REQUEST_INSTALL_PACKAGES`, `cache-path name="updates"`), release notes в
+  формате кратких групп коммитов. Теги и релизы на GitHub пока не публиковались.
+- **Стресс-тесты:** добавлены `StressAndLeakGuardTest.kt` (JVM) и
+  `AppStressInstrumentedTest.kt` (instrumented).
+
+Проверки:
+- `task-914` (`assembleDebug :app:testDebugUnitTest :app:lintDebug :app:connectedDebugAndroidTest`
+  на `emulator-5582`): `BUILD SUCCESSFUL in 1m 54s`; **63/63 JVM-теста**
+  (`15` suites, `0` fail, `0` err); **12/12 instrumented-тестов**
+  (2 `AppStressInstrumentedTest`, 2 `RoomScheduleCacheTest`,
+  3 `OnboardingScreenUiTest`, 5 `ScheduleScreenUiTest`); lint
+  `0 errors, 9 warnings, 2 hints`; APK до синхронизации 5 строк демо-звонков:
+  `51 452 251` байт, SHA-256
+  `5ccc29c20f81b98d6a50215457914a6cddee1f668c72b38f035a717629aa6eb5`.
+- Live AVD стресс-тест (`task-955`, `emulator-5582`): `BG_LOG_LINES=0` за 5 с
+  в фоне, HOT relaunch `164ms`, `Activities: 1 -> 1`, `AppContexts: 5 -> 5`,
+  `Views: 19 -> 26`, `ViewRootImpl: 2 -> 3`; `Native Heap 17312 -> 21148 KB`,
+  `Dalvik Heap 7888 -> 9708 KB`, `TOTAL PSS 137751 -> 152512 KB`;
+  `gfxinfo` (589 кадров, debug SwiftShader): jank `28.52%` (`168/589`, было
+  `39.61%`), `50p 36ms`, `90p 65ms`, `95p 85ms` (было `101ms`), `99p 150ms`
+  (было `300ms`); `logcat AndroidRuntime:E Filament:E`: `ERR_LOG_LINES=0`.
+- `task-967` (после 5-строчной синхронизации демо-звонков в
+  `PhoneScreenCanvas.kt`): `assembleDebug :app:testDebugUnitTest :app:lintDebug`
+  -> `BUILD SUCCESSFUL in 1m 14s`; **63/63 JVM-теста** (`15` suites), lint
+  `0 errors, 9 warnings, 2 hints` (новые 4 warning безвредны:
+  `targetCellWidth`/`targetCellHeight` API 31+ и 2 `HardcodedText` в
+  `widget_schedule.xml`); финальный APK **`51 646 167` байт**, SHA-256
+  **`f8ef116cd87fa27e843b868af6ae65db4aeffe1cb51c62b688cd56b828d92bdc`**.
+  Скриншот `docs/screenshots/onboarding-group.png` переснят и визуально
+  подтверждён (`4 пары 09:55 - 16:25`, `5-я пара 15:10 - 16:25`,
+  `6-я пара 16:35 - 17:50`).
+- Все 3 предыдущих GitHub Actions run (`51257781905` / `1fc0ccf`,
+  `51259336631` / `1d26cb3`, `51262970908` / `3173429`) завершились `success`.
+
+**UNKNOWN.** `connectedDebugAndroidTest` (12/12) запускался непосредственно до
+5-строчной правки демо-строк в `PhoneScreenCanvas.kt`. Реальная работа
+аппаратного GPU/батареи/R8 на физическом устройстве, публикация первого
+подписанного GitHub Release и серверные `/api/app-auth/*` остаются не
+проверенными.
+
 ## 23.12.2026. Раунд 15: Story-онбординг, raycast/haptics и оптимизация анимаций
 
 **OBSERVED.** Выполнена оптимизация анимаций и 3D-пайплайна для любых

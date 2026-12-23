@@ -48,6 +48,9 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -92,6 +95,7 @@ fun ZifraLessonCard(
     trailing: (@Composable () -> Unit)? = null,
     liveProgress: Boolean = true,
     embedded: Boolean = false,
+    note: String? = null,
 ) {
     val colors = LocalZifraColors.current
     val isCurrent = timeline.state == LessonState.CURRENT
@@ -195,7 +199,7 @@ fun ZifraLessonCard(
                         )
                     }
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        LessonBody(lesson, timeline.state, Modifier.weight(1f))
+                        LessonBody(lesson, timeline.state, Modifier.weight(1f), note = note)
                         trailing?.let {
                             Spacer(Modifier.width(ZifraSpacing.xs))
                             it()
@@ -251,7 +255,7 @@ fun ZifraLessonCard(
                             )
                         }
                     }
-                    LessonBody(lesson, timeline.state, Modifier.weight(1f))
+                    LessonBody(lesson, timeline.state, Modifier.weight(1f), note = note)
                     trailing?.let {
                         Spacer(Modifier.width(ZifraSpacing.xs))
                         it()
@@ -353,6 +357,7 @@ private fun LessonBody(
     lesson: Lesson,
     state: LessonState,
     modifier: Modifier = Modifier,
+    note: String? = null,
 ) {
     val colors = LocalZifraColors.current
     Column(
@@ -396,6 +401,25 @@ private fun LessonBody(
             )
         }
         if (lesson.subgroup > 0) LessonMetaChip("${lesson.subgroup}-я подгруппа")
+        if (!note.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .clip(ZifraShapes.tiny)
+                    .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(ZifraIcons.Task, contentDescription = null, tint = colors.scheduleAccent, modifier = Modifier.size(12.dp))
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.scheduleAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (lesson.isSubstitution) {
             val old = listOfNotNull(lesson.originalDiscipline, lesson.originalTeacher).joinToString(" · ")
             if (old.isNotBlank()) {
@@ -531,11 +555,14 @@ private fun LessonProgressBar(
     val progress = remember(lesson.key) {
         mutableFloatStateOf(if (live) currentProgress(lesson.startMinutes, lesson.endMinutes) else staticProgress)
     }
+    val lifecycleOwner = LocalLifecycleOwner.current
     if (live && !LocalInspectionMode.current) {
-        LaunchedEffect(lesson.key, lesson.startMinutes, lesson.endMinutes, tickMs) {
-            while (true) {
-                progress.floatValue = currentProgress(lesson.startMinutes, lesson.endMinutes)
-                delay(tickMs)
+        LaunchedEffect(lesson.key, lesson.startMinutes, lesson.endMinutes, tickMs, lifecycleOwner) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    progress.floatValue = currentProgress(lesson.startMinutes, lesson.endMinutes)
+                    delay(tickMs)
+                }
             }
         }
     }

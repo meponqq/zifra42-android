@@ -3,7 +3,6 @@ package ru.zifra42.app.core.designsystem
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,18 +10,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,19 +32,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.formatDayMonth
 import java.time.LocalDate
 import java.time.YearMonth
 
+private const val MONTH_PAGER_COUNT = 240
+private const val MONTH_PAGER_CENTER = MONTH_PAGER_COUNT / 2
+private val weekdayLabels = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+
 /**
- * Полноценный месячный календарь Zifra. Сетка начинается с понедельника,
- * сегодняшняя дата обведена, выбранная залита акцентом. Учитываются только
- * гражданские даты, без времени и часовых поясов.
+ * Полноценный месячный календарь Zifra с нативным свайпом месяцев через [HorizontalPager].
+ * Сетка начинается с понедельника, сегодняшняя дата обведена, выбранная залита акцентом.
  */
 @Composable
 fun ZifraCalendar(
@@ -53,12 +57,32 @@ fun ZifraCalendar(
     today: LocalDate = CollegeTime.now().toLocalDate(),
 ) {
     val colors = LocalZifraColors.current
-    var month by remember(selectedDate) { mutableStateOf(YearMonth.from(selectedDate)) }
-    val firstDay = month.atDay(1)
-    val leading = firstDay.dayOfWeek.value - 1
-    val daysInMonth = month.lengthOfMonth()
-    val cells = ((leading + daysInMonth + 6) / 7) * 7
-    val weekdayLabels = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val haptics = rememberZifraHaptics()
+    val scope = rememberCoroutineScope()
+    val anchorMonth = remember(selectedDate) { YearMonth.from(selectedDate) }
+    val pagerState = rememberPagerState(initialPage = MONTH_PAGER_CENTER, pageCount = { MONTH_PAGER_COUNT })
+    val displayedMonth = anchorMonth.plusMonths((pagerState.currentPage - MONTH_PAGER_CENTER).toLong())
+
+    LaunchedEffect(anchorMonth) {
+        pagerState.scrollToPage(MONTH_PAGER_CENTER)
+    }
+
+    var lastHapticPage by remember { mutableIntStateOf(MONTH_PAGER_CENTER) }
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != lastHapticPage) {
+            lastHapticPage = pagerState.settledPage
+            haptics.tick()
+        }
+    }
+
+    fun shiftMonth(delta: Int) {
+        val target = (pagerState.currentPage + delta).coerceIn(0, MONTH_PAGER_COUNT - 1)
+        scope.launch {
+            if (animationsEnabled) pagerState.animateScrollToPage(target)
+            else pagerState.scrollToPage(target)
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
         Row(
@@ -68,10 +92,10 @@ fun ZifraCalendar(
             ZifraIconButton(
                 icon = ZifraIcons.ChevronLeft,
                 contentDescription = "Предыдущий месяц",
-                onClick = { month = month.minusMonths(1) },
+                onClick = { shiftMonth(-1) },
             )
             Text(
-                text = monthNominativeTitle(month),
+                text = monthNominativeTitle(displayedMonth),
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.textPrimary,
@@ -80,7 +104,7 @@ fun ZifraCalendar(
             ZifraIconButton(
                 icon = ZifraIcons.ChevronRight,
                 contentDescription = "Следующий месяц",
-                onClick = { month = month.plusMonths(1) },
+                onClick = { shiftMonth(1) },
             )
         }
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -94,20 +118,31 @@ fun ZifraCalendar(
                 )
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            repeat(cells / 7) { row ->
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    repeat(7) { column ->
-                        val index = row * 7 + column
-                        val day = index - leading + 1
-                        val date = if (day in 1..daysInMonth) month.atDay(day) else null
-                        CalendarCell(
-                            date = date,
-                            selected = date == selectedDate,
-                            today = date == today,
-                            onClick = { if (date != null) onDateSelected(date) },
-                            modifier = Modifier.weight(1f),
-                        )
+        HorizontalPager(
+            state = pagerState,
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.fillMaxWidth(),
+        ) { page ->
+            val month = anchorMonth.plusMonths((page - MONTH_PAGER_CENTER).toLong())
+            val firstDay = month.atDay(1)
+            val leading = firstDay.dayOfWeek.value - 1
+            val daysInMonth = month.lengthOfMonth()
+            val rows = (leading + daysInMonth + 6) / 7
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(rows) { row ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        repeat(7) { column ->
+                            val index = row * 7 + column
+                            val day = index - leading + 1
+                            val date = if (day in 1..daysInMonth) month.atDay(day) else null
+                            CalendarCell(
+                                date = date,
+                                selected = date == selectedDate,
+                                today = date == today,
+                                onClick = { if (date != null) onDateSelected(date) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }

@@ -53,6 +53,19 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+
+    // Opt-in release ABI splits (-PreleaseAbiSplits=true) produce compact ~14-18 MB
+    // arm64-v8a APKs while keeping debug universal for x86_64 emulators.
+    if (project.findProperty("releaseAbiSplits") == "true") {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a")
+                isUniversalApk = true
+            }
+        }
+    }
 }
 
 dependencies {
@@ -92,6 +105,7 @@ dependencies {
     implementation(libs.filament.android)
     implementation(libs.filament.gltfio)
     implementation(libs.filament.utils)
+    implementation(libs.androidx.profileinstaller)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

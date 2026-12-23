@@ -21,8 +21,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,9 +56,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -191,6 +192,12 @@ fun MaterialViewerScreen(
                 )
             }
             ZifraIconButton(
+                icon = ZifraIcons.Link,
+                contentDescription = "Открыть в другом приложении",
+                onClick = { openMaterialExternally(context, source) },
+                tint = colors.textSecondary,
+            )
+            ZifraIconButton(
                 icon = ZifraIcons.Download,
                 contentDescription = "Скачать материал",
                 onClick = {
@@ -296,42 +303,72 @@ private fun ZoomablePage(
     val scale = remember(page) { Animatable(1f) }
     val offsetX = remember(page) { Animatable(0f) }
     val offsetY = remember(page) { Animatable(0f) }
-    val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
-        val next = (scale.value * zoomChange).coerceIn(1f, 5f)
-        scope.launch {
-            scale.snapTo(next)
-            if (next <= 1f) {
-                offsetX.snapTo(0f)
-                offsetY.snapTo(0f)
-            } else {
-                offsetX.snapTo(offsetX.value + panChange.x)
-                offsetY.snapTo(offsetY.value + panChange.y)
-            }
-        }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampOffset(rawX: Float, rawY: Float, targetScale: Float): Pair<Float, Float> {
+        if (targetScale <= 1f) return 0f to 0f
+        val maxX = (viewportSize.width * (targetScale - 1f)) / 2f
+        val maxY = (viewportSize.height * (targetScale - 1f)) / 2f
+        return rawX.coerceIn(-maxX, maxX) to rawY.coerceIn(-maxY, maxY)
     }
+
     Box(
         modifier = modifier
             .clipToBounds()
+            .onSizeChanged { viewportSize = it }
             .pointerInput(page, animationsEnabled) {
                 detectTapGestures(
-                    onDoubleTap = {
-                        val targetScale = if (scale.value > 1f) 1f else 2.5f
+                    onDoubleTap = { tapOffset ->
+                        val prevScale = scale.value
+                        val targetScale = if (prevScale > 1.05f) 1f else 2.5f
+                        val (tx, ty) = if (targetScale <= 1f) {
+                            0f to 0f
+                        } else {
+                            val cx = viewportSize.width / 2f
+                            val cy = viewportSize.height / 2f
+                            val ratio = targetScale / prevScale
+                            clampOffset(
+                                (offsetX.value + (cx - tapOffset.x)) * ratio - (cx - tapOffset.x),
+                                (offsetY.value + (cy - tapOffset.y)) * ratio - (cy - tapOffset.y),
+                                targetScale,
+                            )
+                        }
                         scope.launch {
                             if (animationsEnabled) {
                                 val spec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
                                 launch { scale.animateTo(targetScale, spec) }
-                                launch { offsetX.animateTo(0f, spec) }
-                                launch { offsetY.animateTo(0f, spec) }
+                                launch { offsetX.animateTo(tx, spec) }
+                                launch { offsetY.animateTo(ty, spec) }
                             } else {
                                 scale.snapTo(targetScale)
-                                offsetX.snapTo(0f)
-                                offsetY.snapTo(0f)
+                                offsetX.snapTo(tx)
+                                offsetY.snapTo(ty)
                             }
                         }
                     },
                 )
             }
-            .transformable(transformableState),
+            .pointerInput(page) {
+                detectTransformGestures { centroid, pan, zoom, _ ->
+                    val prevScale = scale.value
+                    val nextScale = (prevScale * zoom).coerceIn(1f, 5f)
+                    val ratio = nextScale / prevScale
+                    val cx = viewportSize.width / 2f
+                    val cy = viewportSize.height / 2f
+                    val rawX = (offsetX.value + pan.x + (cx - centroid.x) * (1f - 1f / ratio)) * ratio
+                    val rawY = (offsetY.value + pan.y + (cy - centroid.y) * (1f - 1f / ratio)) * ratio
+                    val (clampedX, clampedY) = if (nextScale <= 1.01f) {
+                        0f to 0f
+                    } else {
+                        clampOffset(rawX, rawY, nextScale)
+                    }
+                    scope.launch {
+                        scale.snapTo(nextScale)
+                        offsetX.snapTo(clampedX)
+                        offsetY.snapTo(clampedY)
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Image(
@@ -437,20 +474,40 @@ private fun loadImagePage(context: Context, source: MaterialSource): ImageBitmap
     return bitmap.asImageBitmap()
 }
 
+private fun resolveMaterialUriAndMime(context: Context, source: MaterialSource): Pair<Uri, String> {
+    val uri = when (source) {
+        is MaterialSource.Asset -> FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            materialAssetFile(context, source),
+        )
+        is MaterialSource.LocalUri -> source.uri
+    }
+    val mime = source.mimeType ?: when {
+        source.displayName.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
+        else -> "image/*"
+    }
+    return uri to mime
+}
+
+private fun openMaterialExternally(context: Context, source: MaterialSource) {
+    try {
+        val (uri, mime) = resolveMaterialUriAndMime(context, source)
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(viewIntent, "Открыть в приложении"))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "Нет приложения для этого типа файла", Toast.LENGTH_SHORT).show()
+    } catch (_: IllegalArgumentException) {
+        Toast.makeText(context, "Не удалось подготовить файл", Toast.LENGTH_SHORT).show()
+    }
+}
+
 private fun shareMaterial(context: Context, source: MaterialSource) {
     try {
-        val uri = when (source) {
-            is MaterialSource.Asset -> FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                materialAssetFile(context, source),
-            )
-            is MaterialSource.LocalUri -> source.uri
-        }
-        val mime = source.mimeType ?: when {
-            source.displayName.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
-            else -> "image/*"
-        }
+        val (uri, mime) = resolveMaterialUriAndMime(context, source)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
