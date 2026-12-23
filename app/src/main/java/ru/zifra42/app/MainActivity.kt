@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider
 import ru.zifra42.app.ui.ZifraApp
 
+internal val ALLOWED_LAUNCH_TARGETS: Set<String> = setOf("today", "week", "bells", "eios", "profile")
+
 /**
  * Единственная Activity приложения.
  *
@@ -47,9 +49,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?, container: AppContainer) {
-        val target = intent?.getStringExtra(ZifraScheduleWidgetProvider.EXTRA_TARGET)
-        if (!target.isNullOrBlank()) {
-            launchTarget.value = target
+        val rawTarget = intent?.getStringExtra(ZifraScheduleWidgetProvider.EXTRA_TARGET)
+        if (rawTarget != null) {
+            val normalized = rawTarget.trim().lowercase()
+            if (normalized in ALLOWED_LAUNCH_TARGETS) {
+                launchTarget.value = normalized
+            }
             intent.removeExtra(ZifraScheduleWidgetProvider.EXTRA_TARGET)
         }
         val data = intent?.data ?: return

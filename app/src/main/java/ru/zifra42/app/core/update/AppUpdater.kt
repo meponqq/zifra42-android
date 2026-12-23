@@ -27,6 +27,7 @@ import java.io.IOException
 import java.security.MessageDigest
 
 private const val CHECKSUMS_FILE_NAME = "SHA256SUMS.txt"
+internal const val MAX_APK_DOWNLOAD_BYTES: Long = 120L * 1024L * 1024L
 
 private val allowedDownloadHosts = setOf(
     "github.com",
@@ -387,6 +388,9 @@ class AppUpdater(
                     }
                     val body = resp.body
                     val total = if (body.contentLength() > 0L) body.contentLength() else release.apkAsset.size
+                    if (total > MAX_APK_DOWNLOAD_BYTES) {
+                        throw IOException("Размер обновления превышает допустимый лимит 120 МБ.")
+                    }
                     var downloaded = 0L
                     val buf = ByteArray(32 * 1024)
                     var lastPct = -1
@@ -395,8 +399,11 @@ class AppUpdater(
                             while (true) {
                                 val read = input.read(buf)
                                 if (read <= 0) break
-                                output.write(buf, 0, read)
                                 downloaded += read
+                                if (downloaded > MAX_APK_DOWNLOAD_BYTES) {
+                                    throw IOException("Размер обновления превышает допустимый лимит 120 МБ.")
+                                }
+                                output.write(buf, 0, read)
                                 if (total > 0L) {
                                     val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
                                     if (pct != lastPct) {

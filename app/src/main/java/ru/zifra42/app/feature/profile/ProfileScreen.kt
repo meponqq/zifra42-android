@@ -91,6 +91,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import ru.zifra42.app.BuildConfig
@@ -1475,9 +1476,21 @@ internal fun ToggleRow(
     }
 }
 
+internal fun isSafeExternalUrl(url: String): Boolean {
+    val parsed = url.trim().toHttpUrlOrNull() ?: return false
+    return parsed.isHttps &&
+        parsed.username.isEmpty() &&
+        parsed.password.isEmpty() &&
+        parsed.host.isNotBlank()
+}
+
 private fun openUrl(context: Context, url: String) {
+    if (!isSafeExternalUrl(url)) return
     try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        val intent = Intent(Intent.ACTION_VIEW, url.trim().toUri()).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
         // На устройстве без браузера кнопка просто ничего не открывает.
     }

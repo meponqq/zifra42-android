@@ -1,6 +1,7 @@
 package ru.zifra42.app.core.notifications
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.first
 import ru.zifra42.app.ZifraApplication
 import java.util.UUID
@@ -20,7 +21,7 @@ object PushTransportBridge {
         val existing = prefs.getString(KEY_DEVICE_ID, null)?.trim()
         if (!existing.isNullOrEmpty()) return existing
         val created = UUID.randomUUID().toString()
-        prefs.edit().putString(KEY_DEVICE_ID, created).apply()
+        prefs.edit { putString(KEY_DEVICE_ID, created) }
         return created
     }
 

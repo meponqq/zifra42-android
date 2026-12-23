@@ -234,8 +234,13 @@ class AuthRepository(
         _pendingTelegramState.value = null
         val persistedState = sessionStore.consumePendingTelegramState()
         val expectedState = memoryState ?: persistedState
+        val safeTokenRegex = Regex("^[A-Za-z0-9._~-]{8,256}$")
 
-        if (code.isBlank() || expectedState.isNullOrBlank() || state != expectedState) {
+        if (!safeTokenRegex.matches(code) ||
+            !safeTokenRegex.matches(state) ||
+            expectedState.isNullOrBlank() ||
+            state != expectedState
+        ) {
             val result = AuthResult.Error("Сессия входа через Telegram устарела или не совпала. Попробуйте снова.")
             _authEvents.emit(result)
             return result
