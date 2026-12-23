@@ -1,25 +1,37 @@
-# Релиз и подпись
+# Релизы и автообновление
 
-## Что уже автоматизировано
+## Автоматические каналы
 
-`.github/workflows/android-ci.yml` на каждый push/PR запускает
-`:app:assembleDebug`, `:app:testDebugUnitTest` и `:app:lintDebug`, затем
-прикладывает debug APK как артефакт. Это проверка сборки, а не публикация
-в сторе.
+Workflow `.github/workflows/release.yml` обслуживает два канала:
 
-## Подпись
+- **Beta (`prerelease: true`, `make_latest: false`):** автоматически
+  собирается и публикуется на каждый `push` в `main`, затрагивающий код
+  (`docs/**`, `**.md` и `.gitignore` игнорируются). Версия:
+  `v0.1.0-beta.<run_number>`.
+- **Stable (`prerelease: false`, `make_latest: true`):** публикуется при
+  `push` тега без суффикса (например `v0.2.0`), либо вручную через
+  `workflow_dispatch` (`channel=stable`, `version=0.2.0`).
+- **Ручной Beta-релиз:** тег с суффиксом (`v0.2.0-beta.1`) или
+  `workflow_dispatch` (`channel=beta`).
 
-1. Создать upload-ключ `keystore.jks` и хранить его вне репозитория.
-2. Добавить в GitHub Secrets: `ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
-   `KEY_ALIAS`, `KEY_PASSWORD`.
-3. Один ключ и один `applicationId` (`ru.zifra42.app`) для GitHub Releases
-   и RuStore. `versionCode` увеличивать перед каждым обновлением.
-4. Workflow подписи и публикации добавить только после появления секретов:
-   до этого релизная сборка не должна маскироваться под готовую к загрузке.
-5. Ключ, пароли и `google-services.json` не коммитить и не печатать.
+В Gradle передаются `-PoverrideVersionName` и `-PoverrideVersionCode`
+(`github.run_number`), поэтому `BuildConfig.VERSION_NAME` и `versionCode`
+внутри APK совпадают с тегом релиза.
 
-## GitHub Releases
+## Подпись APK
 
-В релиз входят: APK/AAB, `SHA256SUMS.txt`, changelog, исходный код тега.
-Ветка `main` защищена, изменения идут через PR и обязательный CI.
+1. Создайте upload-ключ `keystore.jks` вне репозитория.
+2. Добавьте в GitHub Secrets: `ANDROID_KEYSTORE_BASE64`,
+   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `KEY_PASSWORD`
+   (`ANDROID_KEY_PASSWORD`).
+3. С секретами собирается подписанный `assembleRelease -PreleaseAbiSplits=true`
+   (`arm64-v8a`, `armeabi-v7a`, `universal`). Без секретов публикуется
+   universal debug APK.
+4. Ключи, пароли и `local.properties` никогда не попадают в Git.
 
+## Контрольные суммы и встроенное обновление
+
+Каждый релиз прикладывает `SHA256SUMS.txt` и таблицу SHA-256 с краткими
+заметками по группам коммитов. В профиле приложения есть переключатель
+канала обновлений (`Релиз` / `Бета`) и проверка SHA-256 перед запуском
+установщика через `FileProvider`.

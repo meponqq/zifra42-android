@@ -14,8 +14,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.ThemeMode
+import ru.zifra42.app.core.model.UpdateChannel
 import ru.zifra42.app.core.model.UserSettings
 import ru.zifra42.app.core.model.ZifraFont
 import ru.zifra42.app.core.model.ZifraPalette
@@ -40,6 +42,10 @@ internal fun densityFromStored(raw: String?): CardDensity =
 
 internal fun reminderLeadFromStored(raw: Int?): Int =
     raw?.takeIf { it in reminderLeadOptions } ?: 10
+
+internal fun updateChannelFromStored(raw: String?, versionName: String = BuildConfig.VERSION_NAME): UpdateChannel =
+    UpdateChannel.entries.firstOrNull { it.name == raw }
+        ?: if (versionName.contains('-')) UpdateChannel.BETA else UpdateChannel.STABLE
 
 /**
  * Локальные настройки на DataStore Preferences.
@@ -67,6 +73,7 @@ class SettingsStore(
     private val autoDayRemindersKey = booleanPreferencesKey("auto_day_reminders")
     private val liveLessonNotificationKey = booleanPreferencesKey("live_lesson_notification")
     private val reminderLeadMinutesKey = intPreferencesKey("reminder_lead_minutes")
+    private val updateChannelKey = stringPreferencesKey("update_channel")
     private val groupKey = stringPreferencesKey("group")
     private val subgroupKey = intPreferencesKey("subgroup")
     private val demoModeKey = booleanPreferencesKey("demo_mode")
@@ -91,6 +98,7 @@ class SettingsStore(
                 autoDayReminders = preferences[autoDayRemindersKey] ?: false,
                 liveLessonNotification = preferences[liveLessonNotificationKey] ?: false,
                 reminderLeadMinutes = reminderLeadFromStored(preferences[reminderLeadMinutesKey]),
+                updateChannel = updateChannelFromStored(preferences[updateChannelKey]),
                 group = preferences[groupKey].orEmpty(),
                 subgroup = (preferences[subgroupKey] ?: 0).coerceIn(0, 2),
                 demoMode = preferences[demoModeKey] ?: defaultDemoMode,
@@ -128,6 +136,9 @@ class SettingsStore(
 
     suspend fun setReminderLeadMinutes(value: Int) =
         dataStore.edit { it[reminderLeadMinutesKey] = reminderLeadFromStored(value) }
+
+    suspend fun setUpdateChannel(value: UpdateChannel) =
+        dataStore.edit { it[updateChannelKey] = value.name }
 
     suspend fun setSubgroup(value: Int) = dataStore.edit { it[subgroupKey] = value.coerceIn(0, 2) }
 

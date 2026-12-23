@@ -31,6 +31,12 @@ enum class CardDensity(val title: String) {
     COMPACT("Компактно"),
 }
 
+/** Канал автообновлений из GitHub Releases. */
+enum class UpdateChannel(val title: String) {
+    STABLE("Релиз"),
+    BETA("Бета"),
+}
+
 /** Допустимые интервалы, за которые можно напомнить о паре. */
 val reminderLeadOptions: List<Int> = listOf(5, 10, 15, 30)
 
@@ -54,6 +60,7 @@ data class UserSettings(
     val autoDayReminders: Boolean = false,
     val liveLessonNotification: Boolean = false,
     val reminderLeadMinutes: Int = 10,
+    val updateChannel: UpdateChannel = UpdateChannel.BETA,
     val group: String = "",
     val subgroup: Int = 0,
     /** Только debug-сборка может использовать синтетический источник. */

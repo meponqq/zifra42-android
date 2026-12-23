@@ -1,96 +1,49 @@
 # Zifra 42 - Android
 
-Нативный Android-клиент Zifra 42. Публичный репозиторий содержит только
-клиент; закрытый Rust-бэкенд, Telegram-бот и инфраструктура остаются в
+Нативный Android-клиент учебного сервиса Zifra 42. Публичный репозиторий
+содержит только клиент; закрытый Rust-бэкенд и Telegram-бот остаются в
 `meponqq/zifra42bot`.
 
-Статус: **alpha `0.1.0-alpha.1`, локальная переработка**. Главный экран
-теперь показывает расписание, а не рекламный hero. Визуальный язык -
-тёмный Graphite старого Mini App: Onest, монохромные поверхности, тонкие
-границы, компактная иерархия, нижняя панель из трёх разделов.
-
-> Debug demo mode использует синтетическое расписание и примеры ЭИОС и
-> помечен «демо». Release-клиент без серверной авторизации показывает
-> состояние входа, а не выдуманные данные.
+> В debug-сборке доступен синтетический demo-режим с пометкой «демо».
+> Release-сборка без серверной авторизации показывает честный экран входа.
 
 ## Стек
 
 | Слой | Технология |
 |---|---|
-| Язык и UI | Kotlin, Jetpack Compose, Material 3 Expressive |
-| Навигация | Navigation 3 |
-| Архитектура | MVVM + Repository + UDF, StateFlow, Coroutines |
-| DI | ручной `AppContainer` |
-| HTTP/JSON | Retrofit, OkHttp, kotlinx.serialization |
-| Настройки | DataStore Preferences |
-| Изображения / 3D | Coil 3, Google Filament 1.82.0 (Apache-2.0, `gltfio`) |
-| Сборка | Gradle Kotlin DSL, version catalog, JDK 21, AGP 9.5.3 |
-| Backend | закрытый Rust API `https://zifra42.dpdns.org/` |
+| Язык и UI | Kotlin 2.4.21, Jetpack Compose, Material 3 Expressive |
+| Навигация | Navigation 3 (`ZifraBottomNavigation` / `ZifraNavigationRail`) |
+| Архитектура | MVVM + Repository + UDF, StateFlow, Coroutines, ручной `AppContainer` |
+| Сеть и кэш | Retrofit 3, OkHttp 5, `kotlinx.serialization`, Room 2.8.5 (TTL 30 дней) |
+| Хранилища | DataStore Preferences (`SettingsStore`, `LessonNotesStore`), Keystore AES-GCM |
+| 3D и медиа | Google Filament 1.82.0 (`cockpit.glb`, Apache-2.0), `PdfRenderer`, `AudioTrack` |
+| Релизы | GitHub Actions (авто-Beta на `main` + Stable по тегу `v*`), SHA-256 `AppUpdater` |
+| Backend | `https://zifra42.dpdns.org/` |
 
-Room 2.8.5 + KSP хранит последнее успешное дневное и недельное расписание
-(TTL 30 дней); при сетевой ошибке UI показывает кэш с offline-баннером.
-Node.js не нужен.
+## Возможности
 
-## Что работает сейчас
+- **Дизайн Graphite 1:1 с Mini App:** строгий монохром (`#F2F2F5` / `#18181B`),
+  6 палитр, 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), статические TTF
+  `Onest` / `Manrope` / `Inter` / `Montserrat`, реальный логотип `Ц42`.
+- **3D-онбординг:** 4 интерактивных шага на Filament `cockpit.glb`,
+  монохромная сцена на шагах 1..3, аналитический raycast по экрану, поворот
+  корпуса и обзор 360°, синхронные звонки и чистый предпросмотр ЭИОС.
+- **Расписание:** день/неделя, свайпы с `VelocityTracker`,
+  `HorizontalPager`-календарь (240 месяцев), `BellsSheet` 1:1 с
+  `BellsModal.svelte` (мои пары сегодня / все 6 звонков, живые часы колледжа,
+  кнопка «Звук звонка» с 4-bar wave), личные заметки к парам, экспорт `.ics`.
+- **Нативные функции:** 4 канала уведомлений, WorkManager-напоминания
+  (5/10/15/30 мин, «Отложить на 5 мин»), живое уведомление текущей пары,
+  `MaterialViewer` (PDF/изображения, zoom, download, Share, `ACTION_VIEW`),
+  Home Screen AppWidget, 4 app shortcuts, `profileinstaller:1.4.1`,
+  opt-in `-PreleaseAbiSplits=true`.
+- **Энергоэффективность:** `ZifraMotionPolicy` (`HIGH`/`BALANCED`/`LOW_POWER`),
+  `repeatOnLifecycle` для таймеров и тикеров, `pause()`/`resume()` для
+  Filament, `ON_RESUME`/`ON_PAUSE` для датчика наклона.
+- **Автообновление:** переключатель каналов `Релиз` / `Бета` в профиле,
+  потоковая проверка SHA-256 и установка через `FileProvider`.
 
-- Дизайн-система Graphite: тёмная/светлая/OLED/системная темы, 6 палитр с
-  миниатюрными карточками предпросмотра, Onest/Manrope/Inter/Montserrat,
-  плотность карточек, масштаб текста, анимации, haptic, реальный логотип `Ц42`.
-- Нативный 3D-онбординг из 4 шагов (`InteractivePhoneStage` +
-  `PhoneScreenCanvas`): реальная PBR-модель `assets/intro/cockpit.glb` через
-  Google Filament 1.82.0 на прозрачном `TextureView`, `HorizontalPager` с
-  непрерывным поворотом корпуса, drag-to-orbit с пружинным возвратом,
-  нажатие для переключения примера пары или раздела ЭИОС и живые `786x1572`
-  экраны расписания, группы/подгруппы, ЭИОС и 6 палитр.
-- Нативные свайпы: `HorizontalPager` в онбординге и ЭИОС (с тактильным
-  откликом), а в расписании direction-locked свайп с живым смещением и
-  направленным переходом `AnimatedContent`.
-- Гибридный экран входа (`AuthScreen`): подтверждение через Telegram-бота
-  (deep-link `zifra42://auth/callback`) или логин/пароль ЭИОС с исправлением
-  русской раскладки; refresh-токены шифруются в Android Keystore (AES-GCM),
-  access-токен живёт только в памяти. Серверные `/api/app-auth/*` ожидают
-  активации на бэкенде.
-- Главная-расписание: группа/подгруппа, день/неделя, горизонтальная неделя,
-  месячный календарь (именительный падеж), шторка звонков (`BellsSheet`) с
-  подсветкой текущей пары, живая пульсирующая метка «Сейчас», градиентный
-  прогресс-бар, ожидание следующей пары, сворачиваемые прошедшие пары,
-  экспорт `.ics`, pull-to-refresh и ограничение ширины `840dp` на планшетах.
-- ЭИОС: demo-вкладки Оценки (сводка GPA + посещаемость)/Задания/Курсы/Чат,
-  прокручиваемые чипы при крупном шрифте, открытие демо-PDF и демо-чатов с
-  вложениями; реальные данные ждут серверной авторизации.
-- Профиль: карточка аккаунта, живой мини-предпросмотр оформления, 4 канала
-  уведомлений, настройка времени напоминания (5/10/15/30 мин),
-  автонапоминания на день, живое уведомление текущей пары, переключатели
-  изменений/дедлайнов, кнопка «Проверить уведомление», системные настройки
-  и подтверждаемая очистка Room-кэша.
-- Адаптивная навигация: плавающая нижняя панель с мягким fade-градиентом и
-  пружинным индикатором (<600dp) и вертикальный `ZifraNavigationRail` (>=600dp).
-- `MaterialViewer`: полноэкранный просмотр PDF (`PdfRenderer`) и локальных
-  изображений, zoom/double tap, скачивание в `Downloads/Zifra 42` и Share.
-- Тесты: **63 JVM unit-теста** (15 suites) + **12 instrumented-тестов**
-  (2 Room DAO + 5 Compose UI расписания + 3 Compose UI onboarding + 2
-  `AppStressInstrumentedTest`).
-- Раунд 16: цельная шторка 3D-онбординга (полная 6-дневная лента + глубокий
-  OLED-контраст Filament + async `cockpit.glb` + `pause()`/`resume()`),
-  `repeatOnLifecycle` для таймеров и тикеров, 4-нотный звонок `AudioTrack` в
-  `BellsSheet`, личные заметки к парам (`LessonNotesStore`), свайпаемый
-  `HorizontalPager`-календарь, `ACTION_VIEW` в `MaterialViewer`, shimmer на
-  `ZifraSkeleton`, Home Screen AppWidget, 4 app shortcuts,
-  `profileinstaller:1.4.1`, opt-in `-PreleaseAbiSplits=true` и встроенное
-  обновление через GitHub Releases с обязательной проверкой SHA-256
-  (`AppUpdater` + `.github/workflows/release.yml`).
-- Оптимизация анимаций для любых Android-устройств: `ZifraMotionPolicy`
-  (`HIGH`/`BALANCED`/`LOW_POWER`, системный `ANIMATOR_DURATION_SCALE`, режим
-  энергосбережения и `isLowRamDevice`), пул из 3 direct `ByteBuffer` и
-  on-demand `Choreographer` в Filament, переиспользование `Path`/`Paint`/
-  `LinearGradient` в `PhoneScreenCanvas`, `ON_PAUSE`/`ON_RESUME` для датчика
-  наклона, `snapshotFlow` и `graphicsLayer`/`drawWithCache` для 0 лишних
-  рекомпозиций при свайпах и переходах.
-
-Реальные пользовательские данные требуют активации серверных `/api/app-auth/*`;
-см. [KNOWN_ISSUES](docs/KNOWN_ISSUES.md) и [API_MAPPING](docs/API_MAPPING.md).
-
-## Сборка и проверки
+## Сборка и тесты
 
 ```powershell
 $env:JAVA_HOME = "$env:LOCALAPPDATA\Programs\Eclipse Adoptium\jdk-21.0.13.9-hotspot"
@@ -99,49 +52,39 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 .\gradlew.bat --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-Нужны JDK 17+ (используется 21), Android SDK API 37.2 и build-tools 36.0.0.
-APK: `app/build/outputs/apk/debug/app-debug.apk`. `local.properties`, ключи
-подписи и `build/` в Git не добавляются.
-
-Preview и эмулятор описаны в [AGENTS.md](AGENTS.md) и [docs/UI_REVIEW.md](docs/UI_REVIEW.md).
-Официальный Android CLI уже установлен в SDK (`cmdline-tools/latest/bin`),
-`preview list :app` находит 25 Preview (включая планшетный). В Windows PowerShell stdout CLI
-лучше перенаправлять в файл (иначе пайп может зависнуть).
+Проверено на `emulator-5582`: **64/64 JVM-теста** (`15` suites), **12/12
+instrumented-тестов**, `lintDebug`: `0 errors, 9 warnings, 2 hints`.
 
 ## Как выглядит
 
-| 3D-онбординг | Главная (Graphite) | Вход (Telegram / ЭИОС) |
+| 3D-онбординг | Главная (Graphite) | Расписание звонков |
 |---|---|---|
-| ![3D-онбординг](docs/screenshots/onboarding-intro.png) | ![Главная, тёмный Graphite](docs/screenshots/home-dark.png) | ![Экран входа](docs/screenshots/auth-screen.png) |
+| ![3D-онбординг](docs/screenshots/onboarding-intro.png) | ![Главная Graphite](docs/screenshots/home-dark.png) | ![Звонки](docs/screenshots/bells-sheet.png) |
 
-Дополнительные снимки: [онбординг: группа](docs/screenshots/onboarding-group.png),
-[онбординг: ЭИОС](docs/screenshots/onboarding-eios.png),
-[онбординг: Сапфир](docs/screenshots/onboarding-appearance.png),
-[звонки](docs/screenshots/bells-sheet.png),
+Остальные свежие снимки: [звонки в 3D](docs/screenshots/onboarding-group.png),
+[ЭИОС в 3D](docs/screenshots/onboarding-eios.png),
+[палитры в 3D](docs/screenshots/onboarding-appearance.png),
 [ЭИОС](docs/screenshots/eios-dark.png),
 [профиль](docs/screenshots/profile-dark.png),
-[уведомление](docs/screenshots/reminder-notification.png).
-Полный визуальный разбор - в [docs/UI_REVIEW.md](docs/UI_REVIEW.md).
+[экран входа](docs/screenshots/auth-screen.png),
+[уведомление](docs/screenshots/reminder-notification.png),
+[просмотрщик PDF](docs/screenshots/material-viewer-page1.png).
 
 ## Документация
 
-- [HANDOFF](docs/HANDOFF.md) - краткий вход для нового агента.
-- [SESSION_STATE](docs/SESSION_STATE.md) - текущее состояние и проверки.
-- [ROADMAP](ROADMAP.md) - полный план с чекбоксами.
-- [DESIGN](docs/DESIGN.md) - дизайн-система и запрещённые паттерны.
-- [ARCHITECTURE](docs/ARCHITECTURE.md) - слои, потоки данных, границы.
-- [PROJECT_CONTEXT](docs/PROJECT_CONTEXT.md) - контекст и связь с Mini App.
-- [FEATURE_PARITY](docs/FEATURE_PARITY.md) - матрица переноса.
-- [API_MAPPING](docs/API_MAPPING.md) - реальные endpoints и статус.
-- [DECISIONS](docs/DECISIONS.md), [KNOWN_ISSUES](docs/KNOWN_ISSUES.md).
-- [UI_REFERENCES](docs/UI_REFERENCES.md), [SKILLS](docs/SKILLS.md).
-- [Релиз и подпись](docs/RELEASE.md), [Участие](CONTRIBUTING.md),
-  [Безопасность](SECURITY.md).
+- [AGENTS.md](AGENTS.md) - правила разработки и стек.
+- [docs/HANDOFF.md](docs/HANDOFF.md) - краткая передача проекта.
+- [docs/SESSION_STATE.md](docs/SESSION_STATE.md) - результаты сборок и тестов.
+- [docs/UI_REVIEW.md](docs/UI_REVIEW.md) - визуальный QA.
+- [ROADMAP.md](ROADMAP.md) - план и чек-лист.
+- [docs/FEATURE_PARITY.md](docs/FEATURE_PARITY.md),
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+  [docs/DESIGN.md](docs/DESIGN.md),
+  [docs/DECISIONS.md](docs/DECISIONS.md),
+  [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md),
+  [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Лицензия
 
-Код клиента - **GPL-3.0-only** ([LICENSE](LICENSE)). 3D-движок **Google
-Filament 1.82.0** - Apache-2.0. Шрифты - под OFL-1.1
-(`third_party/fonts/OFL-*.txt`, `third_party/manrope/OFL.txt`). Изученные
-сторонние проекты не копировались; их лицензии перечислены в
-`docs/UI_REFERENCES.md`.
+GPL-3.0-only ([LICENSE](LICENSE)). Google Filament `1.82.0` - Apache-2.0.
+Шрифты - OFL-1.1 (`third_party/fonts/`, `third_party/manrope/`).

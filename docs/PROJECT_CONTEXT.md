@@ -1,120 +1,62 @@
-# Zifra 42: контекст проекта
+# Контекст проекта Zifra 42 Android
 
 ## Назначение
 
-Zifra 42 - нативный Android-клиент учебного сервиса колледжа. Основная задача
-студента утром - быстро увидеть, когда и где начинается пара, что изменилось
-и что нужно сдать. Поэтому главный экран открывается сразу на расписании, а
-не на рекламном лендинге или техническом статусе.
+Публичный нативный Android-клиент учебного сервиса Zifra 42. Главный экран
+сразу открывает расписание колледжа в строгой монохромной эстетике
+Graphite из Mini App, без рекламных hero-блоков. Закрытый Rust-бэкенд,
+Telegram-бот и секреты находятся в приватном `meponqq/zifra42bot`.
 
-Публичный репозиторий `meponqq/zifra42-android` содержит только Kotlin/
-Compose-клиент. Закрытый Rust-бэкенд, Telegram-бот, EIOS-сессии и серверные
-секреты остаются в приватном `meponqq/zifra42bot`. В APK не должно быть
-серверных ключей, паролей, cookie и токенов.
+Публичный API: `https://zifra42.dpdns.org/`.
 
-Публичный домен API и Mini App: `https://zifra42.dpdns.org/`. `shield` -
-имя сервера, а не адрес для клиента.
+## Текущая архитектура
 
-## Что уже есть
+- **UI и дизайн:** Kotlin 2.4.21, Jetpack Compose, Material 3 Expressive,
+  Navigation 3, 6 палитр (по умолчанию чистый монохромный Graphite
+  `#F2F2F5` / `#18181B`), 4 режима темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`),
+  статические TrueType-шрифты `Onest`/`Manrope`/`Inter`/`Montserrat`,
+  реальный изометрический логотип `Ц42`.
+- **3D-онбординг:** Google Filament 1.82.0 (`assets/intro/cockpit.glb`) с
+  живым Canvas-экраном (`PhoneScreenCanvas`), аналитическим raycast
+  (`PhoneRaycast`), `DeviceTiltSensor` (`ON_RESUME`/`ON_PAUSE`), `pause()`/
+  `resume()` и 2D-fallback для Preview.
+- **Данные и кэш:** Retrofit 3 + OkHttp 5 + `kotlinx.serialization`, Room
+  2.8.5 + KSP (`RoomScheduleCache`, TTL 30 дней), DataStore Preferences
+  (`SettingsStore`, `LessonNotesStore`), Android Keystore AES-GCM
+  (`SecureSessionStore`).
+- **Нативные функции:** WorkManager-напоминания с 4 каналами и действием
+  «Отложить на 5 мин», `BellsSheet` 1:1 с Mini App и 4-нотным звонком
+  `AudioTrack`, экспорт `.ics`, `MaterialViewer` (`PdfRenderer`,
+  `detectTransformGestures`, `ACTION_VIEW`), Home Screen AppWidget, 4 app
+  shortcuts, `profileinstaller:1.4.1`.
+- **Обновления:** `AppUpdater` с каналами `Бета` и `Релиз`, обязательной
+  потоковой проверкой SHA-256 и автоматической публикацией через
+  `.github/workflows/release.yml`.
 
-Состояние на 23.12.2026, рабочее дерево без публикации:
-
-- собственная дизайн-система Graphite: светлая, тёмная, AMOLED-тема и шесть
-  палитр (Обсидиан, Сапфир, Графит, Изумруд, Терракота, Рубин);
-- типографика Onest с альтернативными Manrope, Inter, Montserrat и
-  статическими весами 400/500/600/700;
-- нижняя навигация на три раздела: Главная, ЭИОС, Профиль; состояние
-  вкладок сохраняется в Navigation 3;
-- главный экран расписания: переключение день/неделя, стрелки дат,
-  горизонтальная неделя, месячный календарь, выбор группы и подгруппы,
-  карточки пар со всеми основными состояниями, перемена с обратным отсчётом,
-  подробная шторка, копирование кабинета, системный Sharesheet;
-- debug demo mode с синтетическим расписанием и примерами ЭИОС;
-- профиль: тема, палитра, шрифт, плотность карточек, масштаб текста,
-  анимации, haptic, сброс оформления, ссылки GitHub/релизы/issues, версия;
-- debug UI Gallery с локальным переключением темы, палитры, шрифта, масштаба
-  и ширины витрины; в release навигация в галерею не добавляется;
-- 18 JVM unit-тестов, список Preview-функций и первый отрендеренный Preview
-  через официальный Android CLI.
-
-## Что ещё не подключено
-
-Боевой `app-auth` на Rust-сервере не реализован. В Android-клиенте есть
-`RemoteScheduleRepository` с реальными Retrofit-методами
-`/api/schedule`, `/api/week`, `/api/groups`, `/api/bells` и заголовком
-`X-Session-Token`, но источник сессии пока возвращает `null`. Поэтому
-release-сборка показывает состояние «нужен вход», а не выдуманные пары.
-
-Debug demo mode не равен реальному продукту. Он явно помечен «демо» и
-используется только для визуальной проверки. EIOS-оценки, задания, курсы и
-чат в demo-виде являются примерами интерфейса, а не ответом сервера.
-
-## Стек
-
-| Слой | Решение |
-|---|---|
-| Язык и UI | Kotlin 2.4.21, Jetpack Compose, Material 3 Expressive |
-| Сборка | AGP 9.5.3, Gradle 9.6.0, Kotlin DSL, version catalog |
-| Навигация | Navigation 3 1.2.2, три корневых маршрута |
-| Архитектура | MVVM + Repository + UDF, StateFlow, Coroutines |
-| DI | ручной `AppContainer`, без Hilt |
-| HTTP | Retrofit 3.0.0, OkHttp 5.5.1 |
-| JSON | kotlinx.serialization 1.13.0 |
-| Настройки | DataStore Preferences 1.3.0 |
-| Изображения | Coil 3.7.0 (подключён, в текущем demo-экране ещё не используется) |
-| Room/KSP | зарезервированы в каталоге, к модулю пока не подключены |
-| SDK | minSdk 26, compileSdk 37.2, targetSdk 37 |
-| CI | GitHub Actions, задача `Build` |
-
-Node.js для сборки Android не нужен. Текущая версия в Gradle -
-`0.1.0-alpha.1` (`versionCode 1`), это не релиз.
-
-## Карта каталогов
+## Карта пакетов
 
 ```
-android_app/
-  app/src/main/java/ru/zifra42/app/
-    AppContainer.kt
-    MainActivity.kt
-    core/
-      data/           ScheduleRepository, RemoteScheduleRepository, DemoData
-      datastore/      SettingsStore (DataStore)
-      designsystem/   ZifraTheme, ZifraColors, ZifraTypography, ...
-      model/          Schedule models, UserSettings
-      network/        ZifraApi (Retrofit)
-    feature/
-      schedule/       ScheduleViewModel, экран, карточки, шторки, таймлайн
-      eios/           демо-раздел и переиспользуемые карточки ЭИОС
-      profile/        темы, палитры, настройки, о приложении
-      gallery/        debug-only UI Gallery
-    ui/
-      ZifraApp.kt     корневой Scaffold + Navigation 3
-      navigation/     NavKey-маршруты
-  app/src/debug/java/.../previews/  Compose Preview
-  app/src/test/java/...             JVM unit-тесты
-  .agents/skills/                   установленные skill-файлы
-  docs/                             память проекта и отчёты
+android_app/app/src/main/java/ru/zifra42/app/
+  AppContainer.kt       ручной DI
+  MainActivity.kt       edge-to-edge, deep links, shortcuts
+  core/
+    calendar/           экспорт .ics
+    data/               ScheduleRepository, RoomScheduleCache, DemoData
+    datastore/          SettingsStore, LessonNotesStore
+    designsystem/       ZifraColors, ZifraTheme, ZifraMotionPolicy, ZifraHaptics, ...
+    model/              Schedule, UserSettings, UpdateChannel
+    network/            ZifraApi (Retrofit)
+    notifications/      каналы, WorkManager, OngoingLessonNotifier, ScheduleChangeDetector
+    security/           AuthRepository, SecureSessionStore (Keystore AES-GCM)
+    update/             AppUpdater (GitHub Releases + SHA-256)
+  feature/
+    auth/               экран входа Telegram / ЭИОС
+    eios/               demo-журнал (Оценки / Задания / Курсы / Чат)
+    gallery/            debug UI Gallery
+    materials/          MaterialViewer (PDF и изображения)
+    onboarding/         4-шаговый 3D-онбординг на Filament
+    profile/            аккаунт, темы, уведомления, канал обновлений
+    schedule/           расписание, карточки, BellsSheet, детали, заметки
+    widget/             ZifraScheduleWidgetProvider
+  ui/                   ZifraApp, Navigation 3 маршруты
 ```
-
-## Связь с Mini App
-
-Визуальный источник - Svelte Mini App (`webapp_svelte5` в приватном
-репозитории): графитовый тёмный фон, компактная композиция, Onest,
-трёхкнопочная нижняя панель, колонка времени слева. Системная шапка
-Telegram, его кнопки, фон и брендовые элементы не переносятся.
-
-Функциональный источник - существующий Rust API и Svelte stores. В
-[FEATURE_PARITY.md](FEATURE_PARITY.md) отмечено, что перенесено, что сделано
-только как demo-интерфейс и что заблокировано отсутствием серверного входа.
-[API_MAPPING.md](API_MAPPING.md) содержит только реальные пути из
-`server_rs/src/main.rs`; фантазийные endpoints запрещены.
-
-## Порядок чтения документации
-
-1. [HANDOFF.md](HANDOFF.md) - что делать дальше и что нельзя ломать.
-2. [SESSION_STATE.md](SESSION_STATE.md) - самые свежие результаты проверок.
-3. [../ROADMAP.md](../ROADMAP.md) - полный план с чекбоксами.
-4. [DESIGN.md](DESIGN.md) и [ARCHITECTURE.md](ARCHITECTURE.md).
-5. [FEATURE_PARITY.md](FEATURE_PARITY.md), [DECISIONS.md](DECISIONS.md),
-   [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
-6. [UI_REFERENCES.md](UI_REFERENCES.md) и [SKILLS.md](SKILLS.md).

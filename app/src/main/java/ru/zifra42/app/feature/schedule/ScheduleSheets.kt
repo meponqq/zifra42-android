@@ -3,6 +3,9 @@ package ru.zifra42.app.feature.schedule
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,9 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,15 +47,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -478,16 +490,28 @@ private fun LessonActions(
     }
 }
 
-/** Шторка расписания звонков с живым статусом, часами колледжа и звуком звонка. */
+private data class BellAgendaRow(
+    val pair: Int,
+    val startMinutes: Int,
+    val endMinutes: Int,
+    val subjects: List<Lesson>,
+)
+
+/** Шторка расписания звонков 1:1 с BellsModal.svelte: мои пары/сетка, живые часы и звук звонка. */
 @Composable
 fun BellsSheet(
     nowMinutes: Int,
     onDismiss: () -> Unit,
+    lessons: List<Lesson> = emptyList(),
+    group: String = "",
+    subgroup: Int = 0,
+    isToday: Boolean = true,
 ) {
     val colors = LocalZifraColors.current
     val haptics = rememberZifraHaptics()
-    val bells = CollegeBells.official
+    val officialBells = CollegeBells.official
     val scope = rememberCoroutineScope()
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var chimeJob by remember { mutableStateOf<Job?>(null) }
 
@@ -498,139 +522,313 @@ fun BellsSheet(
         }
     }
 
-    val activeBell = bells.firstOrNull { nowMinutes in it.startMinutes until it.endMinutes }
-    val activeBreak = bells.zipWithNext().firstOrNull { (a, b) ->
-        nowMinutes in a.endMinutes until b.startMinutes
+    val agenda = remember(lessons, isToday) {
+        if (!isToday) {
+            emptyList()
+        } else {
+            lessons
+                .filter { !it.isCancelled && it.pairNumber > 0 && it.startMinutes > 0 && it.endMinutes > 0 }
+                .groupBy { it.pairNumber }
+                .entries
+                .sortedBy { it.key }
+                .map { (pair, items) ->
+                    BellAgendaRow(
+                        pair = pair,
+                        startMinutes = items.minOf { it.startMinutes },
+                        endMinutes = items.maxOf { it.endMinutes },
+                        subjects = items,
+                    )
+                }
+        }
     }
+    val personal = agenda.isNotEmpty() && !expanded
+    val rows = remember(personal, agenda, officialBells) {
+        if (personal) {
+            agenda
+        } else {
+            officialBells.map { BellAgendaRow(it.pair, it.startMinutes, it.endMinutes, emptyList()) }
+        }
+    }
+
+    val description = when {
+        personal -> buildList {
+            add("Сегодня")
+            if (group.isNotBlank()) add(group)
+            add(if (subgroup in 1..2) "$subgroup-я подгруппа" else "вся группа")
+        }.joinToString(" · ")
+        else -> "Общая сетка колледжа · 6 пар по 75 минут"
+    }
+
+    val activeRow = rows.firstOrNull { nowMinutes in it.startMinutes until it.endMinutes }
+    val activeBreak = rows.zipWithNext().firstOrNull { (a, b) -> nowMinutes in a.endMinutes until b.startMinutes }
     val statusText = when {
-        activeBell != null -> "Идёт ${activeBell.pair}-я пара · осталось ${durationLabel(activeBell.endMinutes - nowMinutes)}"
+        !isToday -> "С ${formatClock(officialBells.first().startMinutes)} до ${formatClock(officialBells.last().endMinutes)}"
+        activeRow != null -> "Идёт ${activeRow.pair}-я пара · осталось ${durationLabel(activeRow.endMinutes - nowMinutes)}"
         activeBreak != null -> {
-            val label = if (activeBreak.second.startMinutes - activeBreak.first.endMinutes >= 30) "Большая перемена" else "Перемена"
+            val gap = activeBreak.second.startMinutes - activeBreak.first.endMinutes
+            val label = if (gap >= 30) "Большая перемена" else "Перемена"
             "$label · до ${activeBreak.second.pair}-й пары ${durationLabel(activeBreak.second.startMinutes - nowMinutes)}"
         }
-        nowMinutes < (bells.firstOrNull()?.startMinutes ?: 0) -> "До начала занятий ${durationLabel((bells.firstOrNull()?.startMinutes ?: 0) - nowMinutes)}"
-        else -> "Общая сетка · 6 пар по 75 мин"
+        nowMinutes < (rows.firstOrNull()?.startMinutes ?: 0) -> {
+            "До ${rows.first().pair}-й пары ${durationLabel(rows.first().startMinutes - nowMinutes)}"
+        }
+        personal -> "На сегодня пары закончились"
+        else -> "С ${formatClock(officialBells.first().startMinutes)} до ${formatClock(officialBells.last().endMinutes)}"
     }
 
     ZifraBottomSheet(onDismissRequest = onDismiss) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Расписание звонков", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Общая сетка колледжа · 6 пар",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = formatClock(nowMinutes.coerceIn(0, 1439)),
-                    style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.Bold),
-                    color = colors.textPrimary,
-                )
-                Text(
-                    text = "в колледже",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                )
-            }
-            ZifraIconButton(
-                icon = ZifraIcons.Close,
-                contentDescription = "Закрыть",
-                onClick = onDismiss,
-                tint = colors.textSecondary,
-            )
-        }
+        SheetTitle(title = "Расписание звонков", subtitle = description, onClose = onDismiss)
         Spacer(Modifier.height(ZifraSpacing.md))
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = ZifraShapes.control,
-            color = if (activeBell != null || activeBreak != null) colors.scheduleAccent.copy(alpha = 0.14f) else colors.surfaceElevated,
-            border = if (activeBell != null || activeBreak != null) BorderStroke(1.dp, colors.scheduleAccent.copy(alpha = 0.45f)) else null,
+
+        // Borderless bell-now row separated by a single hairline, matching BellsModal.svelte.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
         ) {
             Text(
                 text = statusText,
-                modifier = Modifier.padding(horizontal = ZifraSpacing.md, vertical = 10.dp),
-                style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge).copy(fontWeight = FontWeight.SemiBold),
-                color = if (activeBell != null || activeBreak != null) colors.scheduleAccent else colors.textPrimary,
+                modifier = Modifier.weight(1f),
+                style = ZifraTypography.tabular(MaterialTheme.typography.titleSmall).copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = colors.textPrimary,
             )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = formatClock(nowMinutes.coerceIn(0, 1439)),
+                    style = ZifraTypography.tabular(MaterialTheme.typography.titleLarge).copy(
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "Сейчас в колледже",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = colors.textSecondary,
+                )
+            }
         }
-        Spacer(Modifier.height(ZifraSpacing.md))
+        HorizontalDivider(color = colors.divider)
+        Spacer(Modifier.height(4.dp))
+
         Column(
             modifier = Modifier.verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
         ) {
-            bells.forEachIndexed { index, bell ->
-                val isActive = nowMinutes in bell.startMinutes until bell.endMinutes
-                val nextBell = bells.getOrNull(index + 1)
-                val gap = if (nextBell != null) nextBell.startMinutes - bell.endMinutes else 0
-                val isBreakActive = nextBell != null && nowMinutes in bell.endMinutes until nextBell.startMinutes
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = ZifraShapes.control,
-                    color = if (isActive) lerp(colors.surface, colors.scheduleAccent, 0.14f) else colors.surfaceElevated,
-                    border = if (isActive) BorderStroke(1.dp, colors.scheduleAccent.copy(alpha = 0.5f)) else null,
-                ) {
+            rows.forEachIndexed { index, row ->
+                val isLive = isToday && nowMinutes in row.startMinutes until row.endMinutes
+                val nextRow = rows.getOrNull(index + 1)
+                val gap = if (nextRow != null) nextRow.startMinutes - row.endMinutes else 0
+                val rowBg = if (isLive) colors.scheduleAccent.copy(alpha = 0.09f) else Color.Transparent
+
+                if (personal) {
                     Row(
-                        modifier = Modifier.padding(horizontal = ZifraSpacing.lg, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(rowBg)
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(modifier = Modifier.width(54.dp)) {
                             Text(
-                                text = "${bell.pair}-я пара",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = formatClock(row.startMinutes),
+                                style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium).copy(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
                                 color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
                             )
-                            if (isActive) {
+                            Text(
+                                text = formatClock(row.endMinutes),
+                                style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall).copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = colors.textSecondary,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 Text(
-                                    text = "Идёт сейчас · осталось ${durationLabel(bell.endMinutes - nowMinutes)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.scheduleAccent,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = "${row.pair}-я пара",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = colors.textSecondary,
+                                )
+                                if (isLive) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.scheduleAccent),
+                                        )
+                                        Text(
+                                            text = "Сейчас",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            color = colors.scheduleAccent,
+                                        )
+                                    }
+                                }
+                            }
+                            row.subjects.forEach { subject ->
+                                Text(
+                                    text = bellSubjectMeta(subject, subgroup),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = colors.textPrimary,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(rowBg)
+                            .padding(horizontal = 6.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "${row.pair}-я пара",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isLive) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (isLive) colors.textPrimary else colors.textSecondary,
+                            )
+                            if (isLive) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.scheduleAccent),
                                 )
                             }
                         }
                         Text(
-                            text = "${formatClock(bell.startMinutes)} - ${formatClock(bell.endMinutes)}",
-                            style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge).copy(
-                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                            text = "${formatClock(row.startMinutes)} - ${formatClock(row.endMinutes)}",
+                            style = ZifraTypography.tabular(MaterialTheme.typography.bodyMedium).copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
                             ),
-                            color = if (isActive) colors.scheduleAccent else colors.textPrimary,
+                            color = if (isLive) colors.scheduleAccent else colors.textPrimary,
                         )
                     }
                 }
+
                 if (gap > 0) {
+                    val isBig = gap >= 30
+                    val breakLabel = if (isBig) "Большая перемена" else "Перемена"
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp, horizontal = ZifraSpacing.sm),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = if (isBig) 4.dp else 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = colors.divider)
-                        val title = if (gap >= 30) "Большая перемена" else "Перемена"
-                        Text(
-                            text = if (isBreakActive) {
-                                "$title · осталось ${durationLabel(nextBell.startMinutes - nowMinutes)}"
-                            } else {
-                                "$title · ${durationLabel(gap)}"
-                            },
-                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                            color = if (isBreakActive) colors.scheduleAccent else colors.textSecondary,
-                            fontWeight = if (isBreakActive) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = colors.divider)
+                        if (isBig) {
+                            Icon(
+                                imageVector = ZifraIcons.Coffee,
+                                contentDescription = null,
+                                tint = colors.scheduleAccent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "$breakLabel · ${durationLabel(gap)}",
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = colors.scheduleAccent,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = "${formatClock(row.endMinutes)} - ${formatClock(nextRow!!.startMinutes)}",
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = colors.scheduleAccent,
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .then(if (personal) Modifier.width(58.dp) else Modifier.weight(1f))
+                                    .height(1.dp)
+                                    .background(colors.divider),
+                            )
+                            Text(
+                                text = "$breakLabel · ${durationLabel(gap)}",
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 12.sp),
+                                color = colors.textSecondary,
+                            )
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(ZifraSpacing.sm))
-            ZifraButton(
-                text = if (playing) "Звучит звонок..." else "Послушать звонок",
+
+            if (agenda.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    onClick = {
+                        haptics.tick()
+                        expanded = !expanded
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.surfaceElevated,
+                    contentColor = colors.textPrimary,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (expanded) "Вернуться к моим парам" else "Все 6 звонков колледжа",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                        )
+                        Icon(
+                            imageVector = ZifraIcons.Expand,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            // Sleek bell-tool button matching BellsModal.svelte with top specular sheen & 4-bar wave.
+            Surface(
                 onClick = {
-                    if (playing) return@ZifraButton
+                    if (playing) return@Surface
                     haptics.click()
                     playing = true
                     chimeJob = scope.launch {
@@ -646,11 +844,95 @@ fun BellsSheet(
                     }
                 },
                 enabled = !playing,
-                style = ZifraButtonStyle.SECONDARY,
-                leadingIcon = ZifraIcons.NotificationsActive,
-                modifier = Modifier.fillMaxWidth(),
-            )
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Послушать звонок" },
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceElevated,
+                border = BorderStroke(1.dp, colors.border),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawBehind {
+                            drawRect(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.White.copy(alpha = 0.07f), Color.Transparent),
+                                ),
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                ) {
+                    if (playing) {
+                        BellWaveBars(color = colors.scheduleAccent)
+                        Text(
+                            text = "Звучит...",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.scheduleAccent,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = ZifraIcons.VolumeUp,
+                            contentDescription = null,
+                            tint = colors.scheduleAccent,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = "Звук звонка",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.scheduleAccent,
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(ZifraSpacing.xs))
+        }
+    }
+}
+
+private fun bellSubjectMeta(item: Lesson, selectedSubgroup: Int): String {
+    val place = when {
+        item.isOnline -> "Дистант"
+        item.room.isBlank() -> ""
+        item.room.trim().equals("спортзал", ignoreCase = true) -> "Спортзал"
+        item.room.trim().startsWith("каб", ignoreCase = true) -> item.room.trim()
+        else -> "каб.\u00A0${item.room.trim()}"
+    }
+    val sub = if (selectedSubgroup == 0 && item.subgroup > 0) "${item.subgroup}-я подгр." else ""
+    return listOf(item.discipline, place, sub).filter(String::isNotBlank).joinToString(" · ")
+}
+
+@Composable
+private fun BellWaveBars(color: Color) {
+    val noteStarts = remember { listOf(0L, 220L, 440L, 700L) }
+    val baseHeights = remember { listOf(8.dp, 14.dp, 14.dp, 8.dp) }
+    val scales = remember { List(4) { Animatable(0.42f) } }
+    LaunchedEffect(Unit) {
+        noteStarts.forEachIndexed { index, startMs ->
+            launch {
+                delay(startMs)
+                scales[index].animateTo(1f, tween(90, easing = FastOutSlowInEasing))
+                scales[index].animateTo(0.42f, tween(260, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+    Row(
+        modifier = Modifier.size(17.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+    ) {
+        scales.forEachIndexed { i, anim ->
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(baseHeights[i])
+                    .graphicsLayer { scaleY = anim.value }
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color),
+            )
         }
     }
 }

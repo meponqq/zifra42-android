@@ -313,6 +313,12 @@ fun ScheduleRoute(
     when (sheet) {
         ScheduleSheet.BELLS -> BellsSheet(
             nowMinutes = currentCollegeMinute(),
+            lessons = state.day?.lessons.orEmpty().filter {
+                !it.isCancelled && (state.subgroup == 0 || it.subgroup == 0 || it.subgroup == state.subgroup)
+            },
+            group = state.group,
+            subgroup = state.subgroup,
+            isToday = state.selectedDate == CollegeTime.now().toLocalDate(),
             onDismiss = { sheet = null },
         )
         ScheduleSheet.CALENDAR -> {
@@ -631,7 +637,7 @@ private fun SwipeDayPeekIndicator(
             Icon(
                 imageVector = if (goingPrev) ZifraIcons.ChevronLeft else ZifraIcons.ChevronRight,
                 contentDescription = null,
-                tint = if (committed) (if (colors.isLight) Color.White else Color(0xFF06090F)) else colors.textSecondary,
+                tint = if (committed) colors.onAccent else colors.textSecondary,
             )
         }
     }

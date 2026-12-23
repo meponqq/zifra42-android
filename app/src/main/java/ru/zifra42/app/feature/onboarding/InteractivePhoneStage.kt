@@ -166,7 +166,13 @@ fun InteractivePhoneStage(
     val scope = rememberCoroutineScope()
 
     val previewTokens = ZifraColors.tokens(settings.palette, settings.themeMode, systemDark)
-    val beamColor = previewTokens.scheduleAccent
+    val beamColor = if (step == 3) {
+        previewTokens.scheduleAccent
+    } else if (previewTokens.isLight) {
+        Color(0xFF18181B)
+    } else {
+        Color(0xFFF3F3F5)
+    }
 
     var filamentFailed by remember { mutableStateOf(false) }
     var isHolding by remember { mutableStateOf(false) }
@@ -357,12 +363,12 @@ fun InteractivePhoneStage(
                 val visualYaw = computePose().y - spinY.value
                 val auraShiftX = visualYaw * size.width * 0.14f
                 val primaryCenter = Offset(size.width * 0.48f + auraShiftX, size.height * 0.44f)
-                val primaryRadius = size.minDimension * 0.72f
+                val primaryRadius = size.minDimension * 0.66f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            beamColor.copy(alpha = 0.28f),
-                            beamColor.copy(alpha = 0.08f),
+                            beamColor.copy(alpha = 0.14f),
+                            beamColor.copy(alpha = 0.04f),
                             Color.Transparent,
                         ),
                         center = primaryCenter,
@@ -372,11 +378,11 @@ fun InteractivePhoneStage(
                     center = primaryCenter,
                 )
                 val secondaryCenter = Offset(size.width * 0.56f - auraShiftX * 0.6f, size.height * 0.56f)
-                val secondaryRadius = size.minDimension * 0.52f
+                val secondaryRadius = size.minDimension * 0.46f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            beamColor.copy(alpha = 0.14f),
+                            beamColor.copy(alpha = 0.07f),
                             Color.Transparent,
                         ),
                         center = secondaryCenter,
@@ -874,7 +880,7 @@ private class FilamentCockpitRenderer(
             runCatching { mi.setParameter("baseColorFactor", 0.0f, 0.0f, 0.0f, 1.0f) }
         }
         if (mat.hasParameter("emissiveFactor")) {
-            runCatching { mi.setParameter("emissiveFactor", 1.18f, 1.18f, 1.18f) }
+            runCatching { mi.setParameter("emissiveFactor", 1.02f, 1.02f, 1.02f) }
         }
         if (mat.hasParameter("metallicFactor")) {
             runCatching { mi.setParameter("metallicFactor", 0.0f) }

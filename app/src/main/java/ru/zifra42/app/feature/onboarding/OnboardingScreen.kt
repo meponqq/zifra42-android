@@ -161,13 +161,24 @@ fun OnboardingScreen(
     }
 
     val previewTokens = ZifraColors.tokens(settings.palette, settings.themeMode, systemDark)
+    val sceneInk = if (step == 3) {
+        previewTokens.scheduleAccent
+    } else if (previewTokens.isLight) {
+        Color(0xFF18181B)
+    } else {
+        Color(0xFFF3F3F5)
+    }
     val atmosphericBg = animateColorAsState(
-        targetValue = if (previewTokens.isLight) colors.background else Color(PhoneScreenCanvas.bodyColorForPalette(settings.palette)),
+        targetValue = when {
+            previewTokens.isLight -> colors.background
+            step == 3 -> Color(PhoneScreenCanvas.bodyColorForPalette(settings.palette))
+            else -> Color(0xFF0D0E11)
+        },
         animationSpec = tween(durationMillis = if (animationsEnabled) 380 else 0),
         label = "onboardingBackdrop",
     )
     val atmosphericGlow = animateColorAsState(
-        targetValue = previewTokens.scheduleAccent.copy(alpha = if (previewTokens.isLight) 0.14f else 0.22f),
+        targetValue = sceneInk.copy(alpha = if (step == 3) (if (previewTokens.isLight) 0.12f else 0.18f) else 0.0f),
         animationSpec = tween(durationMillis = if (animationsEnabled) 380 else 0),
         label = "onboardingGlow",
     )
@@ -219,12 +230,14 @@ fun OnboardingScreen(
             .fillMaxSize()
             .drawBehind {
                 drawRect(if (isAmoled) Color.Black else atmosphericBg.value)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(atmosphericGlow.value, Color.Transparent),
-                        endY = glowEndY,
-                    ),
-                )
+                if (atmosphericGlow.value.alpha > 0.001f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(atmosphericGlow.value, Color.Transparent),
+                            endY = glowEndY,
+                        ),
+                    )
+                }
             }
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = ZifraSpacing.screenHorizontal),
@@ -284,7 +297,7 @@ fun OnboardingScreen(
                                         scaleX = (pagerOffsetProvider() - index + 1f).coerceIn(0f, 1f)
                                     }
                                     .clip(CircleShape)
-                                    .background(previewTokens.scheduleAccent),
+                                    .background(sceneInk),
                             )
                         }
                     }
@@ -506,7 +519,7 @@ private fun OnboardingIntroDeck(
                     Text(
                         text = "${pair.num} пара",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (colors.isLight) Color.White else Color(0xFF06090F),
+                        color = colors.onAccent,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
@@ -593,11 +606,7 @@ private fun OnboardingIntroDeck(
                     .semantics { contentDescription = "${slot.num}-я пара: ${slot.title}" },
                 shape = CircleShape,
                 color = if (selected) colors.scheduleAccent else colors.surface,
-                contentColor = if (selected) {
-                    if (colors.isLight) Color.White else Color(0xFF06090F)
-                } else {
-                    colors.textSecondary
-                },
+                contentColor = if (selected) colors.onAccent else colors.textSecondary,
                 border = BorderStroke(1.dp, if (selected) colors.scheduleAccent else colors.border),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -737,37 +746,6 @@ private fun OnboardingEiosDeck(
         onSelect = onSelectTab,
         modifier = Modifier.fillMaxWidth(),
     )
-
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FeatureMiniChip(icon = ZifraIcons.Key, label = "Telegram / ЭИОС вход")
-        FeatureMiniChip(icon = ZifraIcons.NotificationsActive, label = "Умные напоминания")
-    }
-}
-
-@Composable
-private fun FeatureMiniChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-) {
-    val colors = LocalZifraColors.current
-    Surface(
-        shape = ZifraShapes.control,
-        color = colors.surface.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, colors.border),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(icon, contentDescription = null, tint = colors.scheduleAccent, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = colors.textPrimary, fontWeight = FontWeight.Medium)
-        }
-    }
 }
 
 @Composable

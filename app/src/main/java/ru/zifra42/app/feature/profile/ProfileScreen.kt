@@ -90,6 +90,7 @@ import ru.zifra42.app.core.designsystem.ZifraSwitch
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.ThemeMode
+import ru.zifra42.app.core.model.UpdateChannel
 import ru.zifra42.app.core.model.UserSettings
 import ru.zifra42.app.core.model.ZifraFont
 import ru.zifra42.app.core.model.ZifraPalette
@@ -132,14 +133,14 @@ fun ProfileRoute(
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var downloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
 
-    fun triggerUpdateCheck() {
+    fun triggerUpdateCheck(channel: UpdateChannel = settings.updateChannel) {
         val updater = appUpdater ?: return
         showUpdateSheet = true
         checkingUpdate = true
         updateResult = null
         downloadState = UpdateDownloadState.Idle
         scope.launch {
-            updateResult = updater.checkLatestRelease()
+            updateResult = updater.checkLatestRelease(channel = channel)
             checkingUpdate = false
         }
     }
@@ -204,7 +205,8 @@ fun ProfileRoute(
         onOpenNotificationSettings = { openNotificationSettings(context) },
         onClearScheduleCache = { showClearCacheDialog = true },
         onOpenGroupPicker = onOpenGroupPicker,
-        onCheckUpdates = if (appUpdater != null) ::triggerUpdateCheck else null,
+        onUpdateChannelChange = { value -> scope.launch { settingsStore.setUpdateChannel(value) } },
+        onCheckUpdates = if (appUpdater != null) { { triggerUpdateCheck(settings.updateChannel) } } else null,
         onOpenUrl = { url -> openUrl(context, url) },
     )
     if (showLogoutDialog) {
@@ -254,10 +256,15 @@ fun ProfileRoute(
     }
     if (showUpdateSheet && appUpdater != null) {
         UpdateBottomSheet(
+            channel = settings.updateChannel,
             checking = checkingUpdate,
             result = updateResult,
             downloadState = downloadState,
-            onRetryCheck = ::triggerUpdateCheck,
+            onRetryCheck = { triggerUpdateCheck(settings.updateChannel) },
+            onSwitchToBeta = {
+                scope.launch { settingsStore.setUpdateChannel(UpdateChannel.BETA) }
+                triggerUpdateCheck(UpdateChannel.BETA)
+            },
             onDownload = { release ->
                 scope.launch {
                     appUpdater.downloadAndVerify(release) { st -> downloadState = st }
@@ -305,6 +312,7 @@ fun ProfileScreen(
     onOpenNotificationSettings: () -> Unit = {},
     onClearScheduleCache: () -> Unit = {},
     onOpenGroupPicker: (() -> Unit)? = null,
+    onUpdateChannelChange: (UpdateChannel) -> Unit = {},
     onCheckUpdates: (() -> Unit)? = null,
     onOpenUrl: (String) -> Unit = {},
 ) {
@@ -576,9 +584,23 @@ fun ProfileScreen(
                             )
                             if (onCheckUpdates != null) {
                                 HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                                ) {
+                                    SettingLabel("Канал обновлений")
+                                    ZifraSegmentedControl(
+                                        options = UpdateChannel.entries,
+                                        selected = settings.updateChannel,
+                                        label = { it.title },
+                                        onSelect = onUpdateChannelChange,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                                 ZifraListItem(
                                     title = "Проверить обновления",
-                                    subtitle = "Релизы GitHub с проверкой SHA-256",
+                                    subtitle = "Канал «${settings.updateChannel.title}» · GitHub Releases + SHA-256",
                                     leadingIcon = ZifraIcons.Download,
                                     onClick = onCheckUpdates,
                                 )
@@ -978,10 +1000,12 @@ private fun openNotificationSettings(context: Context) {
 
 @Composable
 private fun UpdateBottomSheet(
+    channel: UpdateChannel,
     checking: Boolean,
     result: UpdateCheckResult?,
     downloadState: UpdateDownloadState,
     onRetryCheck: () -> Unit,
+    onSwitchToBeta: () -> Unit,
     onDownload: (ReleaseInfo) -> Unit,
     onInstall: (java.io.File) -> Unit,
     onOpenReleasesPage: () -> Unit,
@@ -995,7 +1019,25 @@ private fun UpdateBottomSheet(
             horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Обновление приложения", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    Text("Обновление приложения", style = MaterialTheme.typography.titleLarge)
+                    Box(
+                        modifier = Modifier
+                            .clip(ZifraShapes.tiny)
+                            .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = channel.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.scheduleAccent,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
                 Text(
                     "Текущая версия: ${BuildConfig.VERSION_NAME}",
                     style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
@@ -1033,11 +1075,23 @@ private fun UpdateBottomSheet(
             }
             result is UpdateCheckResult.NoReleases -> {
                 Text(
-                    "На GitHub пока нет опубликованных релизов. Проверьте позже.",
+                    text = if (channel == UpdateChannel.STABLE) {
+                        "Стабильных релизов на GitHub пока нет. Вы можете переключиться на канал «Бета»."
+                    } else {
+                        "На GitHub пока нет опубликованных релизов. Проверьте позже."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
                 )
                 Spacer(Modifier.height(ZifraSpacing.md))
+                if (channel == UpdateChannel.STABLE) {
+                    ZifraButton(
+                        text = "Переключиться на бету",
+                        onClick = onSwitchToBeta,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(ZifraSpacing.sm))
+                }
                 ZifraButton(
                     text = "Повторить",
                     onClick = onRetryCheck,

@@ -234,7 +234,7 @@ fun ZifraLessonCard(
                                 "${lesson.pairNumber} пара",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = when {
-                                    isCurrent -> if (colors.isLight) Color.White else Color(0xFF06090F)
+                                    isCurrent -> colors.onAccent
                                     isNext -> colors.scheduleAccent
                                     else -> colors.textSecondary
                                 },

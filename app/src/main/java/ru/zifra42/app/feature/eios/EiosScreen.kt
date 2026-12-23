@@ -718,7 +718,7 @@ private fun ChatSection(onOpenChat: (DemoChat) -> Unit) {
                             Text(
                                 chat.unread.toString(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (colors.isLight) Color.White else Color(0xFF06090F),
+                                color = colors.onAccent,
                                 fontWeight = FontWeight.Bold,
                             )
                         }

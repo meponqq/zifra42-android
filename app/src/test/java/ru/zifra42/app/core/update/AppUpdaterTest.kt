@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import ru.zifra42.app.core.model.UpdateChannel
 
 class AppUpdaterTest {
     @get:Rule
@@ -15,6 +16,8 @@ class AppUpdaterTest {
     @Test
     fun semVerComparisonHandlesAlphaAndStableTags() {
         assertTrue(isNewerVersion("v0.1.0-alpha.2", "0.1.0-alpha.1"))
+        assertTrue(isNewerVersion("v0.1.0-beta.12", "0.1.0-beta.2"))
+        assertTrue(isNewerVersion("v0.1.0", "0.1.0-beta.99"))
         assertTrue(isNewerVersion("v0.1.0", "0.1.0-alpha.9"))
         assertTrue(isNewerVersion("v0.2.0", "0.1.9"))
         assertTrue(isNewerVersion("v1.0.0", "0.9.9"))
@@ -74,5 +77,30 @@ class AppUpdaterTest {
         assertTrue(verifyFileSha256(file, actual.uppercase()))
         assertFalse(verifyFileSha256(file, "0".repeat(64)))
         assertFalse(verifyFileSha256(file, "short"))
+    }
+
+    @Test
+    fun selectReleaseCandidateRespectsStableAndBetaChannels() {
+        val candidates = listOf(
+            ReleaseCandidate("v0.2.0-beta.15", prerelease = true, draft = false),
+            ReleaseCandidate("v0.1.0", prerelease = false, draft = false),
+            ReleaseCandidate("v0.2.0-beta.2", prerelease = true, draft = false),
+            ReleaseCandidate("v0.3.0", prerelease = false, draft = true),
+        )
+        assertEquals("v0.1.0", selectReleaseCandidate(candidates, UpdateChannel.STABLE)?.tagName)
+        assertEquals("v0.2.0-beta.15", selectReleaseCandidate(candidates, UpdateChannel.BETA)?.tagName)
+
+        val betaOnly = listOf(
+            ReleaseCandidate("v0.1.0-beta.1", prerelease = true, draft = false),
+            ReleaseCandidate("v0.1.0-beta.3", prerelease = true, draft = false),
+        )
+        assertNull(selectReleaseCandidate(betaOnly, UpdateChannel.STABLE))
+        assertEquals("v0.1.0-beta.3", selectReleaseCandidate(betaOnly, UpdateChannel.BETA)?.tagName)
+
+        val stableNewer = listOf(
+            ReleaseCandidate("v0.1.0-beta.99", prerelease = true, draft = false),
+            ReleaseCandidate("v0.1.0", prerelease = false, draft = false),
+        )
+        assertEquals("v0.1.0", selectReleaseCandidate(stableNewer, UpdateChannel.BETA)?.tagName)
     }
 }

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import ru.zifra42.app.BuildConfig
+import ru.zifra42.app.core.model.UpdateChannel
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -22,7 +23,7 @@ import java.security.MessageDigest
 private const val GITHUB_RELEASES_LATEST_URL =
     "https://api.github.com/repos/meponqq/zifra42-android/releases/latest"
 private const val GITHUB_RELEASES_LIST_URL =
-    "https://api.github.com/repos/meponqq/zifra42-android/releases?per_page=1"
+    "https://api.github.com/repos/meponqq/zifra42-android/releases?per_page=15"
 private const val CHECKSUMS_FILE_NAME = "SHA256SUMS.txt"
 
 @Serializable
@@ -70,13 +71,45 @@ sealed interface UpdateDownloadState {
     data class Error(val message: String) : UpdateDownloadState
 }
 
-/**
- * Pure JVM-testable version comparator supporting SemVer + alpha/beta/rc prerelease suffixes.
- * Examples:
- * - v0.1.0-alpha.2 > 0.1.0-alpha.1
- * - 0.1.0 > 0.1.0-alpha.9
- * - 0.2.0 > 0.1.9
- */
+internal data class ReleaseCandidate(
+    val tagName: String,
+    val prerelease: Boolean,
+    val draft: Boolean,
+)
+
+/** Selects the highest SemVer non-draft release matching the requested channel. */
+internal fun selectReleaseCandidate(
+    candidates: List<ReleaseCandidate>,
+    channel: UpdateChannel,
+): ReleaseCandidate? {
+    val eligible = candidates.filter { candidate ->
+        !candidate.draft && (channel == UpdateChannel.BETA || !candidate.prerelease)
+    }
+    if (eligible.isEmpty()) return null
+    return eligible.maxWithOrNull { a, b ->
+        val va = parseSemVer(a.tagName)
+        val vb = parseSemVer(b.tagName)
+        when {
+            va != null && vb != null -> compareSemVer(va, vb)
+            va != null -> 1
+            vb != null -> -1
+            else -> 0
+        }
+    }
+}
+
+private fun selectReleaseDto(
+    releases: List<GitHubReleaseDto>,
+    channel: UpdateChannel,
+): GitHubReleaseDto? {
+    val picked = selectReleaseCandidate(
+        releases.map { ReleaseCandidate(it.tagName, it.prerelease, it.draft) },
+        channel,
+    ) ?: return null
+    return releases.firstOrNull { !it.draft && it.tagName == picked.tagName }
+}
+
+/** Pure JVM-testable version comparator supporting SemVer + alpha/beta/rc prerelease suffixes. */
 fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
     val remote = parseSemVer(remoteTag) ?: return false
     val current = parseSemVer(currentVersion) ?: return false
@@ -196,10 +229,11 @@ class AppUpdater(
     private val json: Json,
 ) {
     suspend fun checkLatestRelease(
+        channel: UpdateChannel = UpdateChannel.BETA,
         currentVersion: String = BuildConfig.VERSION_NAME,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         try {
-            val dto = fetchLatestReleaseDto() ?: return@withContext UpdateCheckResult.NoReleases
+            val dto = fetchReleaseForChannel(channel) ?: return@withContext UpdateCheckResult.NoReleases
             if (dto.draft) return@withContext UpdateCheckResult.NoReleases
             if (!isNewerVersion(dto.tagName, currentVersion)) {
                 return@withContext UpdateCheckResult.UpToDate(currentVersion)
@@ -225,19 +259,20 @@ class AppUpdater(
         }
     }
 
-    private fun fetchLatestReleaseDto(): GitHubReleaseDto? {
-        val latestReq = Request.Builder()
-            .url(GITHUB_RELEASES_LATEST_URL)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
-            .build()
-        httpClient.newCall(latestReq).execute().use { resp ->
-            if (resp.isSuccessful) {
-                val body = resp.body.string()
-                return json.decodeFromString<GitHubReleaseDto>(body)
-            }
-            if (resp.code != 404) {
-                throw IOException("GitHub API вернул HTTP ${resp.code}")
+    private fun fetchReleaseForChannel(channel: UpdateChannel): GitHubReleaseDto? {
+        if (channel == UpdateChannel.STABLE) {
+            val latestReq = Request.Builder()
+                .url(GITHUB_RELEASES_LATEST_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+            httpClient.newCall(latestReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val dto = json.decodeFromString<GitHubReleaseDto>(resp.body.string())
+                    if (!dto.draft && !dto.prerelease) return dto
+                } else if (resp.code != 404) {
+                    throw IOException("GitHub API вернул HTTP ${resp.code}")
+                }
             }
         }
         val listReq = Request.Builder()
@@ -248,7 +283,7 @@ class AppUpdater(
         httpClient.newCall(listReq).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("GitHub API вернул HTTP ${resp.code}")
             val list = json.decodeFromString<List<GitHubReleaseDto>>(resp.body.string())
-            return list.firstOrNull { !it.draft }
+            return selectReleaseDto(list, channel)
         }
     }
 

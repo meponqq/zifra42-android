@@ -2,22 +2,36 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.gitignore'
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
-      tag_name:
-        description: 'Release tag (for example v0.1.0-alpha.2)'
+      channel:
+        description: 'Release channel'
         required: true
-        type: string
-      prerelease:
-        description: 'Mark release as prerelease'
+        default: 'beta'
+        type: choice
+        options:
+          - beta
+          - stable
+      version:
+        description: 'Version override without leading v (required for stable, optional for beta)'
         required: false
-        default: true
-        type: boolean
+        default: ''
+        type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -44,23 +58,56 @@ jobs:
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag_name }}"
-            PRERELEASE="${{ github.event.inputs.prerelease }}"
-          else
+            CHANNEL="${{ github.event.inputs.channel }}"
+            INPUT_VER="${{ github.event.inputs.version }}"
+            if [ "$CHANNEL" = "stable" ]; then
+              if [ -z "$INPUT_VER" ]; then
+                echo "Error: version input is required for stable release." >&2
+                exit 1
+              fi
+              TAG="v${INPUT_VER#v}"
+              PRERELEASE="false"
+              MAKE_LATEST="true"
+            else
+              if [ -n "$INPUT_VER" ]; then
+                TAG="v${INPUT_VER#v}"
+              else
+                TAG="v0.1.0-beta.${{ github.run_number }}"
+              fi
+              PRERELEASE="true"
+              MAKE_LATEST="false"
+            fi
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${GITHUB_REF_NAME}"
             if [[ "$TAG" == *-* ]]; then
+              CHANNEL="beta"
               PRERELEASE="true"
+              MAKE_LATEST="false"
             else
+              CHANNEL="stable"
               PRERELEASE="false"
+              MAKE_LATEST="true"
             fi
+          else
+            # Automatic beta pre-release on push to main
+            CHANNEL="beta"
+            TAG="v0.1.0-beta.${{ github.run_number }}"
+            PRERELEASE="true"
+            MAKE_LATEST="false"
           fi
+          VERSION_NAME="${TAG#v}"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "make_latest=$MAKE_LATEST" >> "$GITHUB_OUTPUT"
 
       - name: Run tests and lint
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug \
+            -PoverrideVersionName="${{ steps.meta.outputs.version_name }}" \
+            -PoverrideVersionCode="${{ github.run_number }}"
 
       - name: Build APKs (signed release when keystore secrets exist, else debug universal)
         id: build
@@ -72,10 +119,14 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version_name }}"
+          CODE="${{ github.run_number }}"
           mkdir -p release-assets
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
             echo "$KEYSTORE_B64" | base64 -d > /tmp/upload.jks
             ./gradlew --no-daemon :app:assembleRelease -PreleaseAbiSplits=true \
+              -PoverrideVersionName="$VER" \
+              -PoverrideVersionCode="$CODE" \
               -Pandroid.injected.signing.store.file=/tmp/upload.jks \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
@@ -90,11 +141,13 @@ jobs:
                 *) cp "$apk" "release-assets/zifra42-${TAG}.apk" ;;
               esac
             done
-            echo "channel=release" >> "$GITHUB_OUTPUT"
+            echo "artifact_mode=release" >> "$GITHUB_OUTPUT"
           else
-            ./gradlew --no-daemon :app:assembleDebug
+            ./gradlew --no-daemon :app:assembleDebug \
+              -PoverrideVersionName="$VER" \
+              -PoverrideVersionCode="$CODE"
             cp app/build/outputs/apk/debug/app-debug.apk "release-assets/zifra42-${TAG}-universal-debug.apk"
-            echo "channel=debug-unsigned" >> "$GITHUB_OUTPUT"
+            echo "artifact_mode=debug-unsigned" >> "$GITHUB_OUTPUT"
           fi
           (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
           cat release-assets/SHA256SUMS.txt
@@ -103,17 +156,24 @@ jobs:
         shell: bash
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
-          PREV_TAG="$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -n 1 || true)"
+          CHANNEL="${{ steps.meta.outputs.channel }}"
+          if [ "$CHANNEL" = "stable" ]; then
+            PREV_TAG="$(git tag --sort=-creatordate | grep -vE "^${TAG}$|-" | head -n 1 || true)"
+            CHANNEL_BADGE="Стабильный релиз"
+          else
+            PREV_TAG="$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -n 1 || true)"
+            CHANNEL_BADGE="Бета-сборка"
+          fi
           if [ -n "$PREV_TAG" ]; then
             RANGE="${PREV_TAG}..HEAD"
           else
             RANGE="-n 20"
           fi
           {
-            echo "## Zifra 42 Android ${TAG}"
+            echo "## Zifra 42 Android ${TAG} (${CHANNEL_BADGE})"
             echo ""
-            if [ "${{ steps.build.outputs.channel }}" = "debug-unsigned" ]; then
-              echo "> Сборка опубликована как debug-preview APK (релизный upload keystore пока не настроен в GitHub Secrets)."
+            if [ "${{ steps.build.outputs.artifact_mode }}" = "debug-unsigned" ]; then
+              echo "> Сборка опубликована как debug APK (релизный upload keystore пока не настроен в GitHub Secrets)."
               echo ""
             fi
             echo "### Новое"
@@ -147,9 +207,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: "Zifra 42 Android ${{ steps.meta.outputs.tag }}"
           body_path: release-notes.md
           prerelease: ${{ steps.meta.outputs.prerelease }}
+          make_latest: ${{ steps.meta.outputs.make_latest }}
           files: |
             release-assets/*.apk
             release-assets/SHA256SUMS.txt

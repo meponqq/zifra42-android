@@ -17,8 +17,8 @@ android {
         applicationId = "ru.zifra42.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0-alpha.1"
+        versionCode = (project.findProperty("overrideVersionCode") as? String)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("overrideVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.1.0-beta.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         // Один публичный домен Mini App и Rust backend (сервер shield).

@@ -35,8 +35,10 @@ data class ZifraColorTokens(
 ) {
     val scheduleAccent: Color
         get() = if (accent == GraphiteDark.accent || accent == GraphiteLight.accent) {
-            if (isLight) Color(0xFF00658B) else Color(0xFF38BDF8)
-        } else lerp(accent, textPrimary, 0.22f)
+            accent
+        } else {
+            lerp(accent, textPrimary, 0.22f)
+        }
 }
 
 /** Начальная палитра Graphite из нового ТЗ. */

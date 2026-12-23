@@ -2,8 +2,11 @@ package ru.zifra42.app.core.designsystem
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -15,16 +18,15 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Palette
@@ -48,10 +50,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 /** Единый набор контурных иконок. Цвет всегда задаёт вызывающий экран. */
 object ZifraIcons {
     val Home: ImageVector = Icons.Outlined.Home
-    val Eios: ImageVector = Icons.Outlined.MenuBook
+    val Eios: ImageVector = Icons.AutoMirrored.Outlined.MenuBook
     val Profile: ImageVector = Icons.Outlined.PersonOutline
     val Bell: ImageVector = Icons.Outlined.NotificationsNone
     val NotificationsActive: ImageVector = Icons.Outlined.NotificationsActive
+    val VolumeUp: ImageVector = Icons.AutoMirrored.Outlined.VolumeUp
+    val Coffee: ImageVector = Icons.Outlined.LocalCafe
     val Snooze: ImageVector = Icons.Outlined.Snooze
     val Gallery: ImageVector = Icons.Outlined.Palette
     val Today: ImageVector = Icons.Outlined.Today
@@ -66,7 +70,7 @@ object ZifraIcons {
     val Download: ImageVector = Icons.Outlined.Download
     val Delete: ImageVector = Icons.Outlined.DeleteOutline
     val Error: ImageVector = Icons.Outlined.ErrorOutline
-    val Task: ImageVector = Icons.Outlined.EventNote
+    val Task: ImageVector = Icons.AutoMirrored.Outlined.EventNote
     val Expand: ImageVector = Icons.Outlined.ExpandMore
     val Info: ImageVector = Icons.Outlined.Info
     val Link: ImageVector = Icons.Outlined.Link

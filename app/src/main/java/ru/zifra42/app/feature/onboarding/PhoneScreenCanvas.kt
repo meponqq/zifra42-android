@@ -92,7 +92,7 @@ object PhoneScreenCanvas {
     private val paletteSpecs = listOf(
         PaletteSpec(ZifraPalette.OBSIDIAN, "Обсидиан", 0xFF38BDF8.toInt(), 0xFF05070B.toInt(), 0xFF0E2842.toInt(), "OLED-чёрный и лед"),
         PaletteSpec(ZifraPalette.SAPPHIRE, "Сапфир", 0xFF818CF8.toInt(), 0xFF080B1B.toInt(), 0xFF182459.toInt(), "Бархатный кобальт"),
-        PaletteSpec(ZifraPalette.GRAPHITE, "Графит", 0xFFF3F3F5.toInt(), 0xFF0A0A0D.toInt(), 0xFF202436.toInt(), "Строгий монохром"),
+        PaletteSpec(ZifraPalette.GRAPHITE, "Графит", 0xFFF4F4F5.toInt(), 0xFF0A0A0D.toInt(), 0xFF16181F.toInt(), "Строгий монохром"),
         PaletteSpec(ZifraPalette.EMERALD, "Изумруд", 0xFF2DD4BF.toInt(), 0xFF06120F.toInt(), 0xFF103830.toInt(), "Мята и хвоя"),
         PaletteSpec(ZifraPalette.TERRACOTTA, "Терракота", 0xFFFB923C.toInt(), 0xFF130B07.toInt(), 0xFF432515.toInt(), "Тёплый янтарь"),
         PaletteSpec(ZifraPalette.RUBY, "Рубин", 0xFFFB7185.toInt(), 0xFF180911.toInt(), 0xFF451429.toInt(), "Глубокий коралл"),
@@ -171,7 +171,7 @@ object PhoneScreenCanvas {
 
     fun accentForPalette(palette: ZifraPalette, light: Boolean): Int {
         if (palette == ZifraPalette.GRAPHITE) {
-            return if (light) 0xFF00658B.toInt() else 0xFF38BDF8.toInt()
+            return if (light) 0xFF18181B.toInt() else 0xFFF4F4F5.toInt()
         }
         return paletteSpecs.first { it.palette == palette }.accentHex
     }
@@ -585,46 +585,48 @@ object PhoneScreenCanvas {
 
     private fun drawEiosScreen(p: Pen, activeTab: Int, indicatorPos: Float) {
         val tab = activeTab.coerceIn(0, 3)
-        // Padded cleanly inside rounded phone bezel corner.
-        p.label("ЭИОС", 24f, 32f, 12f, p.dim, 550, 120f)
-        p.label("Учебный журнал", 24f, 56f, 22f, p.white, 720, 270f)
-        p.label("Пример · не ваши данные", 24f, 79f, 12f, p.dim, 480, 250f)
+        // Padded cleanly inside rounded phone bezel corner, matching appScreens.ts.
+        p.label("ЭИОС", 24f, 30f, 12f, p.dim, 550, 120f)
+        p.label("Учебный журнал", 24f, 54f, 22f, p.white, 730, 260f)
+        p.label("Пример · не ваши данные", 24f, 77f, 12f, p.dim, 490, 250f)
+        p.iconRefresh(302f, 44f, 17f, p.dim)
+        p.iconExit(350f, 44f, 16f, p.dim)
 
         // Smooth sliding 4-tab bar.
-        p.roundBox(14f, 98f, 365f, 52f, 15f, p.panel, p.border)
+        p.roundBox(14f, 96f, 365f, 52f, 15f, p.panel, p.border)
         val indicatorX = 19f + 89f * indicatorPos.coerceIn(0f, 3f)
-        p.roundBox(indicatorX, 103f, 86f, 42f, 11f, ColorUtils.setAlphaComponent(p.accent, 42), ColorUtils.setAlphaComponent(p.accent, 150))
+        p.roundBox(indicatorX, 101f, 86f, 42f, 11f, ColorUtils.setAlphaComponent(p.accent, 38), ColorUtils.setAlphaComponent(p.accent, 140))
         val labels = listOf("Оценки", "Задания", "Курсы", "Чат")
         labels.forEachIndexed { i, title ->
             val col = if (i == tab) p.accent else p.dim
             val cx = 62f + i * 89f
             when (i) {
-                0 -> p.iconBook(cx - 27f, 124f, 12f, col)
-                1 -> p.iconPencil(cx - 29f, 124f, 12f, col)
-                2 -> p.iconCap(cx - 26f, 124f, 12f, col)
-                else -> p.iconChat(cx - 21f, 124f, 12f, col)
+                0 -> p.iconBook(cx - 27f, 122f, 12f, col)
+                1 -> p.iconPencil(cx - 29f, 122f, 12f, col)
+                2 -> p.iconCap(cx - 26f, 122f, 12f, col)
+                else -> p.iconChat(cx - 21f, 122f, 12f, col)
             }
-            p.center(title, cx + 6f, 124f, 11f, col, if (i == tab) 700 else 560, 62f)
+            p.center(title, cx + 6f, 122f, 11f, col, if (i == tab) 700 else 560, 62f)
         }
 
         // Action banner.
-        p.roundBox(14f, 164f, 365f, 86f, 15f, p.panel, p.border)
-        p.label("Что делать сегодня", 29f, 187f, 15.5f, p.white, 700, 280f)
-        p.iconChevronRight(349f, 187f, 14f, p.accent)
-        p.label("Базы данных · Практическая № 4", 29f, 213f, 11.5f, p.dim, 500, 270f)
-        p.label("Отчёт по лабораторной", 29f, 233f, 14.5f, p.white, 660, 250f)
-        p.right("сегодня", 362f, 233f, 11f, p.accent, 650, 80f)
+        p.roundBox(14f, 160f, 365f, 88f, 15f, p.panel, p.border)
+        p.label("Что делать сегодня", 29f, 183f, 15.5f, p.white, 700, 280f)
+        p.iconChevronRight(349f, 183f, 14f, p.accent)
+        p.label("Компьютерные сети · Задание", 29f, 209f, 11.5f, p.dim, 520, 270f)
+        p.label("Отчёт по лабораторной", 29f, 230f, 14.5f, p.white, 675, 250f)
+        p.right("сегодня", 362f, 230f, 11f, p.accent, 650, 80f)
 
         when (tab) {
             1 -> {
-                p.label("БЛИЖАЙШИЕ 7 ДНЕЙ", 18f, 278f, 11f, p.dim, 600, 220f)
+                p.label("БЛИЖАЙШИЕ 7 ДНЕЙ", 18f, 276f, 11f, p.dim, 600, 220f)
                 val tasks = listOf(
                     Triple("Нормализация таблиц", "Базы данных · Задание", "до 25 дек"),
                     Triple("Написать конспект", "Математика · Задание", "до 27 дек"),
                     Triple("Итоговый тест", "Компьютерные сети", "до 30 дек"),
                 )
                 tasks.forEachIndexed { i, (t, s, due) ->
-                    val y = 296f + i * 84f
+                    val y = 294f + i * 84f
                     p.roundBox(14f, y, 365f, 72f, 15f, p.panel, p.border)
                     p.label(s, 29f, y + 23f, 11.5f, p.dim, 500, 250f)
                     p.label(t, 29f, y + 48f, 15f, p.white, 660, 240f)
@@ -632,14 +634,14 @@ object PhoneScreenCanvas {
                 }
             }
             2 -> {
-                p.label("КОМНАТЫ ДИСЦИПЛИН", 18f, 278f, 11f, p.dim, 600, 220f)
+                p.label("КОМНАТЫ ДИСЦИПЛИН", 18f, 276f, 11f, p.dim, 600, 220f)
                 val courses = listOf(
                     Triple("Основы проектирования БД", "14 материалов · 72%", 0.72f),
                     Triple("Разработка программных модулей", "9 материалов · 48%", 0.48f),
                     Triple("Высшая математика", "12 материалов · 35%", 0.35f),
                 )
                 courses.forEachIndexed { i, (t, meta, frac) ->
-                    val y = 296f + i * 90f
+                    val y = 294f + i * 90f
                     p.roundBox(14f, y, 365f, 78f, 16f, p.panel, p.border)
                     p.label(t, 29f, y + 24f, 14f, p.white, 660, 310f)
                     p.label(meta, 29f, y + 45f, 11.5f, p.dim, 500, 280f)
@@ -647,17 +649,17 @@ object PhoneScreenCanvas {
                 }
             }
             3 -> {
-                p.label("ПЕРЕПИСКИ", 18f, 278f, 11f, p.dim, 600, 180f)
-                p.right("3 диалога", 374f, 278f, 11f, p.dim, 500, 100f)
+                p.label("ПЕРЕПИСКИ", 18f, 276f, 11f, p.dim, 600, 180f)
+                p.right("3 диалога", 374f, 276f, 11f, p.dim, 500, 100f)
                 val chats = listOf(
                     arrayOf("ИС", "ИС-251 · группа", "Староста: Методичку прикрепил", "10:42", "2"),
                     arrayOf("ВМ", "Куратор · Волкова М.С.", "Вы: Спасибо, посмотрю вечером", "Вчера", "0"),
                     arrayOf("КП", "Команда проекта", "Лебедев: Схема БД в курсе", "Вчера", "1"),
                 )
                 chats.forEachIndexed { i, row ->
-                    val y = 296f + i * 86f
+                    val y = 294f + i * 86f
                     p.roundBox(14f, y, 365f, 74f, 16f, p.panel, p.border)
-                    p.roundBox(28f, y + 17f, 40f, 40f, 20f, ColorUtils.setAlphaComponent(p.accent, 38), ColorUtils.setAlphaComponent(p.accent, 110))
+                    p.roundBox(28f, y + 17f, 40f, 40f, 20f, ColorUtils.setAlphaComponent(p.accent, 34), ColorUtils.setAlphaComponent(p.accent, 110))
                     p.center(row[0], 48f, y + 37f, 13f, p.accent, 700, 34f)
                     p.label(row[1], 80f, y + 27f, 13.5f, p.white, 680, 210f)
                     p.label(row[2], 80f, y + 48f, 11.5f, p.dim, 480, 224f)
@@ -669,32 +671,45 @@ object PhoneScreenCanvas {
                 }
             }
             else -> {
-                p.roundBox(14f, 264f, 365f, 144f, 18f, p.panel, p.border)
-                p.roundBox(197f, 268f, 1f, 136f, 0f, p.border)
-                p.label("Средний балл", 31f, 286f, 12f, p.dim, 500, 140f)
-                p.label("4.62", 31f, 321f, 29f, p.white, 730, 110f)
-                p.label("из 5,0", 112f, 327f, 11.5f, p.dim, 500, 60f)
-                p.meter(31f, 346f, 148f, 0.924f, p.accent, 6f)
-                p.label("8 оценок", 31f, 368f, 11.5f, p.dim, 500, 140f)
-                p.label("Посещаемость", 214f, 286f, 12f, p.dim, 500, 150f)
-                p.label("92%", 214f, 321f, 29f, 0xFF10BA89.toInt(), 730, 120f)
-                p.label("4 ч пропусков", 214f, 356f, 11.5f, p.dim, 500, 150f)
+                // Unified GPA + Attendance card matching appScreens.ts (clean monochrome numbers).
+                p.roundBox(14f, 259f, 365f, 145f, 18f, p.panel, p.border)
+                p.roundBox(197f, 260f, 1f, 142f, 0f, p.border)
+                p.label("Средний балл", 31f, 281f, 12f, p.dim, 500, 140f)
+                p.label("4.62", 31f, 316f, 29f, p.white, 730, 110f)
+                p.label("из 5,0", 108f, 321f, 11f, p.dim, 500, 60f)
+                p.meter(31f, 338f, 149f, 0.924f, p.accent, 6f)
+                p.label("8 оценок", 31f, 359f, 11f, p.dim, 510, 140f)
+                p.label("Посещаемость", 214f, 281f, 12f, p.dim, 500, 150f)
+                p.label("72%", 214f, 316f, 28f, p.white, 730, 120f)
+                p.label("14 ч пропусков", 214f, 347f, 11f, p.dim, 510, 150f)
 
-                p.label("ПРЕДМЕТЫ СЕМЕСТРА", 18f, 436f, 11f, p.dim, 600, 220f)
-                p.right("3 предмета", 375f, 436f, 11f, p.dim, 500, 100f)
+                // Filter pills row matching appScreens.ts.
+                listOf("Предметы", "Пропуски", "Долги · 1").forEachIndexed { i, title ->
+                    val px = 14f + i * 101f
+                    if (i == 0) {
+                        p.pill(px, 417f, 96f, 40f, title, p.accent, 11.5f)
+                    } else {
+                        p.roundBox(px, 417f, 96f, 40f, 20f, p.panel, p.border)
+                        p.center(title, px + 48f, 437f, 11.5f, p.dim, 590, 88f)
+                    }
+                }
+
+                p.label("ПРЕДМЕТЫ СЕМЕСТРА", 16f, 478f, 11f, p.dim, 600, 220f)
+                p.right("3 предмета", 375f, 478f, 11f, p.dim, 500, 100f)
 
                 val subjects = listOf(
-                    Triple("Математика", "Волкова М.С. · 2 ч проп.", "4.67" to 0xFF10BA89.toInt()),
-                    Triple("Базы данных", "Лебедев И.А.", "4.50" to p.accent),
-                    Triple("Разработка ПО", "Романова Е.П. · 2 ч проп.", "4.25" to 0xFFE4A834.toInt()),
+                    Triple("Математика", "Иванова А. П. · 2 ч пропусков", "4.62" to 0xFF10BA89.toInt()),
+                    Triple("Компьютерные сети", "Петров Б. С. · 12 ч пропусков", "3.40" to 0xFFE4A834.toInt()),
+                    Triple("Разработка ПО", "Сидорова В. К.", "4.10" to p.accent),
                 )
                 subjects.forEachIndexed { i, (name, sub, markPair) ->
-                    val y = 454f + i * 74f
-                    p.roundBox(14f, y, 365f, 64f, 16f, p.panel, p.border)
-                    p.label(name, 30f, y + 23f, 14f, p.white, 660, 240f)
-                    p.label(sub, 30f, y + 43f, 11.5f, p.dim, 500, 240f)
-                    p.pill(290f, y + 19f, 52f, 26f, markPair.first, markPair.second, 12f)
-                    p.iconChevronDown(358f, y + 32f, 13f, p.dim)
+                    val y = 490f + i * 67f
+                    p.roundBox(14f, y, 365f, 60f, 16f, p.panel, p.border)
+                    p.roundBox(15f, y + 1f, 363f, 1f, 1f, p.shade)
+                    p.label(name, 30f, y + 21f, 13f, p.white, 670, 250f)
+                    p.label(sub, 30f, y + 41f, 11f, p.dim, 520, 245f)
+                    p.pill(296f, y + 17f, 44f, 26f, markPair.first, markPair.second, 11.5f)
+                    p.iconChevronDown(355f, y + 30f, 13f, p.dim)
                 }
             }
         }
@@ -1112,6 +1127,37 @@ object PhoneScreenCanvas {
             path.moveTo(cx - r * 0.45f, cy + r * 0.52f)
             path.lineTo(cx - r * 0.65f, cy + r * 0.95f)
             path.lineTo(cx, cy + r * 0.52f)
+            c.drawPath(path, strokePaint)
+        }
+
+        fun iconRefresh(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.6f
+            val r = s * 0.42f
+            rect.set(cx - r, cy - r, cx + r, cy + r)
+            c.drawArc(rect, -35f, 265f, false, strokePaint)
+            path.rewind()
+            path.moveTo(cx + r * 0.28f, cy - r * 0.92f)
+            path.lineTo(cx + r * 0.88f, cy - r * 0.56f)
+            path.lineTo(cx + r * 0.34f, cy - r * 0.16f)
+            c.drawPath(path, strokePaint)
+        }
+
+        fun iconExit(cx: Float, cy: Float, s: Float, col: Int) {
+            strokePaint.color = col
+            strokePaint.strokeWidth = 1.6f
+            val r = s * 0.42f
+            path.rewind()
+            path.moveTo(cx - r * 0.15f, cy - r)
+            path.lineTo(cx - r * 0.95f, cy - r)
+            path.lineTo(cx - r * 0.95f, cy + r)
+            path.lineTo(cx - r * 0.15f, cy + r)
+            c.drawPath(path, strokePaint)
+            c.drawLine(cx - r * 0.2f, cy, cx + r, cy, strokePaint)
+            path.rewind()
+            path.moveTo(cx + r * 0.45f, cy - r * 0.48f)
+            path.lineTo(cx + r, cy)
+            path.lineTo(cx + r * 0.45f, cy + r * 0.48f)
             c.drawPath(path, strokePaint)
         }
     }
