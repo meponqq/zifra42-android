@@ -2,11 +2,13 @@ package ru.zifra42.app.feature.schedule
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -103,21 +105,30 @@ fun ZifraLessonCard(
     val isPast = timeline.state == LessonState.PAST
     val isCancelled = timeline.state == LessonState.CANCELLED
     val container = when {
-        isCurrent -> lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.09f else 0.10f)
+        isCurrent -> lerp(colors.surfaceElevated, colors.scheduleAccent, if (colors.isLight) 0.09f else 0.11f)
         embedded -> Color.Transparent
         isNext -> colors.surfaceElevated
         else -> colors.surface
     }
-    val borderBrush = remember(isCurrent, isCancelled, embedded, colors.scheduleAccent, colors.error) {
+    val borderBrush = remember(isCurrent, isCancelled, lesson.isSubstitution, embedded, colors.scheduleAccent, colors.error, colors.warning, colors.border, colors.isLight) {
         when {
             isCurrent -> Brush.verticalGradient(
                 colors = listOf(
-                    colors.scheduleAccent.copy(alpha = 0.24f),
-                    colors.scheduleAccent.copy(alpha = 0.10f),
+                    colors.scheduleAccent.copy(alpha = 0.38f),
+                    colors.scheduleAccent.copy(alpha = 0.12f),
                 ),
             )
             isCancelled && !embedded -> Brush.verticalGradient(
                 colors = listOf(colors.error.copy(alpha = 0.36f), colors.error.copy(alpha = 0.18f)),
+            )
+            lesson.isSubstitution && !embedded -> Brush.verticalGradient(
+                colors = listOf(colors.warning.copy(alpha = 0.34f), colors.border),
+            )
+            !embedded -> Brush.verticalGradient(
+                colors = listOf(
+                    if (colors.isLight) colors.border else Color.White.copy(alpha = 0.10f),
+                    colors.border,
+                ),
             )
             else -> null
         }
@@ -129,8 +140,14 @@ fun ZifraLessonCard(
     val endLabel = if (lesson.endMinutes > 0) formatClock(lesson.endMinutes) else ""
     val interactionSource = remember { MutableInteractionSource() }
     val largeText = LocalDensity.current.fontScale >= 1.4f
-    val timeWidth = 60.dp
-    val cardAccentBar = colors.scheduleAccent
+    val timeWidth = 62.dp
+    val railColor = when {
+        isCurrent -> colors.scheduleAccent
+        lesson.isSubstitution && !isCancelled -> colors.warning.copy(alpha = 0.78f)
+        isNext -> colors.scheduleAccent.copy(alpha = 0.45f)
+        else -> null
+    }
+    val railWidth = if (isCurrent) 3.dp else 2.5.dp
 
     Surface(
         onClick = onClick,
@@ -148,19 +165,19 @@ fun ZifraLessonCard(
             else -> BorderStroke(1.dp, border)
         },
         tonalElevation = 0.dp,
-        shadowElevation = androidx.compose.ui.unit.Dp.Hairline,
+        shadowElevation = if (embedded) 0.dp else 1.dp,
     ) {
         Column(
-            modifier = if (isCurrent) {
+            modifier = if (railColor != null) {
                 Modifier.drawWithCache {
-                    val barW = 3.dp.toPx()
+                    val barW = railWidth.toPx()
                     val barInset = 1.dp.toPx()
-                    val vPad = (if (embedded) 14.dp else 20.dp).toPx()
+                    val vPad = (if (embedded) 14.dp else 16.dp).toPx()
                     val barR = CornerRadius(barW / 2f, barW / 2f)
                     onDrawBehind {
                         val barH = (size.height - vPad * 2f).coerceAtLeast(12f)
                         drawRoundRect(
-                            color = cardAccentBar,
+                            color = railColor,
                             topLeft = Offset(barInset, vPad),
                             size = Size(barW, barH),
                             cornerRadius = barR,
@@ -258,6 +275,13 @@ fun ZifraLessonCard(
                             )
                         }
                     }
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .width(1.dp)
+                            .height(54.dp)
+                            .background(colors.divider),
+                    )
                     LessonBody(lesson, timeline.state, Modifier.weight(1f), note = note)
                     trailing?.let {
                         Spacer(Modifier.width(ZifraSpacing.xs))
@@ -268,7 +292,7 @@ fun ZifraLessonCard(
             if (isCurrent) {
                 Column(
                     modifier = Modifier.padding(
-                        start = horizontalPadding + if (largeText) 0.dp else timeWidth,
+                        start = horizontalPadding + if (largeText) 0.dp else (timeWidth + 25.dp),
                         end = horizontalPadding,
                         bottom = if (density == CardDensity.COMPACT) 10.dp else 14.dp,
                     ),
@@ -306,7 +330,7 @@ fun ZifraLessonCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(
-                            start = horizontalPadding + if (largeText) 0.dp else timeWidth,
+                            start = horizontalPadding + if (largeText) 0.dp else (timeWidth + 25.dp),
                             end = horizontalPadding,
                             bottom = if (density == CardDensity.COMPACT) 10.dp else 12.dp,
                         ),
@@ -385,42 +409,55 @@ private fun LessonBody(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(
-                imageVector = if (lesson.isOnline) ZifraIcons.Link else ZifraIcons.Location,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = lesson.room,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textSecondary,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (lesson.subgroup > 0) LessonMetaChip("${lesson.subgroup}-я подгруппа")
-        if (!note.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .clip(ZifraShapes.tiny)
-                    .background(colors.scheduleAccent.copy(alpha = 0.14f))
-                    .padding(horizontal = 7.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(ZifraIcons.Task, contentDescription = null, tint = colors.scheduleAccent, modifier = Modifier.size(12.dp))
-                Text(
-                    text = note,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.scheduleAccent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (lesson.room.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(ZifraShapes.tiny)
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.border.copy(alpha = 0.7f), ZifraShapes.tiny)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (lesson.isOnline) ZifraIcons.Link else ZifraIcons.Location,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = lesson.room,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (lesson.subgroup > 0) LessonMetaChip("${lesson.subgroup}-я подгруппа")
+            if (!note.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(ZifraShapes.tiny)
+                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                        .border(1.dp, colors.scheduleAccent.copy(alpha = 0.28f), ZifraShapes.tiny)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(ZifraIcons.Task, contentDescription = null, tint = colors.scheduleAccent, modifier = Modifier.size(12.dp))
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.scheduleAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         if (lesson.isSubstitution) {
@@ -593,7 +630,7 @@ fun ZifraBreakRow(
     }
     val highlight = active || isBig
     Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
     ) {
@@ -602,20 +639,27 @@ fun ZifraBreakRow(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(if (highlight) colors.scheduleAccent.copy(alpha = 0.11f) else colors.surfaceElevated)
+                .border(
+                    width = 1.dp,
+                    color = if (highlight) colors.scheduleAccent.copy(alpha = 0.28f) else colors.border.copy(alpha = 0.75f),
+                    shape = CircleShape,
+                )
                 .padding(horizontal = 11.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (highlight) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(colors.scheduleAccent),
+            if (active) {
+                LiveBreathingDot(color = colors.scheduleAccent, size = 5.5.dp)
+            } else if (isBig) {
+                Icon(
+                    imageVector = ZifraIcons.Coffee,
+                    contentDescription = null,
+                    tint = colors.scheduleAccent,
+                    modifier = Modifier.size(13.dp),
                 )
             }
             Text(
-                text = if (timeRange.isNotEmpty()) "$label  $timeRange" else label,
+                text = if (timeRange.isNotEmpty()) "$label · $timeRange" else label,
                 style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
                 color = if (highlight) colors.scheduleAccent else colors.textSecondary,
                 fontWeight = if (highlight) FontWeight.Medium else FontWeight.Normal,

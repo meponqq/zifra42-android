@@ -38,7 +38,7 @@ fun ScheduleTimeline(
 ) {
     val colors = LocalZifraColors.current
     val nextKey = if (nowMinutes < 0) null else nextLessonKey(lessons, nowMinutes)
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (embedded) 0.dp else 2.dp)) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (embedded) 0.dp else 10.dp)) {
         lessons.forEachIndexed { index, lesson ->
             val note = date?.let { notesByKey[lessonNoteKey(it, lesson.pairNumber, lesson.discipline)] }
             val timeline = timelineFor(lesson, nowMinutes, nextKey)
@@ -48,7 +48,7 @@ fun ScheduleTimeline(
                     timeline = timeline,
                     density = density,
                     onClick = { onLessonClick(lesson) },
-                    liveProgress = embedded,
+                    liveProgress = embedded || !embedded,
                     embedded = embedded,
                     note = note,
                 )
@@ -57,7 +57,6 @@ fun ScheduleTimeline(
                 val next = lessons[index + 1]
                 val gap = next.startMinutes - lesson.endMinutes
                 if (gap > 0) {
-                    if (!embedded) Spacer(Modifier.height(6.dp))
                     BreakIndicator(
                         gapMinutes = gap,
                         nextPair = next.pairNumber,
@@ -77,7 +76,6 @@ fun ScheduleTimeline(
                     }
                 }
             }
-            if (!embedded && index < lessons.lastIndex) Spacer(Modifier.height(8.dp))
         }
     }
 }

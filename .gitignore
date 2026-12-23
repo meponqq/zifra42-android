@@ -18,6 +18,10 @@ captures/
 keystore.properties
 signing.properties
 
+# Firebase config (injected only during official release builds)
+google-services.json
+**/google-services.json
+
 # Local environment
 .env
 .env.*

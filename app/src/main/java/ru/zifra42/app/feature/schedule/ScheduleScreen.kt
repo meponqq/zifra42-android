@@ -87,6 +87,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -1183,6 +1184,22 @@ private fun ScheduleSummaryRow(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         SummaryText(summary, updateLabel, refreshing, Modifier.weight(1f))
+        if (dayForSummary?.isChanged == true) {
+            Box(
+                modifier = Modifier
+                    .clip(ZifraShapes.full)
+                    .background(colors.warning.copy(alpha = 0.14f))
+                    .border(1.dp, colors.warning.copy(alpha = 0.34f), ZifraShapes.full)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "Замены",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.warning,
+                    maxLines = 1,
+                )
+            }
+        }
         if (dayForSummary?.dataAvailable == true) {
             ZifraToolbarButton(
                 icon = ZifraIcons.Share,
@@ -1332,33 +1349,30 @@ private fun LazyListScope.dayContent(
                 label = "pastChevron",
             )
             Column(
-                modifier = Modifier.fillMaxWidth().clip(ZifraShapes.card)
-                    .background(colors.surface)
-                    .border(1.dp, colors.border, ZifraShapes.card)
-                    .padding(ZifraSpacing.sm),
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
             ) {
                 ScheduleTimeline(
                     lessons = if (fold) targetDay.lessons.drop(pastCount) else targetDay.lessons,
                     nowMinutes = targetMinute,
                     density = density,
-                    embedded = true,
+                    embedded = false,
                     date = targetDay.date,
                     notesByKey = notesByKey,
                     onLessonClick = { callbacks.onLessonClick(it, targetDay.date) },
                 )
                 if (fold) {
-                    Spacer(Modifier.height(ZifraSpacing.xs))
                     AnimatedVisibility(
                         visible = expanded,
                         enter = fadeIn(tween(if (animationsEnabled) 180 else 0)) + expandVertically(tween(if (animationsEnabled) 220 else 0)),
                         exit = fadeOut(tween(if (animationsEnabled) 120 else 0)) + shrinkVertically(tween(if (animationsEnabled) 180 else 0)),
                     ) {
-                        Column(modifier = Modifier.padding(bottom = ZifraSpacing.xs)) {
+                        Column(modifier = Modifier.padding(top = 2.dp)) {
                             ScheduleTimeline(
                                 lessons = pastLessons,
                                 nowMinutes = targetMinute,
                                 density = density,
-                                embedded = true,
+                                embedded = false,
                                 date = targetDay.date,
                                 notesByKey = notesByKey,
                                 onLessonClick = { callbacks.onLessonClick(it, targetDay.date) },
@@ -1366,10 +1380,11 @@ private fun LazyListScope.dayContent(
                         }
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth().clip(ZifraShapes.small)
-                            .background(colors.surfaceElevated)
+                        modifier = Modifier.fillMaxWidth().clip(ZifraShapes.control)
+                            .background(colors.surface)
+                            .border(1.dp, colors.border, ZifraShapes.control)
                             .clickable(role = Role.Button) { expanded = !expanded }
-                            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                            .heightIn(min = 48.dp).padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -1490,34 +1505,42 @@ private fun InlineNotice(
     val colors = LocalZifraColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = ZifraShapes.small,
-        color = colors.surfaceElevated,
+        shape = ZifraShapes.control,
+        color = lerp(colors.surface, tone, if (colors.isLight) 0.08f else 0.10f),
         contentColor = colors.textPrimary,
         border = androidx.compose.foundation.BorderStroke(1.dp, tone.copy(alpha = 0.28f)),
     ) {
         Row(
-            modifier = Modifier.padding(start = ZifraSpacing.md, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
         ) {
-            Icon(
-                imageVector = ZifraIcons.Warning,
-                contentDescription = null,
-                tint = tone,
-                modifier = Modifier.size(18.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(tone.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ZifraIcons.Warning,
+                    contentDescription = null,
+                    tint = tone,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
             Text(
                 text = text,
-                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                modifier = Modifier.weight(1f).padding(vertical = 2.dp),
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
+                color = colors.textPrimary.copy(alpha = 0.90f),
             )
             if (actionLabel != null && onAction != null) {
                 TextButton(onClick = onAction) {
                     Text(actionLabel, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
                 }
             } else {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
             }
         }
     }

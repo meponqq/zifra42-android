@@ -19,6 +19,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +53,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -73,11 +75,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -714,183 +721,141 @@ private fun <T> ScrollableChipRow(
 }
 
 @Composable
-private fun GradesSection(onOpenTasks: () -> Unit) {
+private fun EiosUrgentTaskCard(
+    eyebrow: String,
+    subjectMeta: String,
+    title: String,
+    dueLabel: String,
+    dueTone: Color,
+    trailingActionLabel: String?,
+    onTrailingAction: (() -> Unit)?,
+    onClick: () -> Unit,
+) {
     val colors = LocalZifraColors.current
-    // Компактный блок "Что делать сегодня", согласованный с 3D-превью ЭИОС.
+    val borderBrush = remember(dueTone, colors.border, colors.isLight) {
+        Brush.verticalGradient(
+            colors = listOf(
+                dueTone.copy(alpha = if (colors.isLight) 0.28f else 0.34f),
+                colors.border,
+            ),
+        )
+    }
     Surface(
-        onClick = onOpenTasks,
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = ZifraShapes.card,
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
+        color = lerp(colors.surface, dueTone, if (colors.isLight) 0.04f else 0.06f),
+        border = BorderStroke(1.dp, borderBrush),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = ZifraSpacing.lg, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawWithCache {
+                    val barW = 3.dp.toPx()
+                    val vPad = 14.dp.toPx()
+                    val barR = CornerRadius(barW / 2f, barW / 2f)
+                    onDrawBehind {
+                        val barH = (size.height - vPad * 2f).coerceAtLeast(12f)
+                        drawRoundRect(
+                            color = dueTone,
+                            topLeft = Offset(1.dp.toPx(), vPad),
+                            size = Size(barW, barH),
+                            cornerRadius = barR,
+                        )
+                    }
+                },
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Что делать сегодня",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                )
-                Icon(
-                    imageVector = ZifraIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.scheduleAccent,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Text(
-                text = "Компьютерные сети · Задание",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-            ) {
-                Text(
-                    text = "Отчёт по лабораторной",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "сегодня",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.scheduleAccent,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-    // Двухколоночная сводка (как в Mini App): средний балл + посещаемость.
-    ZifraCard {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Средний балл", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "4,47",
-                        style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "из 5,0",
-                        modifier = Modifier.padding(bottom = 3.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(ZifraShapes.full)
-                        .background(colors.surfaceSelected),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = 0.894f
-                            }
-                            .clip(ZifraShapes.full)
-                            .background(colors.scheduleAccent),
-                    )
-                }
-            }
-            VerticalDivider(modifier = Modifier.height(60.dp), color = colors.divider)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Посещаемость", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                Text(
-                    text = "92%",
-                    style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
-                    color = colors.success,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "4 ч пропусков · ${demoGrades.size} предм.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-    }
-    demoGrades.forEach { grade ->
-        val numericAvg = grade.average.replace(',', '.').toDoubleOrNull() ?: 0.0
-        val gradeColor = when {
-            numericAvg >= 4.5 -> colors.success
-            numericAvg >= 3.5 -> colors.warning
-            else -> colors.error
-        }
-        ZifraCard {
-            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(ZifraSpacing.lg)
-                    .semantics { stateDescription = "Средний балл ${grade.average}" },
+                    .padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (maxWidth < 220.dp * LocalDensity.current.fontScale) {
-                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                        GradeSubject(grade)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
-                        ) {
-                            Text("Средний балл ${grade.average}", style = MaterialTheme.typography.labelLarge, color = gradeColor)
-                            grade.latest?.let {
-                                Text("Последняя: $it", style = MaterialTheme.typography.labelLarge, color = gradeColor)
-                            }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(dueTone.copy(alpha = 0.14f))
+                        .border(1.dp, dueTone.copy(alpha = 0.26f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ZifraIcons.Task,
+                        contentDescription = null,
+                        tint = dueTone,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = eyebrow,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (trailingActionLabel != null && onTrailingAction != null) {
+                            Text(
+                                text = trailingActionLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.scheduleAccent,
+                                modifier = Modifier
+                                    .clip(ZifraShapes.tiny)
+                                    .clickable(onClick = onTrailingAction)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = ZifraIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
-                } else {
+                    Text(
+                        text = subjectMeta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
                     ) {
-                        GradeSubject(grade, Modifier.weight(1f))
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(ZifraShapes.control)
-                                    .background(gradeColor.copy(alpha = 0.14f))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = grade.average,
-                                    style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
-                                    color = gradeColor,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            grade.latest?.let { latest ->
-                                Text(
-                                    text = "Последняя: $latest",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textSecondary,
-                                )
-                            }
+                        Text(
+                            text = title,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(ZifraShapes.tiny)
+                                .background(dueTone.copy(alpha = 0.14f))
+                                .border(1.dp, dueTone.copy(alpha = 0.28f), ZifraShapes.tiny)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = dueLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = dueTone,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
@@ -900,20 +865,361 @@ private fun GradesSection(onOpenTasks: () -> Unit) {
 }
 
 @Composable
+private fun EiosKpiHeroCard(
+    gpaText: String,
+    gpaNumeric: Double,
+    gpaProgress: Float,
+    attendancePct: Int,
+    missedHours: Int,
+    subjectsCount: Int,
+    groupRank: Int? = null,
+    groupTotal: Int? = null,
+) {
+    val colors = LocalZifraColors.current
+    val attendanceColor = when {
+        attendancePct >= 85 -> colors.success
+        attendancePct >= 70 -> colors.warning
+        else -> colors.error
+    }
+    val gpaBadgeLabel = if (gpaNumeric >= 4.5) "Отлично" else "Цель 4,50"
+    val gpaBadgeTone = if (gpaNumeric >= 4.5) colors.success else colors.scheduleAccent
+    val heroBorder = remember(colors.isLight, colors.border) {
+        Brush.verticalGradient(
+            colors = listOf(
+                if (colors.isLight) colors.border else Color.White.copy(alpha = 0.11f),
+                colors.border,
+            ),
+        )
+    }
+    val clampedGpa = gpaProgress.coerceIn(0.04f, 1f)
+    val clampedAtt = (attendancePct / 100f).coerceIn(0.04f, 1f)
+    val trackColor = colors.surfaceSelected
+    val markerColor = colors.textSecondary.copy(alpha = 0.55f)
+    val gpaFillStart = gpaBadgeTone.copy(alpha = 0.72f)
+    val gpaFillEnd = gpaBadgeTone
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = ZifraShapes.card,
+        color = colors.surface,
+        border = BorderStroke(1.dp, heroBorder),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Средний балл",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(ZifraShapes.tiny)
+                            .background(gpaBadgeTone.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = gpaBadgeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = gpaBadgeTone,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = gpaText,
+                        style = ZifraTypography.tabular(MaterialTheme.typography.headlineLarge),
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "из 5,0",
+                        modifier = Modifier.padding(bottom = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .drawWithCache {
+                            val r = CornerRadius(size.height / 2f, size.height / 2f)
+                            val fillBrush = Brush.horizontalGradient(listOf(gpaFillStart, gpaFillEnd))
+                            val targetX = size.width * (4.5f / 5.0f)
+                            val dash = PathEffect.dashPathEffect(floatArrayOf(3f, 3f), 0f)
+                            onDrawBehind {
+                                drawRoundRect(color = trackColor, size = size, cornerRadius = r)
+                                drawRoundRect(
+                                    brush = fillBrush,
+                                    size = Size(size.width * clampedGpa, size.height),
+                                    cornerRadius = r,
+                                )
+                                drawLine(
+                                    color = markerColor,
+                                    start = Offset(targetX, -1.dp.toPx()),
+                                    end = Offset(targetX, size.height + 1.dp.toPx()),
+                                    strokeWidth = 1.5.dp.toPx(),
+                                    pathEffect = dash,
+                                )
+                            }
+                        },
+                )
+                if (groupRank != null && groupTotal != null) {
+                    Text(
+                        text = "Место в группе: $groupRank из $groupTotal",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+            VerticalDivider(modifier = Modifier.height(78.dp), color = colors.divider)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Посещаемость",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "$attendancePct%",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.headlineLarge),
+                    color = attendanceColor,
+                    fontWeight = FontWeight.Bold,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(ZifraShapes.full)
+                        .background(trackColor),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = clampedAtt
+                            }
+                            .clip(ZifraShapes.full)
+                            .background(attendanceColor),
+                    )
+                }
+                Text(
+                    text = "$missedHours ч проп. · $subjectsCount предм.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradeMarkPill(label: String, modifier: Modifier = Modifier) {
+    val colors = LocalZifraColors.current
+    val tone = singleMarkColor(label, colors)
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 28.dp)
+            .clip(ZifraShapes.tiny)
+            .background(tone.copy(alpha = 0.15f))
+            .border(1.dp, tone.copy(alpha = 0.32f), ZifraShapes.tiny)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontWeight = FontWeight.Bold),
+            color = tone,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun GradesSection(onOpenTasks: () -> Unit) {
+    val colors = LocalZifraColors.current
+    var selectedDemoSubject by rememberSaveable { mutableStateOf<String?>(null) }
+    val demoEiosGrades = remember {
+        demoGrades.map { g ->
+            EiosGrade(
+                subject = g.subject,
+                teacher = g.teacher,
+                average = g.average,
+                latest = g.latest?.toString(),
+                missedHours = g.missedHours,
+                history = g.history.map(Int::toString),
+                numericAverage = g.average.replace(',', '.').toDoubleOrNull(),
+            )
+        }
+    }
+    val demoRecentGrades = remember {
+        listOf(
+            EiosRecentGrade("Высшая математика", "Контрольная", "5", 5.0, "2026-12-23", "23 дек", "23 декабря", "Волкова М.С.", true),
+            EiosRecentGrade("Основы проектирования баз данных", "Практическая № 4", "5", 5.0, "2026-12-21", "21 дек", "21 декабря", "Лебедев И.А.", false),
+            EiosRecentGrade("Разработка программных модулей", "Лабораторная № 2", "4", 4.0, "2026-12-19", "19 дек", "19 декабря", "Романова Е.П.", false),
+            EiosRecentGrade("Высшая математика", "Семинар", "5", 5.0, "2026-12-17", "17 дек", "17 декабря", "Волкова М.С.", false),
+            EiosRecentGrade("Разработка программных модулей", "Опрос", "5", 5.0, "2026-12-15", "15 дек", "15 декабря", "Романова Е.П.", false),
+        )
+    }
+
+    EiosUrgentTaskCard(
+        eyebrow = "Что делать сегодня",
+        subjectMeta = "Компьютерные сети · Задание",
+        title = "Отчёт по лабораторной",
+        dueLabel = "сегодня",
+        dueTone = colors.scheduleAccent,
+        trailingActionLabel = null,
+        onTrailingAction = null,
+        onClick = onOpenTasks,
+    )
+
+    EiosKpiHeroCard(
+        gpaText = "4,47",
+        gpaNumeric = 4.47,
+        gpaProgress = 0.894f,
+        attendancePct = 92,
+        missedHours = 4,
+        subjectsCount = demoGrades.size,
+    )
+
+    EiosAnalyticsCard(
+        grades = demoEiosGrades,
+        recentGrades = demoRecentGrades,
+        selectedSubject = selectedDemoSubject,
+        onSelectSubject = { subject ->
+            selectedDemoSubject = if (selectedDemoSubject == subject) null else subject
+        },
+    )
+
+    demoGrades.forEach { grade ->
+        val numericAvg = grade.average.replace(',', '.').toDoubleOrNull() ?: 0.0
+        val gradeColor = subjectGpaColor(numericAvg, colors)
+        val isSelected = selectedDemoSubject == grade.subject
+        Surface(
+            onClick = { selectedDemoSubject = if (isSelected) null else grade.subject },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { stateDescription = "Средний балл ${grade.average}" },
+            shape = ZifraShapes.card,
+            color = if (isSelected) lerp(colors.surface, colors.scheduleAccent, 0.08f) else colors.surface,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isSelected) colors.scheduleAccent.copy(alpha = 0.45f) else colors.border,
+            ),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                ) {
+                    if (maxWidth < 220.dp * LocalDensity.current.fontScale) {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            GradeSubject(grade)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+                            ) {
+                                Text("Средний балл ${grade.average}", style = MaterialTheme.typography.labelLarge, color = gradeColor)
+                                grade.latest?.let {
+                                    Text("посл. $it", style = MaterialTheme.typography.labelLarge, color = gradeColor)
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                        ) {
+                            GradeSubject(grade, Modifier.weight(1f))
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 56.dp)
+                                        .clip(ZifraShapes.control)
+                                        .background(gradeColor.copy(alpha = 0.14f))
+                                        .border(1.dp, gradeColor.copy(alpha = 0.30f), ZifraShapes.control)
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = grade.average,
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
+                                        color = gradeColor,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                grade.latest?.let { latest ->
+                                    Text(
+                                        text = "посл. $latest",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(colors.surfaceElevated),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = (numericAvg / 5.0).toFloat().coerceIn(0.04f, 1f)
+                            }
+                            .background(gradeColor.copy(alpha = 0.78f)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun GradeSubject(grade: DemoGrade, modifier: Modifier = Modifier) {
     val colors = LocalZifraColors.current
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs)) {
-        Text(grade.subject, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = grade.subject,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.textPrimary,
+        )
         Text(
             text = if (grade.missedHours > 0) "${grade.teacher} · ${grade.missedHours} ч проп." else grade.teacher,
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
         )
-        Text(
-            text = "История: " + grade.history.joinToString(" · "),
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.textSecondary,
-        )
+        if (grade.history.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                grade.history.forEach { mark ->
+                    GradeMarkPill(mark.toString())
+                }
+            }
+        }
     }
 }
 
@@ -1270,145 +1576,33 @@ private fun RealGradesSection(
             .firstOrNull()
     }
     if (urgentTask != null) {
-        Surface(
-            onClick = { onTaskClick(urgentTask) },
-            modifier = Modifier.fillMaxWidth(),
-            shape = ZifraShapes.card,
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.border),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = ZifraSpacing.lg, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Что делать сегодня",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "Все задания",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.scheduleAccent,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(ZifraShapes.tiny)
-                            .clickable(onClick = onOpenTasks)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                Text(
-                    text = urgentTask.subject,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                ) {
-                    Text(
-                        text = resolveReadableTaskTitle(urgentTask.title, urgentTask.description, urgentTask.subject),
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val dueTone = when (urgentTask.bucket) {
-                        EiosTaskBucket.OVERDUE -> colors.error
-                        EiosTaskBucket.SOON -> colors.warning
-                        EiosTaskBucket.ACTIVE -> colors.scheduleAccent
-                    }
-                    Text(
-                        text = urgentTask.dueLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = dueTone,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-            }
+        val dueTone = when (urgentTask.bucket) {
+            EiosTaskBucket.OVERDUE -> colors.error
+            EiosTaskBucket.SOON -> colors.warning
+            EiosTaskBucket.ACTIVE -> colors.scheduleAccent
         }
+        EiosUrgentTaskCard(
+            eyebrow = "Что делать сегодня",
+            subjectMeta = urgentTask.subject,
+            title = resolveReadableTaskTitle(urgentTask.title, urgentTask.description, urgentTask.subject),
+            dueLabel = urgentTask.dueLabel,
+            dueTone = dueTone,
+            trailingActionLabel = "Все задания",
+            onTrailingAction = onOpenTasks,
+            onClick = { onTaskClick(urgentTask) },
+        )
     }
 
-    val attendanceColor = when {
-        snapshot.attendancePct >= 85 -> colors.success
-        snapshot.attendancePct >= 70 -> colors.warning
-        else -> colors.error
-    }
-    ZifraCard {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Средний балл", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = snapshot.gpa,
-                        style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "из 5,0",
-                        modifier = Modifier.padding(bottom = 3.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(ZifraShapes.full)
-                        .background(colors.surfaceSelected),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = snapshot.gpaProgress
-                            }
-                            .clip(ZifraShapes.full)
-                            .background(colors.scheduleAccent),
-                    )
-                }
-                if (snapshot.groupRank != null && snapshot.groupTotal != null) {
-                    Text(
-                        text = "Место в группе: ${snapshot.groupRank} из ${snapshot.groupTotal}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                    )
-                }
-            }
-            VerticalDivider(modifier = Modifier.height(60.dp), color = colors.divider)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Посещаемость", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                Text(
-                    text = "${snapshot.attendancePct}%",
-                    style = ZifraTypography.tabular(MaterialTheme.typography.headlineMedium),
-                    color = attendanceColor,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "${snapshot.missedHours} ч проп. · ${snapshot.grades.size} предм.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-    }
+    EiosKpiHeroCard(
+        gpaText = snapshot.gpa,
+        gpaNumeric = snapshot.gpa.replace(',', '.').toDoubleOrNull() ?: 0.0,
+        gpaProgress = snapshot.gpaProgress,
+        attendancePct = snapshot.attendancePct,
+        missedHours = snapshot.missedHours,
+        subjectsCount = snapshot.grades.size,
+        groupRank = snapshot.groupRank,
+        groupTotal = snapshot.groupTotal,
+    )
 
     if (snapshot.recentGrades.isNotEmpty()) {
         RecentGradesCard(
@@ -1829,7 +2023,7 @@ private fun ExpandableSubjectCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
                         text = grade.subject,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -1837,7 +2031,24 @@ private fun ExpandableSubjectCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!expanded && grade.missedHours > 0) {
+                    if (!expanded && grade.history.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            grade.history.takeLast(5).forEach { mark ->
+                                GradeMarkPill(mark)
+                            }
+                            if (grade.missedHours > 0) {
+                                Text(
+                                    text = "${grade.missedHours} ч проп.",
+                                    modifier = Modifier.align(Alignment.CenterVertically).padding(start = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (grade.missedHours > 10) colors.warning else colors.textSecondary,
+                                )
+                            }
+                        }
+                    } else if (!expanded && grade.missedHours > 0) {
                         Text(
                             text = "${grade.missedHours} ч проп.",
                             style = MaterialTheme.typography.labelSmall,
@@ -1847,10 +2058,11 @@ private fun ExpandableSubjectCard(
                 }
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp)
+                        .defaultMinSize(minWidth = 50.dp)
                         .clip(ZifraShapes.control)
                         .background(gradeColor.copy(alpha = 0.14f))
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                        .border(1.dp, gradeColor.copy(alpha = 0.30f), ZifraShapes.control)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -1867,6 +2079,25 @@ private fun ExpandableSubjectCard(
                         .size(20.dp)
                         .graphicsLayer { rotationZ = chevronRotation },
                 )
+            }
+            if ((grade.numericAverage ?: 0.0) > 0.0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(colors.surfaceElevated),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = ((grade.numericAverage ?: 0.0) / 5.0).toFloat().coerceIn(0.04f, 1f)
+                            }
+                            .background(gradeColor.copy(alpha = 0.78f)),
+                    )
+                }
             }
 
             AnimatedVisibility(
