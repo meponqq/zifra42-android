@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,6 +45,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import ru.zifra42.app.core.notifications.ZifraNotificationChannels
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -399,12 +405,63 @@ internal fun NotificationsSubScreen(
                 ZifraCard {
                     Column {
                         if (appActive) {
+                            val context = LocalContext.current
+                            val lifecycleOwner = LocalLifecycleOwner.current
+                            var shadeCardHidden by remember {
+                                mutableStateOf(ZifraNotificationChannels.isPushServiceChannelHidden(context))
+                            }
+                            DisposableEffect(lifecycleOwner, context) {
+                                val observer = LifecycleEventObserver { _, event ->
+                                    if (event == Lifecycle.Event.ON_RESUME) {
+                                        shadeCardHidden = ZifraNotificationChannels.isPushServiceChannelHidden(context)
+                                    }
+                                }
+                                lifecycleOwner.lifecycle.addObserver(observer)
+                                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                            }
                             ToggleRow(
                                 title = "Мгновенная доставка",
                                 subtitle = "Прямой канал с сервером, уведомления за <1 сек",
                                 checked = settings.instantPushEnabled,
                                 onCheckedChange = onInstantPushChange,
                             )
+                            if (settings.instantPushEnabled) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = ZifraSpacing.lg, end = ZifraSpacing.lg, bottom = ZifraSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = if (shadeCardHidden) {
+                                            "Постоянная плашка в шторке скрыта. Оценки и замены продолжают приходить мгновенно."
+                                        } else {
+                                            "Отключите только «Фоновый канал доставки»: плашка пропадёт, а оценки и изменения продолжат приходить."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (shadeCardHidden) colors.success else colors.textSecondary,
+                                    )
+                                    ZifraButton(
+                                        text = if (shadeCardHidden) "Открыть настройки канала" else "Скрыть плашку в шторке",
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    ZifraNotificationChannels.openPushServiceChannelSettingsIntent(context),
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        style = ZifraButtonStyle.SECONDARY,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Без плашки в шторке: мгновенно, пока приложение открыто, и фоновая проверка каждые 15 мин.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.padding(start = ZifraSpacing.lg, end = ZifraSpacing.lg, bottom = ZifraSpacing.md),
+                                )
+                            }
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                         }
                         ToggleRow(

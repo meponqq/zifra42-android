@@ -1,0 +1,37 @@
+name: UI/UX Improvement
+description: Предложить улучшение интерфейса, анимации или доступности
+title: "[UI/UX]: "
+labels: ["ui/ux", "needs review"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Не прикладывайте скриншоты с личными данными студентов, чатами, оценками или токенами. Для макетов используйте Demo Mode.
+  - type: input
+    id: screen
+    attributes:
+      label: Экран или компонент
+      placeholder: Расписание / ЭИОС / Профиль / 3D-онбординг
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Что сейчас неудобно
+      description: Опишите проблему с читаемостью, отступами, жестами, контрастом или TalkBack.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предлагаемое решение
+      description: Как лучше оформить или улучшить взаимодействие (в стиле Graphite).
+    validations:
+      required: true
+  - type: checkbox
+    id: a11y
+    attributes:
+      label: Категория
+      options:
+        - label: Улучшение доступности (accessibility / крупный шрифт / TalkBack)
+        - label: Перевод или тексты интерфейса

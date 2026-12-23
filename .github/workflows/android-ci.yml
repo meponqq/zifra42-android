@@ -21,6 +21,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Repo hygiene check
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnP '[\x{2013}\x{2014}]' app/src/main app/build.gradle.kts; then
+            echo "Error: forbidden en/em dash found in app/src/main or app/build.gradle.kts" >&2
+            exit 1
+          fi
+          if grep -rnE 'zifra42\.dpdns\.org|t\.me/zifra42' app/src/main app/build.gradle.kts; then
+            echo "Error: hardcoded production host or bot handle found in app/src/main or app/build.gradle.kts" >&2
+            exit 1
+          fi
+
       - name: Set up JDK
         uses: actions/setup-java@v5
         with:
@@ -38,13 +51,26 @@ jobs:
           ZIFRA_DEEP_LINK_SCHEME: ${{ vars.ZIFRA_DEEP_LINK_SCHEME }}
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+          ./gradlew --no-daemon :app:assembleOfficialDebug :app:assembleCommunityDebug :app:assembleDevDebug :app:testOfficialDebugUnitTest :app:lintOfficialDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: zifra42-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/official/debug/app-official-debug.apk
           if-no-files-found: error
           retention-days: 14
 
+  dependency-review:
+    name: Dependency Review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Review dependencies and licenses
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

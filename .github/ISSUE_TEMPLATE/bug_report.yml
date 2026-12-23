@@ -1,17 +1,39 @@
 name: Bug Report
 description: Сообщить об ошибке, сбое или визуальном дефекте в Zifra 42 Android
 title: "[Bug]: "
-labels: ["bug"]
+labels: ["bug", "needs review"]
 body:
   - type: markdown
     attributes:
       value: |
-        Спасибо за репорт! Не прикрепляйте пароли, токены, cookie, `initData` или логи с персональными данными.
-  - type: textarea
-    id: description
+        **Важно:** не публикуйте логины, пароли, cookies, токены, `initData`, оценки, ФИО и другие персональные данные.
+        Если вы нашли **уязвимость безопасности**, используйте приватный канал согласно `SECURITY.md`.
+  - type: input
+    id: version
     attributes:
-      label: Что случилось
-      description: Кратко опишите проблему и ожидаемое поведение.
+      label: Версия приложения
+      placeholder: v0.8.1
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Операционная система и устройство
+      placeholder: Android 16 / CMF Phone 2 Pro (или эмулятор API 35)
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+      description: Что должно было произойти.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+      description: Что произошло вместо этого.
     validations:
       required: true
   - type: textarea
@@ -24,22 +46,8 @@ body:
         3. Увидеть ...
     validations:
       required: true
-  - type: input
-    id: version
-    attributes:
-      label: Версия приложения
-      placeholder: v0.1.0
-    validations:
-      required: true
-  - type: input
-    id: device
-    attributes:
-      label: Устройство и версия Android
-      placeholder: Samsung Galaxy S24 / Android 15 (или json из Диагностики)
-    validations:
-      required: true
   - type: textarea
-    id: logs
+    id: extra
     attributes:
-      label: Скриншоты или обезличенная диагностика
-      description: Можно вставить JSON из Профиль -> Диагностика и устройство (без секретов).
+      label: Дополнительная информация
+      description: Обезличенные скриншоты или JSON из Профиль -> Диагностика (без секретов и личных данных).

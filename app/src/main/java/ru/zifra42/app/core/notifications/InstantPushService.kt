@@ -190,9 +190,10 @@ class InstantPushService : Service() {
         )
         val notification = NotificationCompat.Builder(this, ZifraNotificationChannels.CHANNEL_PUSH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_zifra)
-            .setContentTitle("Цифра 42")
-            .setContentText("Ожидание мгновенных уведомлений")
+            .setContentTitle("Фоновая доставка")
+            .setContentText("Мгновенные уведомления активны")
             .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)
@@ -215,91 +216,139 @@ class InstantPushService : Service() {
 
     private suspend fun runStreamLoop() {
         val app = application as? ZifraApplication ?: return
-        val container = app.container
-        val sseClient = container.okHttpClient.newBuilder()
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .build()
-        val backoffSteps = longArrayOf(3_000L, 10_000L, 30_000L, 60_000L)
-        var attempt = 0
-
-        while (serviceScope.isActive) {
-            val settings = container.settingsStore.settings.first()
-            if (!settings.instantPushEnabled ||
-                settings.deliveryMode == NotificationDeliveryMode.TELEGRAM_ONLY ||
-                (BuildConfig.DEBUG && settings.demoMode)
-            ) {
-                stopSelf()
-                return
-            }
-            val token = container.authRepository.currentAccessToken()
-                ?: container.authRepository.refreshAccessTokenSingleFlight(null)
-            if (token.isNullOrBlank()) {
-                delay(15_000L)
-                continue
-            }
-            val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
-            val lastId = settings.lastPushEventId
-            val req = Request.Builder()
-                .url("$baseUrl/api/app-push/stream?after=$lastId")
-                .header("Accept", "text/event-stream")
-                .header("X-Session-Token", token)
-                .header("Last-Event-ID", lastId.toString())
-                .build()
-
-            var gotUnauthorized = false
-            try {
-                sseClient.newCall(req).execute().use { resp ->
-                    if (resp.code == 401 || resp.code == 403) {
-                        gotUnauthorized = true
-                        return@use
-                    }
-                    if (!resp.isSuccessful) {
-                        return@use
-                    }
-                    attempt = 0
-                    val source = resp.body.source()
-                    var currentEvent = ""
-                    val dataBuf = StringBuilder()
-                    while (serviceScope.isActive && !source.exhausted()) {
-                        val line = source.readUtf8Line() ?: break
-                        when {
-                            line.isEmpty() -> {
-                                if (currentEvent == "push" && dataBuf.isNotEmpty()) {
-                                    val ev = PushNotificationDispatcher.parseEventJson(dataBuf.toString())
-                                    if (ev != null && ev.id > container.settingsStore.settings.first().lastPushEventId) {
-                                        container.settingsStore.setLastPushEventId(ev.id)
-                                        PushNotificationDispatcher.post(applicationContext, ev)
-                                    }
-                                }
-                                currentEvent = ""
-                                dataBuf.setLength(0)
-                            }
-                            line.startsWith(":") -> Unit
-                            line.startsWith("event:") -> currentEvent = line.removePrefix("event:").trim()
-                            line.startsWith("data:") -> {
-                                if (dataBuf.isNotEmpty()) dataBuf.append('\n')
-                                dataBuf.append(line.removePrefix("data:").trim())
-                            }
-                        }
-                    }
-                }
-            } catch (_: IOException) {
-                // Transient network drop; reconnect with bounded backoff.
-            } catch (_: Throwable) {
-                // Keep service alive cleanly on malformed frames.
-            }
-
-            if (gotUnauthorized) {
-                container.authRepository.refreshAccessTokenSingleFlight(token)
-            }
-            val waitMs = backoffSteps[attempt.coerceAtMost(backoffSteps.lastIndex)]
-            attempt = (attempt + 1).coerceAtMost(backoffSteps.lastIndex)
-            delay(waitMs)
-        }
+        consumePushStream(
+            app = app,
+            shouldContinue = { serviceScope.isActive },
+            checkSettingsAllowed = { settings ->
+                settings.instantPushEnabled &&
+                    settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY &&
+                    !(BuildConfig.DEBUG && settings.demoMode)
+            },
+            onStopped = { stopSelf() },
+        )
     }
 
     companion object {
         private const val SERVICE_NOTIF_ID = 4201
+    }
+}
+
+/**
+ * Shared low-overhead SSE consumer used both by [InstantPushService] (background FGS)
+ * and by in-process foreground monitoring (zero persistent shade notification).
+ */
+internal suspend fun consumePushStream(
+    app: ZifraApplication,
+    shouldContinue: () -> Boolean,
+    checkSettingsAllowed: (ru.zifra42.app.core.model.UserSettings) -> Boolean,
+    onStopped: () -> Unit = {},
+) {
+    val container = app.container
+    val sseClient = container.okHttpClient.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    val backoffSteps = longArrayOf(3_000L, 10_000L, 30_000L, 60_000L)
+    var attempt = 0
+
+    while (shouldContinue()) {
+        val settings = container.settingsStore.settings.first()
+        if (!checkSettingsAllowed(settings)) {
+            onStopped()
+            return
+        }
+        val token = container.authRepository.currentAccessToken()
+            ?: container.authRepository.refreshAccessTokenSingleFlight(null)
+        if (token.isNullOrBlank()) {
+            delay(15_000L)
+            continue
+        }
+        val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
+        val lastId = settings.lastPushEventId
+        val req = Request.Builder()
+            .url("$baseUrl/api/app-push/stream?after=$lastId")
+            .header("Accept", "text/event-stream")
+            .header("X-Session-Token", token)
+            .header("Last-Event-ID", lastId.toString())
+            .build()
+
+        var gotUnauthorized = false
+        try {
+            sseClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) {
+                    gotUnauthorized = true
+                    return@use
+                }
+                if (!resp.isSuccessful) {
+                    return@use
+                }
+                attempt = 0
+                val source = resp.body.source()
+                var currentEvent = ""
+                val dataBuf = StringBuilder()
+                while (shouldContinue() && !source.exhausted()) {
+                    val line = source.readUtf8Line() ?: break
+                    when {
+                        line.isEmpty() -> {
+                            if (currentEvent == "push" && dataBuf.isNotEmpty()) {
+                                val ev = PushNotificationDispatcher.parseEventJson(dataBuf.toString())
+                                if (ev != null && ev.id > container.settingsStore.settings.first().lastPushEventId) {
+                                    container.settingsStore.setLastPushEventId(ev.id)
+                                    PushNotificationDispatcher.post(app.applicationContext, ev)
+                                }
+                            }
+                            currentEvent = ""
+                            dataBuf.setLength(0)
+                        }
+                        line.startsWith(":") -> Unit
+                        line.startsWith("event:") -> currentEvent = line.removePrefix("event:").trim()
+                        line.startsWith("data:") -> {
+                            if (dataBuf.isNotEmpty()) dataBuf.append('\n')
+                            dataBuf.append(line.removePrefix("data:").trim())
+                        }
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            // Transient network drop; reconnect with bounded backoff.
+        } catch (_: Throwable) {
+            // Keep stream alive cleanly on malformed frames.
+        }
+
+        if (gotUnauthorized) {
+            container.authRepository.refreshAccessTokenSingleFlight(token)
+        }
+        val waitMs = backoffSteps[attempt.coerceAtMost(backoffSteps.lastIndex)]
+        attempt = (attempt + 1).coerceAtMost(backoffSteps.lastIndex)
+        delay(waitMs)
+    }
+}
+
+/**
+ * Keeps SSE push delivery active in-process while the app is open, without
+ * displaying a persistent foreground service notification in the shade.
+ */
+object ForegroundPushMonitor {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+
+    fun sync(context: Context, enabled: Boolean) {
+        if (!enabled) {
+            job?.cancel()
+            job = null
+            return
+        }
+        if (job?.isActive == true) return
+        val app = context.applicationContext as? ZifraApplication ?: return
+        job = scope.launch {
+            consumePushStream(
+                app = app,
+                shouldContinue = { job?.isActive == true },
+                checkSettingsAllowed = { settings ->
+                    settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY &&
+                        !(BuildConfig.DEBUG && settings.demoMode)
+                },
+            )
+        }
     }
 }
 
@@ -325,16 +374,29 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     context = context,
                     enabled = settings.notifyWeeklyDigest && appDelivery && settings.group.isNotBlank(),
                 )
+                val fcmActive = PushTransportBridge.isFcmActive(context)
                 EiosUpdateScheduler.sync(
                     context = context,
                     enabled = authed && appDelivery && (
                         settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
                         ),
+                    intervalMinutes = when {
+                        fcmActive -> 60L
+                        settings.instantPushEnabled -> 30L
+                        else -> 15L
+                    },
                 )
-                InstantPushController.sync(
-                    context = context,
-                    enabled = authed && appDelivery && settings.instantPushEnabled,
-                )
+                if (authed && appDelivery && fcmActive) {
+                    InstantPushController.sync(context = context, enabled = false)
+                    PushTransportBridge.syncToken(context) { id, tok ->
+                        app.container.registerFcmToken(id, tok)
+                    }
+                } else {
+                    InstantPushController.sync(
+                        context = context,
+                        enabled = authed && appDelivery && settings.instantPushEnabled,
+                    )
+                }
             } finally {
                 pending.finish()
             }

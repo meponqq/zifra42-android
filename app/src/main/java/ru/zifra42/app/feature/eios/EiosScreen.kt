@@ -1,6 +1,13 @@
 package ru.zifra42.app.feature.eios
 
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import ru.zifra42.app.core.data.EiosUploadedFile
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -88,6 +95,7 @@ import kotlinx.coroutines.launch
 import ru.zifra42.app.core.data.EiosActionResult
 import ru.zifra42.app.core.data.EiosAttachment
 import ru.zifra42.app.core.data.EiosChatMessage
+import ru.zifra42.app.core.data.EiosChatPeer
 import ru.zifra42.app.core.data.EiosChatThread
 import ru.zifra42.app.core.data.EiosCourse
 import ru.zifra42.app.core.data.EiosCourseDetails
@@ -106,6 +114,7 @@ import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
 import ru.zifra42.app.core.designsystem.ZifraButton
+import ru.zifra42.app.core.designsystem.ZifraButtonStyle
 import ru.zifra42.app.core.designsystem.ZifraCard
 import ru.zifra42.app.core.designsystem.ZifraEmptyState
 import ru.zifra42.app.core.designsystem.ZifraIconButton
@@ -273,29 +282,70 @@ fun EiosScreen(
     val useRealData = !isDemo && isAuthenticated && hasAccessToken && eiosRepository != null
     var realLoading by remember { mutableStateOf(false) }
     var realError by remember { mutableStateOf<String?>(null) }
-    var realSnapshot by remember { mutableStateOf<EiosSnapshot?>(null) }
+    var realSnapshot by remember {
+        mutableStateOf<EiosSnapshot?>(if (useRealData) eiosRepository.cachedSnapshotOrNull() else null)
+    }
     var realRefreshKey by remember { mutableIntStateOf(0) }
+    var tasksStageLoading by remember { mutableStateOf(false) }
+    var coursesStageLoading by remember { mutableStateOf(false) }
+    var chatStageLoading by remember { mutableStateOf(false) }
+    var chatRefreshKey by remember { mutableIntStateOf(0) }
+    var pendingTeacherQuery by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(useRealData, realRefreshKey) {
         if (!useRealData) {
             realLoading = false
             realError = null
             realSnapshot = null
+            tasksStageLoading = false
+            coursesStageLoading = false
+            chatStageLoading = false
             return@LaunchedEffect
         }
-        realLoading = true
+        val force = realRefreshKey > 0
+        if (realSnapshot == null) {
+            eiosRepository.cachedSnapshotOrNull()?.let { realSnapshot = it }
+        }
+        realLoading = realSnapshot == null
         realError = null
-        when (val result = eiosRepository.loadSnapshot(force = realRefreshKey > 0)) {
-            is EiosLoadResult.Success -> realSnapshot = result.snapshot
+        // Stage 1: fetch grades first so UI opens almost immediately.
+        when (val result = eiosRepository.loadGradesStage(force = force)) {
+            is EiosLoadResult.Success -> {
+                realSnapshot = result.snapshot
+                realLoading = false
+                if (!result.snapshot.linked) return@LaunchedEffect
+            }
             EiosLoadResult.NotAuthenticated -> {
                 realSnapshot = null
                 realError = "Сессия истекла. Войдите снова."
+                realLoading = false
+                return@LaunchedEffect
             }
             is EiosLoadResult.Error -> {
                 if (realSnapshot == null) realError = result.message
+                realLoading = false
+                return@LaunchedEffect
             }
         }
-        realLoading = false
+        // Stage 2: load tasks + rooms right after grades for the urgent card.
+        tasksStageLoading = true
+        eiosRepository.loadTasksAndRoomsStage()?.let { realSnapshot = it }
+        tasksStageLoading = false
+        // Stage 3: gently warm courses & chat in background without blocking grades.
+        coursesStageLoading = true
+        eiosRepository.loadCoursesStage()?.let { realSnapshot = it }
+        coursesStageLoading = false
+        delay(250L)
+        chatStageLoading = true
+        eiosRepository.loadChatThreadsStage(sync = force)?.let { realSnapshot = it }
+        chatStageLoading = false
+    }
+
+    LaunchedEffect(useRealData, chatRefreshKey) {
+        if (!useRealData || chatRefreshKey == 0) return@LaunchedEffect
+        chatStageLoading = true
+        eiosRepository.loadChatThreadsStage(sync = true)?.let { realSnapshot = it }
+        chatStageLoading = false
     }
 
     fun selectTab(target: EiosTab) {
@@ -441,18 +491,29 @@ fun EiosScreen(
                 }
             } else {
                 item(key = "tabs", contentType = "tabs") {
+                    val unreadTotal = realSnapshot?.threads?.sumOf { it.unread.coerceAtLeast(0) } ?: 0
+                    val pendingTasksCount = realSnapshot?.tasks?.count {
+                        !it.completed && (it.bucket == EiosTaskBucket.OVERDUE || it.bucket == EiosTaskBucket.SOON)
+                    } ?: 0
+                    val tabLabel: (EiosTab) -> String = { item ->
+                        when {
+                            item == EiosTab.TASKS && pendingTasksCount > 0 -> "${item.label} · $pendingTasksCount"
+                            item == EiosTab.CHAT && unreadTotal > 0 -> "${item.label} · $unreadTotal"
+                            else -> item.label
+                        }
+                    }
                     if (largeText) {
                         ScrollableChipRow(
                             options = EiosTab.entries,
                             selected = tab,
-                            label = { it.label },
+                            label = tabLabel,
                             onSelect = ::selectTab,
                         )
                     } else {
                         ZifraSegmentedControl(
                             options = EiosTab.entries,
                             selected = tab,
-                            label = { it.label },
+                            label = tabLabel,
                             onSelect = ::selectTab,
                             modifier = Modifier.fillMaxWidth(),
                             continuousPositionProvider = {
@@ -480,16 +541,38 @@ fun EiosScreen(
                                         snapshot = snap,
                                         onOpenTasks = { selectTab(EiosTab.TASKS) },
                                         onTaskClick = { activeRealTask = it },
+                                        onMessageTeacher = { teacher ->
+                                            pendingTeacherQuery = teacher
+                                            selectTab(EiosTab.CHAT)
+                                        },
                                     )
-                                    EiosTab.TASKS -> RealTasksSection(
+                                    EiosTab.TASKS -> {
+                                        if (tasksStageLoading && snap.tasks.isEmpty() && snap.rooms.isEmpty()) {
+                                            StageInlineLoader("Загрузка заданий и комнат...")
+                                        }
+                                        RealTasksSection(
+                                            snapshot = snap,
+                                            filter = taskFilter,
+                                            onFilterChange = { taskFilter = it },
+                                            onTaskClick = { activeRealTask = it },
+                                            onRoomClick = { activeRealRoom = it },
+                                        )
+                                    }
+                                    EiosTab.COURSES -> {
+                                        if (coursesStageLoading && snap.courses.isEmpty()) {
+                                            StageInlineLoader("Загрузка онлайн-курсов...")
+                                        }
+                                        RealCoursesSection(snap, onCourseClick = { activeRealCourse = it })
+                                    }
+                                    EiosTab.CHAT -> RealChatSection(
                                         snapshot = snap,
-                                        filter = taskFilter,
-                                        onFilterChange = { taskFilter = it },
-                                        onTaskClick = { activeRealTask = it },
-                                        onRoomClick = { activeRealRoom = it },
+                                        repository = eiosRepository,
+                                        loadingThreads = chatStageLoading,
+                                        initialPeerQuery = pendingTeacherQuery,
+                                        onConsumeInitialPeerQuery = { pendingTeacherQuery = null },
+                                        onRefreshThreads = { chatRefreshKey += 1 },
+                                        onThreadClick = { activeRealThread = it },
                                     )
-                                    EiosTab.COURSES -> RealCoursesSection(snap, onCourseClick = { activeRealCourse = it })
-                                    EiosTab.CHAT -> RealChatSection(snap, onThreadClick = { activeRealThread = it })
                                 }
                             } else {
                                 when (EiosTab.entries[page]) {
@@ -1045,6 +1128,95 @@ private enum class GradesSubTab(val label: String) {
     DEBTS("Долги"),
 }
 
+private enum class SubjectSortMode(val label: String) {
+    DEFAULT("По баллу"),
+    MISSED("По пропускам"),
+    NAME("А-Я"),
+}
+
+@Composable
+private fun StageInlineLoader(label: String) {
+    val colors = LocalZifraColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = ZifraShapes.small,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = colors.scheduleAccent,
+            )
+            Text(label, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        }
+    }
+}
+
+@Composable
+private fun CompactSearchBox(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZifraColors.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = ZifraShapes.control,
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = ZifraIcons.Search,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(16.dp),
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
+                    cursorBrush = SolidColor(colors.scheduleAccent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (value.isNotEmpty()) {
+                Icon(
+                    imageVector = ZifraIcons.Close,
+                    contentDescription = "Очистить поиск",
+                    tint = colors.textSecondary,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .clickable { onValueChange("") },
+                )
+            }
+        }
+    }
+}
+
 private fun subjectGpaColor(avg: Double?, colors: ZifraColorTokens): Color = when {
     avg == null || avg <= 0.0 -> colors.textSecondary
     avg >= 4.5 -> colors.success
@@ -1070,10 +1242,13 @@ private fun RealGradesSection(
     snapshot: EiosSnapshot,
     onOpenTasks: () -> Unit,
     onTaskClick: (EiosTask) -> Unit,
+    onMessageTeacher: (String) -> Unit = {},
 ) {
     val colors = LocalZifraColors.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     var subTab by rememberSaveable { mutableStateOf(GradesSubTab.ALL) }
+    var sortMode by rememberSaveable { mutableStateOf(SubjectSortMode.DEFAULT) }
+    var subjectSearch by rememberSaveable { mutableStateOf("") }
     var expandedSubject by rememberSaveable { mutableStateOf<String?>(null) }
     var showHistorySheet by remember { mutableStateOf(false) }
 
@@ -1251,6 +1426,16 @@ private fun RealGradesSection(
         return
     }
 
+    EiosAnalyticsCard(
+        grades = snapshot.grades,
+        recentGrades = snapshot.recentGrades,
+        selectedSubject = expandedSubject,
+        onSelectSubject = { subject ->
+            subTab = GradesSubTab.ALL
+            expandedSubject = if (expandedSubject == subject) null else subject
+        },
+    )
+
     val debtCount = snapshot.debts.size.takeIf { it > 0 } ?: snapshot.grades.count { it.hasDebts }
     Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1279,16 +1464,58 @@ private fun RealGradesSection(
 
     when (subTab) {
         GradesSubTab.ALL -> {
-            snapshot.grades.forEach { grade ->
-                val expanded = expandedSubject == grade.subject
-                ExpandableSubjectCard(
-                    grade = grade,
-                    expanded = expanded,
-                    animationsEnabled = animationsEnabled,
-                    onToggle = {
-                        expandedSubject = if (expanded) null else grade.subject
-                    },
+            if (snapshot.grades.size >= 4) {
+                CompactSearchBox(
+                    value = subjectSearch,
+                    onValueChange = { subjectSearch = it },
+                    placeholder = "Поиск по предмету или преподавателю",
                 )
+                ScrollableChipRow(
+                    options = SubjectSortMode.entries,
+                    selected = sortMode,
+                    label = { it.label },
+                    onSelect = { sortMode = it },
+                )
+            }
+            val displayedGrades = remember(snapshot.grades, subjectSearch, sortMode) {
+                val q = subjectSearch.trim()
+                val filtered = if (q.isEmpty()) {
+                    snapshot.grades
+                } else {
+                    snapshot.grades.filter {
+                        it.subject.contains(q, ignoreCase = true) ||
+                            it.teacher.contains(q, ignoreCase = true)
+                    }
+                }
+                when (sortMode) {
+                    SubjectSortMode.DEFAULT -> filtered.sortedByDescending { it.numericAverage ?: -1.0 }
+                    SubjectSortMode.MISSED -> filtered.sortedByDescending { it.missedHours }
+                    SubjectSortMode.NAME -> filtered.sortedBy { it.subject.lowercase() }
+                }
+            }
+            if (displayedGrades.isEmpty()) {
+                ZifraEmptyState(
+                    icon = ZifraIcons.Search,
+                    title = "Ничего не найдено",
+                    message = "Попробуйте изменить запрос поиска.",
+                )
+            } else {
+                displayedGrades.forEach { grade ->
+                    val expanded = expandedSubject == grade.subject
+                    ExpandableSubjectCard(
+                        grade = grade,
+                        expanded = expanded,
+                        animationsEnabled = animationsEnabled,
+                        onToggle = {
+                            expandedSubject = if (expanded) null else grade.subject
+                        },
+                        onMessageTeacher = if (grade.teacher.isNotBlank()) {
+                            { onMessageTeacher(grade.teacher) }
+                        } else {
+                            null
+                        },
+                    )
+                }
             }
         }
         GradesSubTab.ATTENDANCE -> {
@@ -1583,6 +1810,7 @@ private fun ExpandableSubjectCard(
     expanded: Boolean,
     animationsEnabled: Boolean,
     onToggle: () -> Unit,
+    onMessageTeacher: (() -> Unit)? = null,
 ) {
     val colors = LocalZifraColors.current
     val gradeColor = subjectGpaColor(grade.numericAverage, colors)
@@ -1703,6 +1931,56 @@ private fun ExpandableSubjectCard(
                         )
                     }
                     DisciplineCalendarSection(marks = grade.marks)
+                    val numericMarks = remember(grade) { numericMarksForGrade(grade) }
+                    val fivesNeeded = remember(numericMarks) { computeFivesToTarget(numericMarks, target = 4.5) }
+                    if (fivesNeeded != null || onMessageTeacher != null) {
+                        HorizontalDivider(color = colors.divider)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                        ) {
+                            if (fivesNeeded != null) {
+                                Text(
+                                    text = if (fivesNeeded == 0) {
+                                        "Цель 4,50 достигнута"
+                                    } else {
+                                        "До 4,50: ещё ${formatFivesCountRu(fivesNeeded)}"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = if (fivesNeeded == 0) colors.success else colors.textSecondary,
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                            if (onMessageTeacher != null) {
+                                Surface(
+                                    onClick = onMessageTeacher,
+                                    shape = ZifraShapes.control,
+                                    color = colors.scheduleAccent.copy(alpha = 0.14f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = ZifraIcons.Chat,
+                                            contentDescription = null,
+                                            tint = colors.scheduleAccent,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "Написать",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.scheduleAccent,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2190,29 +2468,292 @@ private fun RealCoursesSection(
     }
 }
 
+private enum class PeerRoleFilter(val label: String) {
+    ALL("Все"),
+    TEACHERS("Преподаватели"),
+    STUDENTS("Студенты"),
+}
+
 @Composable
 private fun RealChatSection(
     snapshot: EiosSnapshot,
+    repository: EiosRepository?,
+    loadingThreads: Boolean = false,
+    initialPeerQuery: String? = null,
+    onConsumeInitialPeerQuery: () -> Unit = {},
+    onRefreshThreads: () -> Unit = {},
     onThreadClick: (EiosChatThread) -> Unit,
 ) {
-    if (!snapshot.chatAvailable) {
+    val colors = LocalZifraColors.current
+    val scope = rememberCoroutineScope()
+    var threadSearch by rememberSaveable { mutableStateOf("") }
+    var showPeers by rememberSaveable { mutableStateOf(snapshot.threads.isEmpty()) }
+    var peerQuery by rememberSaveable { mutableStateOf("") }
+    var peerRoleFilter by rememberSaveable { mutableStateOf(PeerRoleFilter.ALL) }
+    var peers by remember { mutableStateOf<List<EiosChatPeer>>(emptyList()) }
+    var peersLoading by remember { mutableStateOf(false) }
+    var peersError by remember { mutableStateOf<String?>(null) }
+    var peersReloadKey by remember { mutableIntStateOf(0) }
+    var openingPeerId by remember { mutableStateOf<Long?>(null) }
+    var openError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialPeerQuery) {
+        val target = initialPeerQuery?.trim().orEmpty()
+        if (target.isNotEmpty()) {
+            showPeers = true
+            peerRoleFilter = PeerRoleFilter.TEACHERS
+            peerQuery = target
+            onConsumeInitialPeerQuery()
+        }
+    }
+
+    LaunchedEffect(showPeers, peerQuery, peersReloadKey, repository) {
+        if (!showPeers || repository == null) return@LaunchedEffect
+        if (peerQuery.isNotBlank()) delay(300L)
+        peersLoading = true
+        peersError = null
+        when (val res = repository.loadChatPeers(peerQuery, force = peersReloadKey > 0)) {
+            is EiosActionResult.Success -> {
+                peers = res.value.peers
+                peersError = null
+            }
+            is EiosActionResult.Error -> {
+                peersError = res.message
+            }
+        }
+        peersLoading = false
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Переписки",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
+            )
+            Text(
+                text = "${snapshot.threads.size} диалогов",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+        Surface(
+            onClick = { showPeers = !showPeers },
+            shape = ZifraShapes.control,
+            color = if (showPeers) colors.surfaceSelected else colors.scheduleAccent.copy(alpha = 0.14f),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = ZifraIcons.Chat,
+                    contentDescription = null,
+                    tint = colors.scheduleAccent,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = if (showPeers) "Скрыть" else "Новый чат",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.scheduleAccent,
+                )
+            }
+        }
+        ZifraToolbarButton(
+            icon = ZifraIcons.Refresh,
+            contentDescription = "Обновить чаты",
+            onClick = onRefreshThreads,
+        )
+    }
+
+    if (loadingThreads && snapshot.threads.isEmpty()) {
+        StageInlineLoader("Загрузка чатов...")
+    }
+
+    openError?.let { err ->
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = ZifraShapes.small,
+            color = colors.error.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, colors.error.copy(alpha = 0.35f)),
+        ) {
+            Text(
+                text = err,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textPrimary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
+    }
+
+    AnimatedVisibility(
+        visible = showPeers,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        ZifraCard {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+            ) {
+                Text(
+                    text = "Написать преподавателю или студенту",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary,
+                )
+                CompactSearchBox(
+                    value = peerQuery,
+                    onValueChange = { peerQuery = it },
+                    placeholder = "Имя преподавателя или группа",
+                )
+                ScrollableChipRow(
+                    options = PeerRoleFilter.entries,
+                    selected = peerRoleFilter,
+                    label = { it.label },
+                    onSelect = { peerRoleFilter = it },
+                )
+                val visiblePeers = remember(peers, peerRoleFilter) {
+                    when (peerRoleFilter) {
+                        PeerRoleFilter.ALL -> peers
+                        PeerRoleFilter.TEACHERS -> peers.filter { it.isTeacher }
+                        PeerRoleFilter.STUDENTS -> peers.filterNot { it.isTeacher }
+                    }
+                }
+                when {
+                    repository == null -> Text(
+                        text = "Список собеседников доступен после входа.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    peersLoading && visiblePeers.isEmpty() -> StageInlineLoader("Ищем собеседников...")
+                    peersError != null && visiblePeers.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(peersError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                        ZifraButton(
+                            text = "Повторить",
+                            onClick = { peersReloadKey += 1 },
+                            style = ZifraButtonStyle.SECONDARY,
+                        )
+                    }
+                    visiblePeers.isEmpty() -> Text(
+                        text = "Никого не найдено. Попробуйте другую фамилию или группу.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        visiblePeers.take(25).forEach { peer ->
+                            val isOpening = openingPeerId == peer.id
+                            Surface(
+                                onClick = {
+                                    if (openingPeerId != null) return@Surface
+                                    openingPeerId = peer.id
+                                    openError = null
+                                    scope.launch {
+                                        when (val res = repository.openChatWithPeer(peer.id)) {
+                                            is EiosActionResult.Success -> onThreadClick(res.value)
+                                            is EiosActionResult.Error -> openError = res.message
+                                        }
+                                        openingPeerId = null
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = ZifraShapes.small,
+                                color = colors.surfaceElevated,
+                                border = BorderStroke(1.dp, colors.border),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.scheduleAccent.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = peer.initials,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.scheduleAccent,
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = peer.name,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val meta = listOfNotNull(
+                                            peer.role?.takeIf(String::isNotBlank),
+                                            peer.group?.takeIf(String::isNotBlank),
+                                        ).joinToString(" · ").ifBlank { if (peer.isTeacher) "Преподаватель" else "Студент" }
+                                        Text(meta, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                                    }
+                                    if (isOpening) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colors.scheduleAccent,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = ZifraIcons.ChevronRight,
+                                            contentDescription = "Открыть чат",
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (snapshot.threads.isNotEmpty()) {
+        CompactSearchBox(
+            value = threadSearch,
+            onValueChange = { threadSearch = it },
+            placeholder = "Поиск по чатам",
+        )
+    }
+
+    if (!snapshot.chatAvailable && snapshot.threads.isEmpty() && !loadingThreads) {
         ZifraEmptyState(
             icon = ZifraIcons.Warning,
             title = "Чаты временно недоступны",
-            message = "Не удалось загрузить переписки ЭИОС.",
+            message = "Не удалось загрузить переписки ЭИОС. Попробуйте обновить или написать через каталог выше.",
+            actionLabel = "Повторить",
+            onAction = onRefreshThreads,
         )
         return
     }
-    if (snapshot.threads.isEmpty()) {
+    if (snapshot.threads.isEmpty() && !loadingThreads) {
         ZifraEmptyState(
             icon = ZifraIcons.Chat,
             title = "Переписок пока нет",
-            message = "Когда появятся диалоги в ЭИОС, они отобразятся здесь.",
+            message = "Выберите преподавателя или одногруппника в блоке выше, чтобы начать диалог.",
         )
         return
     }
-    val colors = LocalZifraColors.current
-    snapshot.threads.forEach { chat ->
+    val visibleThreads = remember(snapshot.threads, threadSearch) {
+        val q = threadSearch.trim()
+        if (q.isEmpty()) snapshot.threads
+        else snapshot.threads.filter {
+            it.title.contains(q, ignoreCase = true) || it.preview.contains(q, ignoreCase = true)
+        }
+    }
+    visibleThreads.forEach { chat ->
         val interaction = remember { MutableInteractionSource() }
         Surface(
             onClick = { onThreadClick(chat) },
@@ -2538,11 +3079,75 @@ private fun RealTaskSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalZifraColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var answerText by remember(task.id) { mutableStateOf("") }
+    var attachedFiles by remember(task.id) { mutableStateOf<List<EiosUploadedFile>>(emptyList()) }
+    var uploadingFile by remember(task.id) { mutableStateOf(false) }
     var submitting by remember(task.id) { mutableStateOf(false) }
     var feedback by remember(task.id) { mutableStateOf<String?>(null) }
     var isError by remember(task.id) { mutableStateOf(false) }
+    val roomId = task.roomId
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val targetRoomId = roomId ?: return@rememberLauncherForActivityResult
+        if (uri == null || uploadingFile || attachedFiles.size >= 5) return@rememberLauncherForActivityResult
+        uploadingFile = true
+        feedback = null
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = context.contentResolver
+                    val mime = resolver.getType(uri) ?: "application/octet-stream"
+                    var displayName = "file.bin"
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) {
+                                displayName = c.getString(idx)?.takeIf(String::isNotBlank) ?: displayName
+                            }
+                        }
+                    }
+                    val bytes = resolver.openInputStream(uri)?.use { stream ->
+                        val maxBytes = 20 * 1024 * 1024
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = stream.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxBytes) {
+                                error("Файл превышает лимит 20 МБ.")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    } ?: error("Не удалось прочитать файл.")
+                    Triple(displayName, mime, bytes)
+                }
+            }
+            val triple = loaded.getOrElse { err ->
+                isError = true
+                feedback = err.message ?: "Не удалось прочитать выбранный файл."
+                uploadingFile = false
+                return@launch
+            }
+            when (val res = repository.uploadTaskFile(targetRoomId, triple.first, triple.third, triple.second)) {
+                is EiosActionResult.Success -> {
+                    attachedFiles = attachedFiles + res.value
+                    isError = false
+                    feedback = "Файл прикреплён: ${res.value.name}"
+                }
+                is EiosActionResult.Error -> {
+                    isError = true
+                    feedback = res.message
+                }
+            }
+            uploadingFile = false
+        }
+    }
 
     val normalizedTitle = task.title.trimEnd('.', '…', ' ')
     val titleDuplicatesBody = task.description.isNotBlank() &&
@@ -2609,22 +3214,76 @@ private fun RealTaskSheet(
                 label = "Текст ответа",
                 singleLine = false,
             )
+            if (roomId != null) {
+                Spacer(Modifier.height(ZifraSpacing.sm))
+                if (attachedFiles.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        attachedFiles.forEach { uploaded ->
+                            Surface(
+                                onClick = { attachedFiles = attachedFiles.filterNot { it.id == uploaded.id } },
+                                shape = ZifraShapes.full,
+                                color = colors.surfaceElevated,
+                                border = BorderStroke(1.dp, colors.border),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = uploaded.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Icon(
+                                        imageVector = ZifraIcons.Close,
+                                        contentDescription = "Убрать файл ${uploaded.name}",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                ZifraButton(
+                    text = when {
+                        uploadingFile -> "Загружаем файл…"
+                        attachedFiles.size >= 5 -> "Лимит 5 файлов"
+                        else -> "Прикрепить файл (${attachedFiles.size}/5)"
+                    },
+                    loading = uploadingFile,
+                    enabled = !uploadingFile && !submitting && attachedFiles.size < 5,
+                    style = ZifraButtonStyle.SECONDARY,
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Spacer(Modifier.height(ZifraSpacing.sm))
             ZifraButton(
                 text = if (submitting) "Отправляем…" else "Отправить ответ",
                 loading = submitting,
-                enabled = !submitting && answerText.isNotBlank(),
+                enabled = !submitting && !uploadingFile && (answerText.isNotBlank() || attachedFiles.isNotEmpty()),
                 onClick = {
                     val clean = answerText.trim()
-                    if (clean.isEmpty() || submitting) return@ZifraButton
+                    val fileIds = attachedFiles.map { it.id }
+                    if ((clean.isEmpty() && fileIds.isEmpty()) || submitting || uploadingFile) return@ZifraButton
                     submitting = true
                     feedback = null
                     scope.launch {
-                        when (val res = repository.submitTaskAnswer(postId, clean)) {
+                        when (val res = repository.submitTaskAnswer(postId, clean, fileIds)) {
                             is EiosActionResult.Success -> {
                                 isError = false
                                 feedback = "Ответ отправлен."
                                 answerText = ""
+                                attachedFiles = emptyList()
                                 onSubmitted()
                             }
                             is EiosActionResult.Error -> {

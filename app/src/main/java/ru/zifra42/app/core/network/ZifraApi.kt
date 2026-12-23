@@ -2,12 +2,17 @@ package ru.zifra42.app.core.network
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.PUT
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import ru.zifra42.app.core.model.BellsResponse
@@ -50,6 +55,13 @@ data class AppAuthResponse(
     val eios_linked: Boolean = false,
     val telegram_linked: Boolean = false,
     val group: String? = null,
+    val is_admin: Boolean = false,
+    val group_locked: Boolean = false,
+)
+
+@Serializable
+data class EiosChatOpenRequest(
+    val peerId: Long,
 )
 
 @Serializable
@@ -67,6 +79,7 @@ data class EiosChatReadRequest(
 data class EiosAnswerRequest(
     val postId: Long,
     val body: String,
+    val fileIds: List<Long> = emptyList(),
 )
 
 @Serializable
@@ -106,6 +119,13 @@ data class NewsCommentCreateRequest(
 @Serializable
 data class DeliveryModeRequest(
     val delivery_mode: String,
+)
+
+@Serializable
+data class PushTokenRequest(
+    val device_id: String,
+    val token: String,
+    val platform: String = "android",
 )
 
 /**
@@ -192,6 +212,19 @@ interface ZifraApi {
     @GET("api/eios/chat/threads")
     suspend fun eiosChatThreads(
         @Header("X-Session-Token") sessionToken: String,
+        @Query("sync") sync: String? = null,
+    ): Response<JsonObject>
+
+    @GET("api/eios/chat/peers")
+    suspend fun eiosChatPeers(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("q") query: String? = null,
+    ): Response<JsonObject>
+
+    @POST("api/eios/chat/open")
+    suspend fun eiosChatOpen(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: EiosChatOpenRequest,
     ): Response<JsonObject>
 
     @GET("api/eios/chat/messages")
@@ -217,6 +250,14 @@ interface ZifraApi {
     suspend fun eiosSubmitAnswer(
         @Header("X-Session-Token") sessionToken: String,
         @Body request: EiosAnswerRequest,
+    ): Response<JsonObject>
+
+    @Multipart
+    @POST("api/eios/upload")
+    suspend fun eiosUploadFile(
+        @Header("X-Session-Token") sessionToken: String,
+        @Part("room_id") roomId: RequestBody,
+        @Part file: MultipartBody.Part,
     ): Response<JsonObject>
 
     @GET("api/eios/course_details")
@@ -258,6 +299,18 @@ interface ZifraApi {
     suspend fun appPushPreferences(
         @Header("X-Session-Token") sessionToken: String,
         @Body request: DeliveryModeRequest,
+    ): Response<JsonObject>
+
+    @POST("api/app-push/fcm-token")
+    suspend fun appPushRegisterFcmToken(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: PushTokenRequest,
+    ): Response<JsonObject>
+
+    @DELETE("api/app-push/fcm-token")
+    suspend fun appPushDeleteFcmToken(
+        @Header("X-Session-Token") sessionToken: String,
+        @Query("device_id") deviceId: String? = null,
     ): Response<JsonObject>
 
     @GET("api/digest/summary")

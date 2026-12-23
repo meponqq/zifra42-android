@@ -22,6 +22,7 @@ import ru.zifra42.app.core.model.WeekDto
 import ru.zifra42.app.core.network.AppAuthResponse
 import ru.zifra42.app.core.network.DigestDaysRequest
 import ru.zifra42.app.core.network.EiosAnswerRequest
+import ru.zifra42.app.core.network.EiosChatOpenRequest
 import ru.zifra42.app.core.network.EiosChatReadRequest
 import ru.zifra42.app.core.network.EiosChatSendRequest
 import ru.zifra42.app.core.network.EiosCourseProgressRequest
@@ -72,11 +73,14 @@ private class RefreshFakeApi(
     override suspend fun eiosData(sessionToken: String, force: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosDeadlines(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosCourses(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
-    override suspend fun eiosChatThreads(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatThreads(sessionToken: String, sync: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatPeers(sessionToken: String, query: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatOpen(sessionToken: String, request: EiosChatOpenRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosChatMessages(sessionToken: String, threadId: Long, after: Long?): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosChatSend(sessionToken: String, request: EiosChatSendRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosChatRead(sessionToken: String, request: EiosChatReadRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosSubmitAnswer(sessionToken: String, request: EiosAnswerRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosUploadFile(sessionToken: String, roomId: okhttp3.RequestBody, file: okhttp3.MultipartBody.Part): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosCourseDetails(sessionToken: String, courseId: Long, force: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosCourseProgress(sessionToken: String, request: EiosCourseProgressRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun userProfile(sessionToken: String, group: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
@@ -93,6 +97,8 @@ private class RefreshFakeApi(
     override suspend fun appPushPending(sessionToken: String, after: Long): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun appPushTest(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun appPushPreferences(sessionToken: String, request: ru.zifra42.app.core.network.DeliveryModeRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun appPushRegisterFcmToken(sessionToken: String, request: ru.zifra42.app.core.network.PushTokenRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun appPushDeleteFcmToken(sessionToken: String, deviceId: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun digestSummary(sessionToken: String, group: String?, subgroup: Int?): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun newsComments(sessionToken: String, postId: String, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun postNewsComment(sessionToken: String, postId: String, request: ru.zifra42.app.core.network.NewsCommentCreateRequest, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())

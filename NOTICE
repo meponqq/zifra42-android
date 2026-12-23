@@ -1,0 +1,21 @@
+Zifra 42 Android (Цифра 42)
+Copyright (C) meponqq & Zifra 42 Contributors
+Original repository: https://github.com/meponqq/zifra42-android
+
+This mobile client is free software distributed under the terms of the
+GNU General Public License version 3 only (GPL-3.0-only). See the LICENSE
+file for the full, unmodified license text.
+
+Additional attribution preservation notice (per GPL-3.0 Section 7(b)):
+When conveying modified or unmodified copies of this program, please preserve
+reasonable legal notices and author attributions in the source code and in
+this NOTICE file (including the original project name, repository URL, and
+original author attribution), and clearly mark modified versions as modified
+so they are not confused with official releases.
+
+This notice does NOT alter or restrict any rights granted to you by
+GNU GPL-3.0-only. You remain free to study, modify (including modifying the
+About screen UI), fork, build, and redistribute this client under GPL-3.0-only.
+Note that the separate server backend, Telegram bot, and infrastructure are
+proprietary components outside this license; hosted API usage is governed
+separately by API_TERMS_OF_SERVICE.md.

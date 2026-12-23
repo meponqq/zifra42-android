@@ -18,5 +18,6 @@ class ZifraApplication : Application() {
         super.onCreate()
         ZifraNotificationChannels.ensureCreated(this)
         container = AppContainer(this)
+        container.prewarmAsync()
     }
 }

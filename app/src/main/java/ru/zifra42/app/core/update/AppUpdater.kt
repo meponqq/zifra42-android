@@ -16,17 +16,16 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import ru.zifra42.app.BuildConfig
+import ru.zifra42.app.core.model.BuildIdentity
 import ru.zifra42.app.core.model.UpdateChannel
+import ru.zifra42.app.core.model.UpdateEligibility
+import ru.zifra42.app.core.model.evaluateUpdateEligibility
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 
-private val GITHUB_RELEASES_LATEST_URL =
-    "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest"
-private val GITHUB_RELEASES_LIST_URL =
-    "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases?per_page=15"
 private const val CHECKSUMS_FILE_NAME = "SHA256SUMS.txt"
 
 private val allowedDownloadHosts = setOf(
@@ -249,6 +248,7 @@ class AppUpdater(
     private val context: Context,
     private val httpClient: OkHttpClient,
     private val json: Json,
+    private val buildIdentity: BuildIdentity = BuildIdentity.current(),
 ) {
     private val downloadMutex = Mutex()
 
@@ -261,8 +261,12 @@ class AppUpdater(
         channel: UpdateChannel = UpdateChannel.BETA,
         currentVersion: String = BuildConfig.VERSION_NAME,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val repo = when (val eligibility = evaluateUpdateEligibility(buildIdentity)) {
+            is UpdateEligibility.Blocked -> return@withContext UpdateCheckResult.Error(eligibility.reason)
+            is UpdateEligibility.Allowed -> eligibility.repo
+        }
         try {
-            val dto = fetchReleaseForChannel(channel) ?: return@withContext UpdateCheckResult.NoReleases
+            val dto = fetchReleaseForChannel(channel, repo) ?: return@withContext UpdateCheckResult.NoReleases
             if (dto.draft) return@withContext UpdateCheckResult.NoReleases
             if (!isNewerVersion(dto.tagName, currentVersion)) {
                 return@withContext UpdateCheckResult.UpToDate(currentVersion)
@@ -288,10 +292,12 @@ class AppUpdater(
         }
     }
 
-    private fun fetchReleaseForChannel(channel: UpdateChannel): GitHubReleaseDto? {
+    private fun fetchReleaseForChannel(channel: UpdateChannel, repo: String): GitHubReleaseDto? {
+        val latestUrl = "https://api.github.com/repos/$repo/releases/latest"
+        val listUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
         if (channel == UpdateChannel.STABLE) {
             val latestReq = Request.Builder()
-                .url(GITHUB_RELEASES_LATEST_URL)
+                .url(latestUrl)
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
                 .build()
@@ -305,7 +311,7 @@ class AppUpdater(
             }
         }
         val listReq = Request.Builder()
-            .url(GITHUB_RELEASES_LIST_URL)
+            .url(listUrl)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "Zifra42-Android/${BuildConfig.VERSION_NAME}")
             .build()

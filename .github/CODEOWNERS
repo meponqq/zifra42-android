@@ -1,2 +1,20 @@
-# Default owner for all changes and PR reviews
+# Code owners for Zifra 42 Android.
+# All critical security, auth, API, CI/CD, update, and legal paths require owner review.
 * @meponqq
+
+/app/src/main/java/ru/zifra42/app/core/auth/ @meponqq
+/app/src/main/java/ru/zifra42/app/core/network/ @meponqq
+/app/src/main/java/ru/zifra42/app/core/security/ @meponqq
+/app/src/main/java/ru/zifra42/app/core/telemetry/ @meponqq
+/app/src/main/java/ru/zifra42/app/core/update/ @meponqq
+/app/src/main/java/ru/zifra42/app/core/notifications/ @meponqq
+/app/build.gradle.kts @meponqq
+/build.gradle.kts @meponqq
+/gradle/ @meponqq
+/.github/ @meponqq
+/LICENSE @meponqq
+/API_TERMS_OF_SERVICE.md @meponqq
+/PRIVACY.md @meponqq
+/SECURITY.md @meponqq
+/GOVERNANCE.md @meponqq
+/CONTRIBUTING.md @meponqq

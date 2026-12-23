@@ -188,6 +188,7 @@ fun ScheduleRoute(
     liveLessonNotification: Boolean = false,
     favoriteGroups: List<String> = emptyList(),
     onToggleFavoriteGroup: ((String) -> Unit)? = null,
+    allowGroupSelection: Boolean = true,
     lessonNotesStore: LessonNotesStore? = null,
     initialOpenBells: Boolean = false,
     onOpenBellsConsumed: () -> Unit = {},
@@ -503,6 +504,7 @@ fun ScheduleRoute(
                 viewModel.selectSubgroup(it)
                 sheet = null
             },
+            allowGroupSelection = allowGroupSelection,
             onDismiss = { sheet = null },
         )
         ScheduleSheet.LESSON -> if (selectedLesson != null) {
@@ -1181,7 +1183,6 @@ private fun ScheduleSummaryRow(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         SummaryText(summary, updateLabel, refreshing, Modifier.weight(1f))
-        DayArrows(onPreviousDay, onNextDay)
         if (dayForSummary?.dataAvailable == true) {
             ZifraToolbarButton(
                 icon = ZifraIcons.Share,
@@ -1223,30 +1224,6 @@ private fun SummaryText(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun DayArrows(
-    onPreviousDay: () -> Unit,
-    onNextDay: () -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        ZifraToolbarButton(
-            icon = ZifraIcons.ChevronLeft,
-            contentDescription = "Предыдущий день",
-            onClick = onPreviousDay,
-            tint = LocalZifraColors.current.textSecondary,
-        )
-        ZifraToolbarButton(
-            icon = ZifraIcons.ChevronRight,
-            contentDescription = "Следующий день",
-            onClick = onNextDay,
-            tint = LocalZifraColors.current.textSecondary,
-        )
     }
 }
 

@@ -1,0 +1,40 @@
+name: Performance Issue
+description: Сообщить о фризах, медленном открытии, нагреве или расходе батареи
+title: "[Perf]: "
+labels: ["performance", "needs review"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Не прикладывайте логи с токенами, паролями или личными данными студентов.
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения
+      placeholder: v0.8.1
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Устройство, Android и частота экрана
+      placeholder: Android 15 / 120 Hz
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: Описание проблемы
+      description: Где заметны задержки, просадки FPS, нагрев или фоновый расход батареи.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести
+      placeholder: |
+        1. Открыть вкладку ...
+        2. Сделать ...
+        3. Заметить ...
+    validations:
+      required: true

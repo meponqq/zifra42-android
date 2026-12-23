@@ -82,17 +82,11 @@ class ScheduleScreenUiTest {
     }
 
     @Test
-    fun nextDayArrowReportsNextDate() {
-        var chosen: LocalDate? = null
-        show(
-            scheduleState = state(),
-            callbacks = ScheduleCallbacks(onNextDay = { chosen = date.plusDays(1) }),
-        )
+    fun dayArrowsAreRemovedFromMainSchedule() {
+        show(scheduleState = state())
 
-        composeRule.onNodeWithContentDescription("Следующий день").performClick()
-        composeRule.waitForIdle()
-
-        assertEquals(date.plusDays(1), chosen)
+        composeRule.onNodeWithContentDescription("Предыдущий день").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Следующий день").assertDoesNotExist()
     }
 
     @Test

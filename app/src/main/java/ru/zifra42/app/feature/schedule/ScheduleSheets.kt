@@ -199,6 +199,7 @@ fun GroupPickerSheet(
     onDismiss: () -> Unit,
     favoriteGroups: List<String> = emptyList(),
     onToggleFavorite: ((String) -> Unit)? = null,
+    allowGroupSelection: Boolean = true,
 ) {
     val colors = LocalZifraColors.current
     val haptics = rememberZifraHaptics()
@@ -212,7 +213,7 @@ fun GroupPickerSheet(
 
     ZifraBottomSheet(onDismissRequest = onDismiss) {
         SheetTitle(
-            title = "Группа и подгруппа",
+            title = if (allowGroupSelection) "Группа и подгруппа" else "Ваша группа",
             subtitle = if (selectedGroup.isBlank()) "Группа ещё не выбрана" else "Сейчас: $selectedGroup",
             onClose = onDismiss,
         )
@@ -230,6 +231,33 @@ fun GroupPickerSheet(
                     Spacer(Modifier.height(ZifraSpacing.lg))
                 }
             }
+            if (!allowGroupSelection) {
+                item(key = "locked-group-info") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = ZifraShapes.card,
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.border),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (selectedGroup.isBlank()) "Группа из ЭИОС не определена" else "Группа из ЭИОС · $selectedGroup",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = "Расписание привязано к вашей группе в аккаунте ЭИОС. Вы можете выбрать подгруппу выше.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(ZifraSpacing.md))
+                }
+            } else {
             if (groups.isNotEmpty()) {
                 item {
                     ZifraTextField(
@@ -304,6 +332,7 @@ fun GroupPickerSheet(
                         },
                     )
                 }
+            }
             }
         }
     }

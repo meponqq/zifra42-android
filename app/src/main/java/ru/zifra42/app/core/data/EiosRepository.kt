@@ -11,9 +11,15 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.network.EiosAnswerRequest
+import ru.zifra42.app.core.network.EiosChatOpenRequest
 import ru.zifra42.app.core.network.EiosChatReadRequest
 import ru.zifra42.app.core.network.EiosChatSendRequest
 import ru.zifra42.app.core.network.EiosCourseProgressRequest
@@ -31,6 +37,13 @@ enum class EiosTaskBucket {
     SOON,
     OVERDUE,
 }
+
+data class EiosUploadedFile(
+    val id: Long,
+    val name: String,
+)
+
+private const val MAX_TASK_UPLOAD_BYTES: Int = 20 * 1024 * 1024
 
 data class EiosAttachment(
     val id: String,
@@ -130,6 +143,31 @@ data class EiosChatThread(
     val unread: Int,
     val initials: String,
     val numericId: Long? = null,
+    val peerId: Long? = null,
+    val peerRole: String? = null,
+    val peerGroup: String? = null,
+    val isGroup: Boolean = false,
+)
+
+data class EiosChatPeer(
+    val id: Long,
+    val name: String,
+    val group: String? = null,
+    val role: String? = null,
+    val online: Boolean = false,
+) {
+    val initials: String get() = initialsFromTitle(name)
+    val isTeacher: Boolean
+        get() = role.orEmpty().contains("препод", ignoreCase = true) ||
+            role.orEmpty().contains("teacher", ignoreCase = true) ||
+            role.orEmpty().contains("курат", ignoreCase = true) ||
+            role.orEmpty().contains("админ", ignoreCase = true) ||
+            (role.isNullOrBlank() && group.isNullOrBlank())
+}
+
+data class EiosChatPeersPage(
+    val peers: List<EiosChatPeer>,
+    val truncated: Boolean = false,
 )
 
 data class EiosChatMessage(
@@ -796,6 +834,53 @@ private fun parseCourseItems(
     )
 }
 
+fun parseEiosChatThreadObject(item: JsonObject, fallbackIndex: Int = 0): EiosChatThread? {
+    val title = item.str("title")
+        ?: item.str("peerName")
+        ?: item.str("peer_name")
+        ?: "Диалог"
+    val last = item.obj("lastMessage") ?: item.obj("last_message")
+    val preview = when {
+        last == null -> "Нет сообщений"
+        last.bool("deleted") == true -> "Сообщение удалено"
+        last.bool("mine") == true -> {
+            val body = last.str("body")
+            if (body != null) "Вы: $body" else "Вы: Вложение"
+        }
+        else -> {
+            val author = last.str("authorName") ?: last.str("author_name")
+            val body = last.str("body")
+            when {
+                author != null && body != null -> "$author: $body"
+                author != null -> "$author: Вложение"
+                body != null -> body
+                else -> "Вложение"
+            }
+        }
+    }.trim().ifEmpty { "Нет сообщений" }
+    val ts = last?.long("createdAt") ?: last?.long("created_at") ?: item.long("updatedAt")
+    val unread = (item.int("unread") ?: 0).coerceAtLeast(0)
+    val numericId = item.long("id") ?: item.long("threadId")
+    val id = numericId?.toString() ?: item.str("id") ?: "thread_$fallbackIndex"
+    val kind = item.str("kind").orEmpty()
+    val peerId = item.long("peerId") ?: item.long("peer_id")
+    val peerRole = item.str("peerRole") ?: item.str("peer_role")
+    val peerGroup = item.str("peerGroup") ?: item.str("peer_group")
+    return EiosChatThread(
+        id = id,
+        title = title,
+        preview = preview,
+        timeLabel = formatUnixTime(ts),
+        unread = unread,
+        initials = initialsFromTitle(title),
+        numericId = numericId,
+        peerId = peerId,
+        peerRole = peerRole,
+        peerGroup = peerGroup,
+        isGroup = kind.equals("group", ignoreCase = true),
+    )
+}
+
 fun parseEiosChatThreadsJson(root: JsonObject): List<EiosChatThread> {
     if (root.bool("linked") == false) return emptyList()
     val list: JsonArray = root.arr("threads")
@@ -804,42 +889,43 @@ fun parseEiosChatThreadsJson(root: JsonObject): List<EiosChatThread> {
         ?: return emptyList()
     return list.mapIndexedNotNull { idx, elem ->
         val item = elem as? JsonObject ?: return@mapIndexedNotNull null
-        val title = item.str("title")
-            ?: item.str("peerName")
-            ?: item.str("peer_name")
-            ?: "Диалог"
-        val last = item.obj("lastMessage") ?: item.obj("last_message")
-        val preview = when {
-            last == null -> "Нет сообщений"
-            last.bool("deleted") == true -> "Сообщение удалено"
-            last.bool("mine") == true -> {
-                val body = last.str("body")
-                if (body != null) "Вы: $body" else "Вы: Вложение"
-            }
-            else -> {
-                val author = last.str("authorName") ?: last.str("author_name")
-                val body = last.str("body")
-                when {
-                    author != null && body != null -> "$author: $body"
-                    author != null -> "$author: Вложение"
-                    body != null -> body
-                    else -> "Вложение"
-                }
-            }
-        }.trim().ifEmpty { "Нет сообщений" }
-        val ts = last?.long("createdAt") ?: last?.long("created_at") ?: item.long("updatedAt")
-        val unread = (item.int("unread") ?: 0).coerceAtLeast(0)
-        val numericId = item.long("id") ?: item.long("threadId")
-        val id = numericId?.toString() ?: item.str("id") ?: "thread_$idx"
-        EiosChatThread(
+        parseEiosChatThreadObject(item, idx)
+    }
+}
+
+fun parseEiosChatPeersJson(root: JsonObject): EiosChatPeersPage {
+    if (root.bool("linked") == false) return EiosChatPeersPage(emptyList(), false)
+    val dataObj = root.obj("data") ?: root
+    val list: JsonArray = dataObj.arr("peers")
+        ?: root.arr("peers")
+        ?: (root["data"] as? JsonArray)
+        ?: return EiosChatPeersPage(emptyList(), false)
+    val truncated = dataObj.bool("truncated") ?: root.bool("truncated") ?: false
+    val peers = list.mapNotNull { elem ->
+        val item = elem as? JsonObject ?: return@mapNotNull null
+        val id = item.long("id") ?: return@mapNotNull null
+        val name = item.str("name") ?: item.str("fullName") ?: item.str("title") ?: return@mapNotNull null
+        val group = item.str("group") ?: item.str("groupName")
+        val role = item.str("role")
+        val online = item.bool("online") ?: false
+        EiosChatPeer(
             id = id,
-            title = title,
-            preview = preview,
-            timeLabel = formatUnixTime(ts),
-            unread = unread,
-            initials = initialsFromTitle(title),
-            numericId = numericId,
+            name = name,
+            group = group,
+            role = role,
+            online = online,
         )
+    }
+    return EiosChatPeersPage(peers = peers, truncated = truncated)
+}
+
+fun filterPeersLocally(peers: List<EiosChatPeer>, query: String): List<EiosChatPeer> {
+    val clean = query.trim()
+    if (clean.isEmpty()) return peers
+    return peers.filter { peer ->
+        peer.name.contains(clean, ignoreCase = true) ||
+            peer.group.orEmpty().contains(clean, ignoreCase = true) ||
+            peer.role.orEmpty().contains(clean, ignoreCase = true)
     }
 }
 
@@ -967,7 +1053,227 @@ class EiosRepository(
     private val apiBaseUrl: String = BuildConfig.API_BASE_URL,
 ) {
     private val roomPostsCache = mutableMapOf<Long, List<EiosRoomPost>>()
+    @Volatile
+    private var cachedSnapshot: EiosSnapshot? = null
+    @Volatile
+    private var cachedToken: String? = null
+    @Volatile
+    private var cachedPeersPage: EiosChatPeersPage? = null
+    @Volatile
+    private var cachedPeersToken: String? = null
+    @Volatile
+    private var cachedPeersAtMs: Long = 0L
+
     fun currentAccessToken(): String? = tokenProvider()?.takeIf(String::isNotBlank)
+
+    fun cachedSnapshotOrNull(): EiosSnapshot? {
+        val token = currentAccessToken() ?: return null
+        return if (cachedToken == token) cachedSnapshot else null
+    }
+
+    private fun storeSnapshot(token: String, snapshot: EiosSnapshot) {
+        cachedToken = token
+        cachedSnapshot = snapshot
+    }
+
+    fun clearSessionCache() {
+        cachedSnapshot = null
+        cachedToken = null
+        cachedPeersPage = null
+        cachedPeersToken = null
+        cachedPeersAtMs = 0L
+        roomPostsCache.clear()
+    }
+
+    /** Fast first stage: fetches only `/api/eios/data` so Grades & charts render immediately. */
+    suspend fun loadGradesStage(force: Boolean = false): EiosLoadResult {
+        val token = currentAccessToken()
+            ?: return EiosLoadResult.NotAuthenticated
+        return try {
+            val dataResp = api.eiosData(token, if (force) "1" else "0")
+            if (dataResp.code() == 401 || dataResp.code() == 403) {
+                return EiosLoadResult.NotAuthenticated
+            }
+            if (!dataResp.isSuccessful) {
+                return EiosLoadResult.Error("Не удалось загрузить журнал ЭИОС (код ${dataResp.code()}).")
+            }
+            val dataBody = dataResp.body()
+                ?: return EiosLoadResult.Error("Сервер вернул пустой ответ журнала.")
+            val parsedData = parseEiosDataJson(dataBody)
+            if (!parsedData.linked) {
+                val unlinked = EiosSnapshot(linked = false)
+                storeSnapshot(token, unlinked)
+                return EiosLoadResult.Success(unlinked)
+            }
+            val existing = cachedSnapshot?.takeIf { cachedToken == token && it.linked }
+            val merged = (existing ?: EiosSnapshot(linked = true)).copy(
+                linked = true,
+                fullName = parsedData.fullName,
+                group = parsedData.group,
+                gpa = parsedData.gpa,
+                gpaProgress = parsedData.gpaProgress,
+                attendancePct = parsedData.attendancePct,
+                missedHours = parsedData.missedHours,
+                grades = parsedData.grades,
+                recentGrades = parsedData.recentGrades,
+                debts = parsedData.debts,
+                groupRank = parsedData.groupRank,
+                groupTotal = parsedData.groupTotal,
+                curator = parsedData.curator,
+                course = parsedData.course,
+                specialty = parsedData.specialty,
+            )
+            storeSnapshot(token, merged)
+            EiosLoadResult.Success(merged)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosLoadResult.Error("Нет соединения с сервером ЭИОС. Проверьте интернет.")
+        } catch (_: Throwable) {
+            EiosLoadResult.Error("Не удалось обработать данные ЭИОС.")
+        }
+    }
+
+    suspend fun loadTasksAndRoomsStage(): EiosSnapshot? {
+        val token = currentAccessToken() ?: return null
+        return runCatching {
+            coroutineScope {
+                val deadlinesDeferred = async { runCatching { api.eiosDeadlines(token) }.getOrNull() }
+                val roomsDeferred = async { runCatching { api.eiosRooms(token) }.getOrNull() }
+                val tasksBody = deadlinesDeferred.await()?.takeIf { it.isSuccessful }?.body()
+                val roomsBody = roomsDeferred.await()?.takeIf { it.isSuccessful }?.body()
+                val current = cachedSnapshot?.takeIf { cachedToken == token } ?: return@coroutineScope null
+                val updated = current.copy(
+                    tasks = if (tasksBody != null) parseEiosDeadlinesJson(tasksBody, apiBaseUrl = apiBaseUrl) else current.tasks,
+                    rooms = if (roomsBody != null) parseEiosRoomsJson(roomsBody) else current.rooms,
+                    tasksAvailable = tasksBody != null || current.tasks.isNotEmpty(),
+                    roomsAvailable = roomsBody != null || current.rooms.isNotEmpty(),
+                )
+                storeSnapshot(token, updated)
+                updated
+            }
+        }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
+    suspend fun loadCoursesStage(): EiosSnapshot? {
+        val token = currentAccessToken() ?: return null
+        return runCatching {
+            val coursesBody = api.eiosCourses(token).takeIf { it.isSuccessful }?.body()
+            val current = cachedSnapshot?.takeIf { cachedToken == token } ?: return@runCatching null
+            val updated = current.copy(
+                courses = if (coursesBody != null) parseEiosCoursesJson(coursesBody) else current.courses,
+                coursesAvailable = coursesBody != null || current.courses.isNotEmpty(),
+            )
+            storeSnapshot(token, updated)
+            updated
+        }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
+    suspend fun loadChatThreadsStage(sync: Boolean = false): EiosSnapshot? {
+        val token = currentAccessToken() ?: return null
+        return runCatching {
+            val threadsResp = api.eiosChatThreads(token, if (sync) "1" else null)
+            val threadsBody = threadsResp.takeIf { it.isSuccessful }?.body()
+            val current = cachedSnapshot?.takeIf { cachedToken == token } ?: return@runCatching null
+            val updated = current.copy(
+                threads = if (threadsBody != null) parseEiosChatThreadsJson(threadsBody) else current.threads,
+                chatAvailable = threadsBody != null || current.threads.isNotEmpty(),
+            )
+            storeSnapshot(token, updated)
+            updated
+        }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
+    suspend fun loadChatPeers(query: String = "", force: Boolean = false): EiosActionResult<EiosChatPeersPage> {
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        val cleanQuery = query.trim()
+        val nowMs = System.currentTimeMillis()
+        val cached = cachedPeersPage
+        if (!force && cached != null && cachedPeersToken == token && (nowMs - cachedPeersAtMs) < 120_000L) {
+            if (cleanQuery.isEmpty()) {
+                return EiosActionResult.Success(cached)
+            }
+            if (!cached.truncated) {
+                return EiosActionResult.Success(
+                    EiosChatPeersPage(
+                        peers = filterPeersLocally(cached.peers, cleanQuery),
+                        truncated = false,
+                    ),
+                )
+            }
+        }
+        return try {
+            val resp = api.eiosChatPeers(token, cleanQuery.ifEmpty { null })
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                EiosActionResult.Error("Не удалось загрузить собеседников (код ${resp.code()}).")
+            } else {
+                val parsed = parseEiosChatPeersJson(body)
+                if (cleanQuery.isEmpty()) {
+                    cachedPeersPage = parsed
+                    cachedPeersToken = token
+                    cachedPeersAtMs = nowMs
+                }
+                EiosActionResult.Success(parsed)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Не удалось загрузить список собеседников.")
+        }
+    }
+
+    suspend fun openChatWithPeer(peerId: Long): EiosActionResult<EiosChatThread> {
+        if (peerId <= 0L) return EiosActionResult.Error("Некорректный ID собеседника.")
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        val existing = cachedSnapshot?.takeIf { cachedToken == token }?.threads?.firstOrNull { it.peerId == peerId }
+        if (existing != null) {
+            return EiosActionResult.Success(existing)
+        }
+        return try {
+            val resp = api.eiosChatOpen(token, EiosChatOpenRequest(peerId = peerId))
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                return EiosActionResult.Error("Не удалось открыть чат (код ${resp.code()}).")
+            }
+            val dataObj = body.obj("data") ?: body
+            val threadObj = dataObj.obj("thread") ?: dataObj
+            val parsed = parseEiosChatThreadObject(threadObj)
+                ?: return EiosActionResult.Error("Сервер не вернул данные диалога.")
+            cachedSnapshot?.takeIf { cachedToken == token }?.let { snap ->
+                val mergedThreads = listOf(parsed) + snap.threads.filterNot { it.id == parsed.id }
+                storeSnapshot(token, snap.copy(threads = mergedThreads, chatAvailable = true))
+            }
+            EiosActionResult.Success(parsed)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Не удалось открыть диалог.")
+        }
+    }
+
+    suspend fun openChatByTeacherName(name: String): EiosActionResult<EiosChatThread> {
+        val clean = name.trim()
+        if (clean.length < 2) return EiosActionResult.Error("Имя преподавателя не указано.")
+        return when (val peersRes = loadChatPeers(clean)) {
+            is EiosActionResult.Error -> peersRes
+            is EiosActionResult.Success -> {
+                val exact = peersRes.value.peers.filter {
+                    it.name.trim().equals(clean, ignoreCase = true)
+                }
+                val candidate = when {
+                    exact.size == 1 -> exact.first()
+                    peersRes.value.peers.size == 1 -> peersRes.value.peers.first()
+                    else -> return EiosActionResult.Error("Выберите преподавателя в списке «Кому можно написать».")
+                }
+                openChatWithPeer(candidate.id)
+            }
+        }
+    }
 
     suspend fun loadSnapshot(force: Boolean = false): EiosLoadResult {
         val token = currentAccessToken()
@@ -1091,12 +1397,61 @@ class EiosRepository(
         runCatching { api.eiosChatRead(token, EiosChatReadRequest(threadId = threadId)) }
     }
 
-    suspend fun submitTaskAnswer(postId: Long, bodyText: String): EiosActionResult<Unit> {
+    suspend fun uploadTaskFile(
+        roomId: Long,
+        fileName: String,
+        bytes: ByteArray,
+        mimeType: String = "application/octet-stream",
+    ): EiosActionResult<EiosUploadedFile> {
+        if (roomId <= 0L) return EiosActionResult.Error("Некорректный ID комнаты.")
+        if (bytes.isEmpty()) return EiosActionResult.Error("Выбранный файл пустой.")
+        if (bytes.size > MAX_TASK_UPLOAD_BYTES) {
+            return EiosActionResult.Error("Файл превышает лимит 20 МБ.")
+        }
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        val cleanName = fileName.trim().substringAfterLast('/').substringAfterLast('\\').ifBlank { "file.bin" }
+        val safeMime = mimeType.trim().toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+        return try {
+            val roomBody = roomId.toString().toRequestBody("text/plain".toMediaType())
+            val filePart = MultipartBody.Part.createFormData("file", cleanName, bytes.toRequestBody(safeMime))
+            val resp = api.eiosUploadFile(token, roomBody, filePart)
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                return EiosActionResult.Error("Не удалось загрузить файл (код ${resp.code()}).")
+            }
+            val fileObj = (body["file"] as? JsonObject) ?: body
+            val id = fileObj["id"]?.jsonPrimitive?.longOrNull
+                ?: fileObj["file_id"]?.jsonPrimitive?.longOrNull
+                ?: return EiosActionResult.Error(
+                    body["message"]?.jsonPrimitive?.contentOrNull ?: "Сервер не вернул ID загруженного файла.",
+                )
+            val serverName = fileObj["name"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank) ?: cleanName
+            EiosActionResult.Success(EiosUploadedFile(id = id, name = serverName))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Ошибка загрузки файла.")
+        }
+    }
+
+    suspend fun submitTaskAnswer(
+        postId: Long,
+        bodyText: String,
+        fileIds: List<Long> = emptyList(),
+    ): EiosActionResult<Unit> {
         val clean = bodyText.trim()
-        if (clean.isEmpty()) return EiosActionResult.Error("Введите текст ответа.")
+        val cleanFiles = fileIds.filter { it > 0L }.distinct()
+        if (clean.isEmpty() && cleanFiles.isEmpty()) {
+            return EiosActionResult.Error("Введите текст ответа или прикрепите файл.")
+        }
         val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
         return try {
-            val resp = api.eiosSubmitAnswer(token, EiosAnswerRequest(postId = postId, body = clean))
+            val resp = api.eiosSubmitAnswer(
+                token,
+                EiosAnswerRequest(postId = postId, body = clean, fileIds = cleanFiles),
+            )
             if (resp.isSuccessful) {
                 EiosActionResult.Success(Unit)
             } else {

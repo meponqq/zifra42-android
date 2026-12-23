@@ -18,6 +18,7 @@ import ru.zifra42.app.core.model.WeekDto
 import ru.zifra42.app.core.network.AppAuthResponse
 import ru.zifra42.app.core.network.DigestDaysRequest
 import ru.zifra42.app.core.network.EiosAnswerRequest
+import ru.zifra42.app.core.network.EiosChatOpenRequest
 import ru.zifra42.app.core.network.EiosChatReadRequest
 import ru.zifra42.app.core.network.EiosChatSendRequest
 import ru.zifra42.app.core.network.EiosCourseProgressRequest
@@ -31,17 +32,19 @@ import ru.zifra42.app.core.network.ZifraApi
 import ru.zifra42.app.core.telemetry.TelemetryBatchPayload
 
 private class FakeEiosApi(
-    private val dataResp: Response<JsonObject>,
-    private val deadlinesResp: Response<JsonObject>,
-    private val coursesResp: Response<JsonObject>,
-    private val threadsResp: Response<JsonObject>,
+    private val dataResp: Response<JsonObject> = Response.error(404, "".toResponseBody()),
+    private val deadlinesResp: Response<JsonObject> = Response.error(404, "".toResponseBody()),
+    private val coursesResp: Response<JsonObject> = Response.error(404, "".toResponseBody()),
+    private val threadsResp: Response<JsonObject> = Response.error(404, "".toResponseBody()),
     private val sendResp: Response<JsonObject> = Response.success(Json.parseToJsonElement("""{"status":"ok"}""").jsonObject),
     private val answerResp: Response<JsonObject> = Response.success(Json.parseToJsonElement("""{"status":"ok"}""").jsonObject),
     private val progressResp: Response<JsonObject> = Response.success(Json.parseToJsonElement("""{"status":"ok"}""").jsonObject),
+    private val uploadResp: Response<JsonObject> = Response.success(Json.parseToJsonElement("""{"status":"ok","file":{"id":77,"name":"report.pdf"}}""").jsonObject),
 ) : ZifraApi {
     var lastChatSend: EiosChatSendRequest? = null
     var lastAnswer: EiosAnswerRequest? = null
     var lastProgress: EiosCourseProgressRequest? = null
+    var uploadCalls: Int = 0
 
     override suspend fun health(): HealthResponse = HealthResponse()
     override suspend fun groups(sessionToken: String): GroupsResponse = GroupsResponse()
@@ -58,7 +61,9 @@ private class FakeEiosApi(
     override suspend fun eiosData(sessionToken: String, force: String): Response<JsonObject> = dataResp
     override suspend fun eiosDeadlines(sessionToken: String): Response<JsonObject> = deadlinesResp
     override suspend fun eiosCourses(sessionToken: String): Response<JsonObject> = coursesResp
-    override suspend fun eiosChatThreads(sessionToken: String): Response<JsonObject> = threadsResp
+    override suspend fun eiosChatThreads(sessionToken: String, sync: String?): Response<JsonObject> = threadsResp
+    override suspend fun eiosChatPeers(sessionToken: String, query: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatOpen(sessionToken: String, request: EiosChatOpenRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosChatMessages(sessionToken: String, threadId: Long, after: Long?): Response<JsonObject> =
         Response.error(404, "".toResponseBody())
     override suspend fun eiosChatSend(sessionToken: String, request: EiosChatSendRequest): Response<JsonObject> {
@@ -70,6 +75,10 @@ private class FakeEiosApi(
     override suspend fun eiosSubmitAnswer(sessionToken: String, request: EiosAnswerRequest): Response<JsonObject> {
         lastAnswer = request
         return answerResp
+    }
+    override suspend fun eiosUploadFile(sessionToken: String, roomId: okhttp3.RequestBody, file: okhttp3.MultipartBody.Part): Response<JsonObject> {
+        uploadCalls += 1
+        return uploadResp
     }
     override suspend fun eiosCourseDetails(sessionToken: String, courseId: Long, force: String): Response<JsonObject> =
         Response.error(404, "".toResponseBody())
@@ -91,6 +100,8 @@ private class FakeEiosApi(
     override suspend fun appPushPending(sessionToken: String, after: Long): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun appPushTest(sessionToken: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun appPushPreferences(sessionToken: String, request: ru.zifra42.app.core.network.DeliveryModeRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun appPushRegisterFcmToken(sessionToken: String, request: ru.zifra42.app.core.network.PushTokenRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun appPushDeleteFcmToken(sessionToken: String, deviceId: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun digestSummary(sessionToken: String, group: String?, subgroup: Int?): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun newsComments(sessionToken: String, postId: String, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun postNewsComment(sessionToken: String, postId: String, request: ru.zifra42.app.core.network.NewsCommentCreateRequest, palette: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
@@ -433,5 +444,36 @@ class EiosRepositoryTest {
         assertEquals("Физика", parsed.debts[0].subject)
         assertEquals(5, parsed.groupRank)
         assertEquals(24, parsed.groupTotal)
+    }
+
+    @Test
+    fun `uploadTaskFile parses uploaded id and submit sends fileIds`() = runTest {
+        val api = FakeEiosApi()
+        val repo = EiosRepository(api = api, tokenProvider = { "test-jwt" })
+        val uploaded = repo.uploadTaskFile(
+            roomId = 15L,
+            fileName = "dir/report.pdf",
+            bytes = "hello".toByteArray(),
+            mimeType = "application/pdf",
+        )
+        assertTrue(uploaded is EiosActionResult.Success)
+        val file = (uploaded as EiosActionResult.Success).value
+        assertEquals(77L, file.id)
+        assertEquals("report.pdf", file.name)
+        assertEquals(1, api.uploadCalls)
+
+        val submitted = repo.submitTaskAnswer(postId = 42L, bodyText = "", fileIds = listOf(file.id, file.id))
+        assertTrue(submitted is EiosActionResult.Success)
+        assertEquals(listOf(77L), api.lastAnswer?.fileIds)
+    }
+
+    @Test
+    fun `uploadTaskFile rejects oversized payload before network`() = runTest {
+        val api = FakeEiosApi()
+        val repo = EiosRepository(api = api, tokenProvider = { "test-jwt" })
+        val huge = ByteArray(20 * 1024 * 1024 + 1)
+        val res = repo.uploadTaskFile(roomId = 15L, fileName = "big.bin", bytes = huge)
+        assertTrue(res is EiosActionResult.Error)
+        assertEquals(0, api.uploadCalls)
     }
 }

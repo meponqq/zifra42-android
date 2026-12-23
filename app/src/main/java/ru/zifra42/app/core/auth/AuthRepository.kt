@@ -113,6 +113,8 @@ class AuthRepository(
                             telegramLinked = body.telegram_linked || restored.telegramLinked,
                             accessToken = body.access_token,
                             group = body.group?.takeIf(String::isNotBlank) ?: restored.group,
+                            isAdmin = body.is_admin,
+                            groupLocked = body.group_locked,
                         )
                         sessionStore.save(refreshed, refreshToken = body.refresh_token ?: refresh)
                         _session.value = refreshed
@@ -130,12 +132,17 @@ class AuthRepository(
         }
     }
 
-    suspend fun restoreSession() {
+    suspend fun restoreSession() = refreshMutex.withLock {
         val restored = sessionStore.restore()
         if (restored.method != null &&
             restored.method != AuthMethod.DEMO &&
             restored.accessToken.isNullOrBlank()
         ) {
+            val existingToken = currentAccessToken()
+            if (!existingToken.isNullOrBlank()) {
+                _session.value = restored.copy(isAuthenticated = true, accessToken = existingToken)
+                return@withLock
+            }
             val (refresh, deviceId) = sessionStore.storedRefreshToken()
             if (!refresh.isNullOrBlank()) {
                 try {
@@ -146,7 +153,7 @@ class AuthRepository(
                         response.code() == 401 || response.code() == 403 -> {
                             sessionStore.clear()
                             _session.value = AuthSession()
-                            return
+                            return@withLock
                         }
                         response.isSuccessful -> {
                             val body = response.body()
@@ -162,10 +169,12 @@ class AuthRepository(
                                     telegramLinked = body.telegram_linked || restored.telegramLinked,
                                     accessToken = body.access_token,
                                     group = body.group?.takeIf(String::isNotBlank) ?: restored.group,
+                                    isAdmin = body.is_admin,
+                                    groupLocked = body.group_locked,
                                 )
                                 sessionStore.save(refreshed, refreshToken = body.refresh_token ?: refresh)
                                 _session.value = refreshed
-                                return
+                                return@withLock
                             }
                         }
                     }
@@ -175,7 +184,7 @@ class AuthRepository(
                     // Offline or app-auth not deployed yet: avoid leaving a fake authenticated tokenless session.
                 }
                 _session.value = restored.copy(isAuthenticated = false, accessToken = null)
-                return
+                return@withLock
             }
         }
         _session.value = restored
@@ -336,6 +345,8 @@ class AuthRepository(
                 telegramLinked = body.telegram_linked || method == AuthMethod.TELEGRAM_BOT,
                 accessToken = body.access_token,
                 group = body.group?.takeIf(String::isNotBlank),
+                isAdmin = body.is_admin,
+                groupLocked = body.group_locked,
             )
             sessionStore.save(newSession, refreshToken = body.refresh_token)
             _session.value = newSession

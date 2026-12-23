@@ -1,7 +1,13 @@
 package ru.zifra42.app
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import okhttp3.ConnectionSpec
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -16,8 +22,11 @@ import ru.zifra42.app.core.data.RemoteScheduleRepository
 import ru.zifra42.app.core.data.RoomScheduleCache
 import ru.zifra42.app.core.datastore.LessonNotesStore
 import ru.zifra42.app.core.datastore.SettingsStore
+import ru.zifra42.app.core.network.PushTokenRequest
 import ru.zifra42.app.core.network.SessionRefreshInterceptor
 import ru.zifra42.app.core.network.ZifraApi
+import ru.zifra42.app.core.notifications.PushEventRecord
+import ru.zifra42.app.core.notifications.PushNotificationDispatcher
 import ru.zifra42.app.core.security.DataStoreSessionPersistence
 import ru.zifra42.app.core.security.SecureSessionStore
 import ru.zifra42.app.core.telemetry.DataStoreTelemetryStorage
@@ -26,14 +35,14 @@ import ru.zifra42.app.core.update.AppUpdater
 import java.util.concurrent.TimeUnit
 
 /**
- * Ручной граф зависимостей.
+ * Ручной граф зависимостей с ленивой инициализацией.
  *
- * Связывает SettingsStore, RoomScheduleCache, Keystore-защищённый
- * [SecureSessionStore], [AuthRepository] и Retrofit-клиент. Адрес API задается
- * только через `BuildConfig.API_BASE_URL`.
+ * Тяжелые объекты (OkHttp, Retrofit, Room, Keystore) создаются при первом обращении
+ * или прогреваются в фоне через [prewarmAsync], не блокируя главный поток при старте.
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // DataStore переживает перезапуск процесса. В debug-сборке стартует
     // синтетический демо-режим; release его не включает.
@@ -49,76 +58,138 @@ class AppContainer(context: Context) {
     @Volatile
     private var tokenRefresher: (suspend (String?) -> String?)? = null
 
-    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .addInterceptor(SessionRefreshInterceptor { stale -> tokenRefresher?.invoke(stale) })
-        .addInterceptor(
-            HttpLoggingInterceptor().apply {
-                // BASIC пишет только метод, публичный URL и статус. Тела,
-                // токены и заголовки Authorization в лог не попадают.
-                redactHeader("Authorization")
-                redactHeader("Cookie")
-                redactHeader("Set-Cookie")
-                redactHeader("X-Auth-Token")
-                redactHeader("X-Session-Token")
-                level = if (BuildConfig.DEBUG) {
-                    HttpLoggingInterceptor.Level.BASIC
-                } else {
-                    HttpLoggingInterceptor.Level.NONE
-                }
+    val okHttpClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OkHttpClient.Builder()
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor(SessionRefreshInterceptor { stale -> tokenRefresher?.invoke(stale) })
+            .addInterceptor(
+                HttpLoggingInterceptor().apply {
+                    // BASIC пишет только метод, публичный URL и статус. Тела,
+                    // токены и заголовки Authorization в лог не попадают.
+                    redactHeader("Authorization")
+                    redactHeader("Cookie")
+                    redactHeader("Set-Cookie")
+                    redactHeader("X-Auth-Token")
+                    redactHeader("X-Session-Token")
+                    level = if (BuildConfig.DEBUG) {
+                        HttpLoggingInterceptor.Level.BASIC
+                    } else {
+                        HttpLoggingInterceptor.Level.NONE
+                    }
+                },
+            )
+            .build()
+    }
+
+    private val api: ZifraApi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        Retrofit.Builder()
+            .baseUrl(BuildConfig.API_BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(ZifraApi::class.java)
+    }
+
+    val scheduleCache: RoomScheduleCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        RoomScheduleCache(appContext)
+    }
+    val lessonNotesStore: LessonNotesStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        LessonNotesStore(appContext)
+    }
+    val appUpdater: AppUpdater by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AppUpdater(appContext, okHttpClient, json)
+    }
+    val telemetryRepository: TelemetryRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        TelemetryRepository(
+            storage = DataStoreTelemetryStorage(appContext),
+            deviceProfileProvider = { settings, tier ->
+                TelemetryRepository.collectDeviceProfile(appContext, settings, tier)
             },
+            uploader = { payload -> api.sendTelemetry(payload) },
         )
-        .build()
+    }
 
-    private val api: ZifraApi = Retrofit.Builder()
-        .baseUrl(BuildConfig.API_BASE_URL)
-        .client(okHttpClient)
-        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-        .build()
-        .create(ZifraApi::class.java)
+    private val sessionStore: SecureSessionStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SecureSessionStore(
+            persistence = DataStoreSessionPersistence(appContext),
+        )
+    }
 
-    val scheduleCache = RoomScheduleCache(appContext)
-    val lessonNotesStore = LessonNotesStore(appContext)
-    val appUpdater = AppUpdater(appContext, okHttpClient, json)
-    val telemetryRepository = TelemetryRepository(
-        storage = DataStoreTelemetryStorage(appContext),
-        deviceProfileProvider = { settings, tier ->
-            TelemetryRepository.collectDeviceProfile(appContext, settings, tier)
-        },
-        uploader = { payload -> api.sendTelemetry(payload) },
-    )
+    val authRepository: AuthRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AuthRepository(
+            api = api,
+            sessionStore = sessionStore,
+            onClearCache = { scheduleCache.clear() },
+        ).also { repo ->
+            tokenRefresher = { stale -> repo.refreshAccessTokenSingleFlight(stale) }
+        }
+    }
 
-    private val sessionStore = SecureSessionStore(
-        persistence = DataStoreSessionPersistence(appContext),
-    )
+    val remoteScheduleRepository: RemoteScheduleRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        RemoteScheduleRepository(
+            api = api,
+            tokenProvider = { authRepository.currentAccessToken() },
+            cache = scheduleCache,
+        )
+    }
+    val eiosRepository: EiosRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        EiosRepository(
+            api = api,
+            tokenProvider = { authRepository.currentAccessToken() },
+        )
+    }
+    val profileBackendRepository: ProfileBackendRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ProfileBackendRepository(
+            api = api,
+            tokenProvider = { authRepository.currentAccessToken() },
+            okHttpClient = okHttpClient,
+            json = json,
+        )
+    }
+    val demoScheduleRepository: DemoScheduleRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DemoScheduleRepository()
+    }
 
-    val authRepository: AuthRepository = AuthRepository(
-        api = api,
-        sessionStore = sessionStore,
-        onClearCache = { scheduleCache.clear() },
-    )
+    fun prewarmAsync() {
+        startupScope.launch {
+            runCatching { scheduleCache }
+            runCatching { authRepository }
+            runCatching { okHttpClient }
+        }
+    }
 
-    val remoteScheduleRepository: RemoteScheduleRepository = RemoteScheduleRepository(
-        api = api,
-        tokenProvider = { authRepository.currentAccessToken() },
-        cache = scheduleCache,
-    )
-    val eiosRepository: EiosRepository = EiosRepository(
-        api = api,
-        tokenProvider = { authRepository.currentAccessToken() },
-    )
-    val profileBackendRepository: ProfileBackendRepository = ProfileBackendRepository(
-        api = api,
-        tokenProvider = { authRepository.currentAccessToken() },
-        okHttpClient = okHttpClient,
-        json = json,
-    )
-    val demoScheduleRepository: DemoScheduleRepository = DemoScheduleRepository()
+    suspend fun registerFcmToken(deviceId: String, token: String) {
+        val accessToken = authRepository.currentAccessToken()
+            ?: authRepository.refreshAccessTokenSingleFlight(null)
+            ?: return
+        runCatching {
+            api.appPushRegisterFcmToken(
+                sessionToken = accessToken,
+                request = PushTokenRequest(device_id = deviceId, token = token, platform = "android"),
+            )
+        }
+    }
 
-    init {
-        tokenRefresher = { stale -> authRepository.refreshAccessTokenSingleFlight(stale) }
+    suspend fun unregisterFcmToken(deviceId: String) {
+        val accessToken = authRepository.currentAccessToken() ?: return
+        runCatching {
+            api.appPushDeleteFcmToken(sessionToken = accessToken, deviceId = deviceId)
+        }
+    }
+
+    suspend fun fetchPendingPushEvents(afterId: Long): List<PushEventRecord> {
+        val accessToken = authRepository.currentAccessToken()
+            ?: authRepository.refreshAccessTokenSingleFlight(null)
+            ?: return emptyList()
+        return runCatching {
+            val resp = api.appPushPending(sessionToken = accessToken, after = afterId)
+            val arr = resp.body()?.get("events")?.jsonArray ?: return@runCatching emptyList()
+            arr.mapNotNull { el ->
+                runCatching { PushNotificationDispatcher.parseEventObject(el.jsonObject) }.getOrNull()
+            }
+        }.getOrDefault(emptyList())
     }
 }

@@ -4,6 +4,8 @@ import android.app.NotificationChannel
 import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 
 /**
  * Центральная регистрация каналов уведомлений Zifra 42.
@@ -82,10 +84,10 @@ object ZifraNotificationChannels {
             },
             NotificationChannel(
                 CHANNEL_PUSH_SERVICE,
-                "Мгновенная доставка",
+                "Фоновый канал доставки",
                 NotificationManager.IMPORTANCE_MIN,
             ).apply {
-                description = "Фоновый канал для получения уведомлений без задержек"
+                description = "Можно отключить, чтобы скрыть постоянную плашку в шторке. Уведомления продолжат приходить."
                 group = GROUP_STUDY
                 setShowBadge(false)
                 enableVibration(false)
@@ -93,5 +95,21 @@ object ZifraNotificationChannels {
             },
         )
         manager.createNotificationChannels(channels)
+    }
+
+    /** Returns true if the user hid the persistent push-service shade card in Android settings. */
+    fun isPushServiceChannelHidden(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val channel = manager.getNotificationChannel(CHANNEL_PUSH_SERVICE) ?: return false
+        return channel.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** Opens Android notification settings directly on the persistent push-service channel. */
+    fun openPushServiceChannelSettingsIntent(context: Context): Intent {
+        ensureCreated(context)
+        return Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_PUSH_SERVICE)
+        }
     }
 }

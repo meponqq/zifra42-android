@@ -75,7 +75,9 @@ import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.notifications.EiosUpdateScheduler
+import ru.zifra42.app.core.notifications.ForegroundPushMonitor
 import ru.zifra42.app.core.notifications.InstantPushController
+import ru.zifra42.app.core.notifications.PushTransportBridge
 import ru.zifra42.app.core.notifications.MorningDigestScheduler
 import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.BiometricGate
@@ -152,10 +154,21 @@ fun ZifraApp(
         container.authRepository.restoreSession()
     }
 
-    LaunchedEffect(session.isAuthenticated, session.group, loadedSettings?.group) {
+    LaunchedEffect(
+        session.isAuthenticated,
+        session.group,
+        session.isAdmin,
+        session.groupLocked,
+        loadedSettings?.group,
+        loadedSettings?.demoMode,
+    ) {
         val currentSettings = loadedSettings ?: return@LaunchedEffect
         val syncedGroup = session.group?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
-        if (session.isAuthenticated && currentSettings.group.isBlank()) {
+        val lockedNonAdmin = !(currentSettings.demoMode && BuildConfig.DEBUG) &&
+            session.isAuthenticated &&
+            !session.isAdmin &&
+            session.groupLocked
+        if (session.isAuthenticated && (currentSettings.group.isBlank() || (lockedNonAdmin && currentSettings.group != syncedGroup))) {
             container.settingsStore.selectGroup(syncedGroup)
         }
     }
@@ -190,11 +203,17 @@ fun ZifraApp(
         ) {
             val authed = session.isAuthenticated && session.method != AuthMethod.DEMO
             val appDelivery = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
+            val fcmActive = PushTransportBridge.isFcmActive(context)
             EiosUpdateScheduler.sync(
                 context = context,
                 enabled = authed && appDelivery && (
                     settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
                     ),
+                intervalMinutes = when {
+                    fcmActive -> 60L
+                    settings.instantPushEnabled -> 30L
+                    else -> 15L
+                },
             )
             MorningDigestScheduler.syncMorning(
                 context = context,
@@ -205,10 +224,23 @@ fun ZifraApp(
                 context = context,
                 enabled = settings.notifyWeeklyDigest && appDelivery && settings.group.isNotBlank(),
             )
-            InstantPushController.sync(
-                context = context,
-                enabled = authed && appDelivery && settings.instantPushEnabled,
-            )
+            if (authed && appDelivery && fcmActive) {
+                // Zero-notification FCM mode: disable persistent foreground service shade card.
+                InstantPushController.sync(context = context, enabled = false)
+                ForegroundPushMonitor.sync(context = context, enabled = false)
+                PushTransportBridge.syncToken(context) { id, tok ->
+                    container.registerFcmToken(id, tok)
+                }
+            } else {
+                InstantPushController.sync(
+                    context = context,
+                    enabled = authed && appDelivery && settings.instantPushEnabled,
+                )
+                ForegroundPushMonitor.sync(
+                    context = context,
+                    enabled = authed && appDelivery && !settings.instantPushEnabled,
+                )
+            }
         }
 
         LaunchedEffect(settings.telemetryEnabled, perfProfile.tier) {
@@ -328,6 +360,10 @@ fun ZifraApp(
                         },
                         snackbarHostState = snackbarHostState,
                     ) { innerPadding ->
+                        val canChangeGroup = (settings.demoMode && BuildConfig.DEBUG) ||
+                            !session.isAuthenticated ||
+                            session.isAdmin ||
+                            !session.groupLocked
                         NavDisplay(
                             backStack = backStack,
                             modifier = Modifier.fillMaxSize().padding(innerPadding),
@@ -354,7 +390,7 @@ fun ZifraApp(
                                         fadeIn(tween(160))) togetherWith
                                         (slideOutHorizontally(tween(130, easing = ZifraMotion.standardEase)) { it / 20 } +
                                             fadeOut(tween(110)))
-                                }
+                                 }
                             },
                             entryDecorators = listOf(
                                 rememberSaveableStateHolderNavEntryDecorator(),
@@ -373,6 +409,7 @@ fun ZifraApp(
                                         onToggleFavoriteGroup = { group ->
                                             scope.launch { container.settingsStore.toggleFavoriteGroup(group) }
                                         },
+                                        allowGroupSelection = canChangeGroup,
                                         lessonNotesStore = container.lessonNotesStore,
                                         initialOpenBells = openBellsFromShortcut,
                                         onOpenBellsConsumed = { openBellsFromShortcut = false },
@@ -397,7 +434,12 @@ fun ZifraApp(
                                         telemetryRepository = container.telemetryRepository,
                                         profileBackendRepository = container.profileBackendRepository,
                                         onOpenAuth = { showAuth = true },
-                                        onLogout = { container.authRepository.logout() },
+                                        onLogout = {
+                                            PushTransportBridge.clearToken(context) { id ->
+                                                container.unregisterFcmToken(id)
+                                            }
+                                            container.authRepository.logout()
+                                        },
                                         onClearScheduleCache = { container.scheduleCache.clear() },
                                         onOpenGroupPicker = { showProfileGroupPicker = true },
                                     )
@@ -429,6 +471,10 @@ fun ZifraApp(
 
                 if (showProfileGroupPicker) {
                     val pickerState by scheduleViewModel.state.collectAsStateWithLifecycle()
+                    val canChangeGroup = (settings.demoMode && BuildConfig.DEBUG) ||
+                        !session.isAuthenticated ||
+                        session.isAdmin ||
+                        !session.groupLocked
                     GroupPickerSheet(
                         groups = pickerState.groups.ifEmpty {
                             if (BuildConfig.DEBUG && settings.demoMode) DemoData.groups else emptyList()
@@ -447,6 +493,7 @@ fun ZifraApp(
                             scope.launch { container.settingsStore.setSubgroup(subgroup) }
                             showProfileGroupPicker = false
                         },
+                        allowGroupSelection = canChangeGroup,
                         onDismiss = { showProfileGroupPicker = false },
                     )
                 }

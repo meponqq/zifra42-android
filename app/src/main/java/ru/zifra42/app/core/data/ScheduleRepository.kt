@@ -21,6 +21,7 @@ import java.time.format.DateTimeParseException
 enum class LoadFailureKind {
     NOT_AUTHENTICATED,
     EIOS_REQUIRED,
+    GROUP_FORBIDDEN,
     NETWORK,
     TIMEOUT,
     RATE_LIMITED,
@@ -55,6 +56,8 @@ fun LoadFailureKind.userMessage(): String = when (this) {
         "Нужен вход в профиль Zifra. Нативный вход ещё не подключён к серверу."
     LoadFailureKind.EIOS_REQUIRED ->
         "Чтобы видеть расписание своей группы, войдите в ЭИОС."
+    LoadFailureKind.GROUP_FORBIDDEN ->
+        "Доступно только расписание вашей группы из ЭИОС."
     LoadFailureKind.NETWORK ->
         "Нет соединения с сервером. Проверьте интернет и попробуйте снова."
     LoadFailureKind.TIMEOUT ->
@@ -177,7 +180,13 @@ class RemoteScheduleRepository(
                 force = if (force) "1" else "0",
             )
             if (!response.isSuccessful) {
-                return dayFailure(response.code().toFailureKind(), group, date, subgroup)
+                val failure = if (response.code() == 403) {
+                    val rawErr = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
+                    if (rawErr.contains("group_forbidden")) LoadFailureKind.GROUP_FORBIDDEN else LoadFailureKind.EIOS_REQUIRED
+                } else {
+                    response.code().toFailureKind()
+                }
+                return dayFailure(failure, group, date, subgroup)
             }
             val body = response.body() ?: return LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
             val day = body.toDomain(date, bells)
@@ -219,7 +228,13 @@ class RemoteScheduleRepository(
                 force = if (force) "1" else "0",
             )
             if (!response.isSuccessful) {
-                return weekFailure(response.code().toFailureKind(), group, CollegeTime.weekStart(date), subgroup)
+                val failure = if (response.code() == 403) {
+                    val rawErr = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
+                    if (rawErr.contains("group_forbidden")) LoadFailureKind.GROUP_FORBIDDEN else LoadFailureKind.EIOS_REQUIRED
+                } else {
+                    response.code().toFailureKind()
+                }
+                return weekFailure(failure, group, CollegeTime.weekStart(date), subgroup)
             }
             val body = response.body() ?: return LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
             if (body.days.isEmpty()) return LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)

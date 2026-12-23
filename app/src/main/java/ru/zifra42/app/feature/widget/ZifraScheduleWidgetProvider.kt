@@ -178,7 +178,7 @@ class ZifraScheduleWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        const val ACTION_REFRESH = "ru.zifra42.app.WIDGET_REFRESH"
+        val ACTION_REFRESH: String = "${BuildConfig.APPLICATION_ID}.WIDGET_REFRESH"
         const val EXTRA_TARGET = "extra_target"
     }
 }

@@ -119,6 +119,7 @@ import ru.zifra42.app.core.designsystem.ZifraSwitch
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.zifraPressScale
 import ru.zifra42.app.feature.onboarding.rememberDeviceTilt
+import ru.zifra42.app.core.model.BuildIdentity
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.model.ThemeMode
@@ -139,9 +140,8 @@ import ru.zifra42.app.core.update.ReleaseInfo
 import ru.zifra42.app.core.update.UpdateCheckResult
 import ru.zifra42.app.core.update.UpdateDownloadState
 
-private val GITHUB_URL = "https://github.com/${BuildConfig.GITHUB_REPO}"
-private val RELEASES_URL = "https://github.com/${BuildConfig.GITHUB_REPO}/releases"
-private val ISSUES_URL = "https://github.com/${BuildConfig.GITHUB_REPO}/issues"
+private val CURRENT_BUILD_IDENTITY: BuildIdentity
+    get() = BuildIdentity.current()
 
 /**
  * Профиль, аккаунт, живой предпросмотр оформления и все настройки уведомлений.
@@ -397,7 +397,7 @@ fun ProfileRoute(
                     Toast.makeText(context, "Разрешите установку из неизвестных источников", Toast.LENGTH_SHORT).show()
                 }
             },
-            onOpenReleasesPage = { openUrl(context, RELEASES_URL) },
+            onOpenReleasesPage = { openUrl(context, CURRENT_BUILD_IDENTITY.releasesUrl) },
             onDismiss = { showUpdateSheet = false },
         )
     }
@@ -900,14 +900,90 @@ fun ProfileScreen(
                         }
                     }
                     item(key = "about") {
+                        val identity = remember { BuildIdentity.current() }
+                        val unofficialNotice = identity.unofficialNotice()
                         Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
                             SectionLabel("О приложении")
+                            if (unofficialNotice != null) {
+                                Surface(
+                                    shape = ZifraShapes.card,
+                                    color = colors.surfaceElevated,
+                                    border = BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.md),
+                                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Icon(
+                                            imageVector = ZifraIcons.Info,
+                                            contentDescription = null,
+                                            tint = colors.scheduleAccent,
+                                            modifier = Modifier.size(18.dp).padding(top = 2.dp),
+                                        )
+                                        Text(
+                                            text = unofficialNotice,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textPrimary,
+                                        )
+                                    }
+                                }
+                            }
                             ZifraCard {
                                 Column {
                                     ZifraListItem(
-                                        title = "Цифра 42",
-                                        subtitle = "Версия ${BuildConfig.VERSION_NAME}",
+                                        title = identity.forkName.ifBlank { identity.originalProjectName },
+                                        subtitle = "Версия ${identity.buildVersion} · ${identity.displayBuildLabel} (${identity.buildType})",
                                         leadingIcon = ZifraIcons.Info,
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Сборка и коммит",
+                                        subtitle = "Commit: ${identity.gitCommitHash} · ID: ${identity.applicationId}\nМетаданные носят информационный характер и не доказывают подлинность сборки.",
+                                        leadingIcon = ZifraIcons.Sparkle,
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Оригинальный проект",
+                                        subtitle = "${identity.originalProjectName} (база ${identity.upstreamVersion}) · ${identity.originalAuthor}",
+                                        leadingIcon = ZifraIcons.Link,
+                                        onClick = { onOpenUrl(identity.originalProjectUrl) },
+                                    )
+                                    if (!identity.isOfficialBuild) {
+                                        val forkParts = buildList {
+                                            if (identity.forkName.isNotBlank()) add(identity.forkName)
+                                            if (identity.forkAuthor.isNotBlank()) add(identity.forkAuthor)
+                                            add("версия ${identity.buildVersion}")
+                                        }
+                                        val forkSubtitle = if (identity.forkName.isBlank() && identity.forkAuthor.isBlank()) {
+                                            "Независимая сборка без указанного автора форка · версия ${identity.buildVersion}"
+                                        } else {
+                                            forkParts.joinToString(" · ")
+                                        }
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                        ZifraListItem(
+                                            title = "Модификация",
+                                            subtitle = forkSubtitle,
+                                            leadingIcon = ZifraIcons.Info,
+                                            onClick = identity.forkRepositoryUrl.takeIf { it.isNotBlank() }?.let { url ->
+                                                { onOpenUrl(url) }
+                                            },
+                                        )
+                                    }
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Исходный код",
+                                        subtitle = identity.sourceRepositoryUrl.removePrefix("https://").removePrefix("http://"),
+                                        leadingIcon = ZifraIcons.Link,
+                                        onClick = { onOpenUrl(identity.sourceRepositoryUrl) },
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Лицензия",
+                                        subtitle = "${identity.licenseIdentifier} (GNU General Public License v3.0)",
+                                        leadingIcon = ZifraIcons.Task,
+                                        onClick = { onOpenUrl(identity.licenseUrl) },
                                     )
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                                     ZifraListItem(
@@ -915,13 +991,6 @@ fun ProfileScreen(
                                         subtitle = "Посмотреть 3D-экскурсию и пройти 4 шага настройки",
                                         leadingIcon = ZifraIcons.Refresh,
                                         onClick = onRestartOnboarding,
-                                    )
-                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                    ZifraListItem(
-                                        title = "Исходный код",
-                                        subtitle = "Открытый Android-клиент на GitHub",
-                                        leadingIcon = ZifraIcons.Link,
-                                        onClick = { onOpenUrl(GITHUB_URL) },
                                     )
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                                     ZifraListItem(
@@ -958,7 +1027,7 @@ fun ProfileScreen(
                                         title = "Обратная связь",
                                         subtitle = "Сообщить о проблеме или предложить идею",
                                         leadingIcon = ZifraIcons.Share,
-                                        onClick = { onOpenUrl(ISSUES_URL) },
+                                        onClick = { onOpenUrl(identity.issuesUrl) },
                                     )
                                 }
                             }

@@ -139,7 +139,7 @@ object EiosUpdateDetector {
 object EiosUpdateScheduler {
     const val UNIQUE_WORK_NAME = "zifra_eios_updates_periodic"
 
-    fun sync(context: Context, enabled: Boolean) {
+    fun sync(context: Context, enabled: Boolean, intervalMinutes: Long = 30L) {
         val manager = WorkManager.getInstance(context.applicationContext)
         if (!enabled) {
             manager.cancelUniqueWork(UNIQUE_WORK_NAME)
@@ -149,7 +149,10 @@ object EiosUpdateScheduler {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
-        val request = PeriodicWorkRequestBuilder<EiosUpdateWorker>(30, TimeUnit.MINUTES)
+        val request = PeriodicWorkRequestBuilder<EiosUpdateWorker>(
+            intervalMinutes.coerceAtLeast(15L),
+            TimeUnit.MINUTES,
+        )
             .setConstraints(constraints)
             .build()
         manager.enqueueUniquePeriodicWork(
