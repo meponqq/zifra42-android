@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import ru.zifra42.app.MainActivity
 import ru.zifra42.app.R
 import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.formatClock
@@ -33,11 +34,13 @@ object OngoingLessonNotifier {
             return
         }
         ZifraNotificationChannels.ensureCreated(context)
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
         val contentIntent = PendingIntent.getActivity(
             context,
             NOTIFICATION_ID,
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val dismissIntent = PendingIntent.getBroadcast(

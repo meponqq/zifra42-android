@@ -15,6 +15,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import ru.zifra42.app.MainActivity
 import ru.zifra42.app.R
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.Lesson
@@ -189,11 +190,13 @@ class LessonReminderWorker(
             leadMinutes: Int,
         ) {
             ZifraNotificationChannels.ensureCreated(context)
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
             val contentIntent = PendingIntent.getActivity(
                 context,
                 notificationId,
-                launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val snoozeIntent = PendingIntent.getBroadcast(
