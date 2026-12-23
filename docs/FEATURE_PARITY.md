@@ -25,6 +25,6 @@
 | Виджет главного экрана и app shortcuts | нет прямого аналога | `ZifraScheduleWidgetProvider`, `shortcuts.xml` | IMPLEMENTED |
 | Подписанные R8 ABI-split + SLSA + SHA-256 | нет прямого аналога | `release.yml` (Node 24, `attest-build-provenance@v4`), `AppUpdater` | TESTED |
 | Приватная телеметрия и диагностика | нет прямого аналога | `core/telemetry/AppTelemetry.kt`, `TelemetryDiagnosticsSheet` | TESTED (unit + AVD) |
-| Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository` (+ `401` single-flight refresh, `autoVerify` App Links, env config) | TESTED (unit) / бэкенд ждёт деплоя |
-| ЭИОС: оценки, задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosRepository` + `EiosScreen` (`RealChatSheet`, `RealTaskSheet`, `RealCourseSheet`, `MaterialSource.Remote`) | TESTED (unit) / ждёт деплоя auth |
+| Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository` (+ `401` single-flight refresh, `autoVerify` App Links, env config, автоочистка сообщения в боте) | TESTED (live + unit) |
+| ЭИОС: оценки, задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosRepository` + `EiosScreen` (`RealChatDialog`, `RealTaskSheet`, `RealCourseSheet`, `MaterialSource.Remote`) | TESTED (live + unit) |
 | Фоновые уведомления ЭИОС | бот-уведомления | `EiosUpdateWorker` + `EiosUpdateDetector` (оценки, дедлайны, unread delta) | TESTED (unit) |

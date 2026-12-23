@@ -4,7 +4,14 @@
 
 ## Что сделано
 
-0. **Релиз `v0.5.0`: интерактивный ЭИОС, `401` auto-refresh, `MaterialSource.Remote`, фон ЭИОС и 12-factor env:**
+0. **Релиз `v0.6.0`: `Цифра 42`, фикс UI по реальным скриншотам с телефона и оптимизация под 120 Гц:**
+   - **Имя приложения:** `app_name` изменено на `Цифра 42`, `widget_schedule_name` на `Расписание · Цифра 42`.
+   - **Schedule (`ScheduleScreen.kt`, `ZifraComponents.kt`):** свайп-сдвиг `translationX` снят с внешнего `LazyColumn` и перенесён на контейнеры контента дня/недели (шапка, дата, `DayStrip` и сводка больше не уезжают за край). В `TopBrandRow` добавлен pill-выбор группы, текстовая кнопка `Сегодня` (когда выбрана не сегодняшняя дата) и унифицированные `ZifraToolbarButton` (звонки, поиск, стрелки, поделиться).
+   - **Реальный ЭИОС (`EiosRepository.kt`, `EiosScreen.kt`):** `RealChatSheet` заменён на полноэкранный edge-to-edge `RealChatDialog` (`repeatOnLifecycle(STARTED)` 12s polling, автор над пузырьком, кликабельные вложения внутри пузырька, `BasicTextField`-композер); исправлены `initialsFromTitle("ИИ-251") -> "ИИ"`, превью сообщений только с вложением (`"Автор: Вложение"`), реальные поля курсов (`items_total`, `progress_count`, `progress_pct`, `tests`) и развёртка `data.course` + `progress_items` в `parseEiosCourseDetailsJson`; `RealTaskSheet` переведён на `ZifraButton` / `ZifraTextField`; 100%-ные курсы подсвечены `colors.success` с галочкой.
+   - **Оптимизация нагрева на 120 Гц:** `LessonProgressBar` переведён с `1000ms` на `15_000ms` (`30_000ms` в `LOW_POWER`), `LiveBreathingDot` смягчён (`2400ms` + пауза `2200ms`), `DeviceTiltSensor` переведён с `SENSOR_DELAY_GAME` на `SENSOR_DELAY_UI` (deadband `0.008f`), в `InteractivePhoneStage` добавлен `60 FPS` frame pacing (`16ms`) и убран `generateMipmaps` с каждого кадра (`MinFilter.LINEAR`).
+   - **Проверки:** `94/94` JVM (`21` suite), `12/12` instrumented (`ZifraAndroidQA`, `emulator-5582`: Stress 2/2, Room 2/2, Onboarding 3/3, Schedule 5/5), lint `0 errors / 0 warnings`, `DASH_HITS=0`, `HARDCODED_HITS=0`.
+
+1. **Релиз `v0.5.0`: интерактивный ЭИОС, `401` auto-refresh, `MaterialSource.Remote`, фон ЭИОС и 12-factor env:**
    - **Auto-refresh JWT:** `SessionRefreshInterceptor` + `AuthRepository.refreshAccessTokenSingleFlight` (`Mutex`), один retry на `401` без повтора `/api/app-auth/*`, `X-Session-Token` добавлен в `redactHeader`.
    - **Сетевой просмотр материалов:** `MaterialSource.Remote` с проверкой HTTPS и совпадения хоста `BuildConfig.API_BASE_URL`, стриминг-лимит `25 МБ`, atomic rename, кэш по SHA-256.
    - **Интерактивный ЭИОС:** `RealChatSheet` (polling `8s`, `markChatRead`, отправка, вложения), `RealTaskSheet` (описание, вложения, отправка ответа), `RealCourseSheet` (разделы, отметка изученного, файлы).

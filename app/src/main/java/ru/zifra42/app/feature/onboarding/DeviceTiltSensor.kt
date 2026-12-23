@@ -89,7 +89,7 @@ fun rememberDeviceTilt(enabled: Boolean): State<PhoneTilt> {
                 val baseRoll = neutralRoll ?: roll.also { neutralRoll = it }
                 val x = -0.095f * tanh(deadzoneDelta(pitch, basePitch) / 0.38f)
                 val y = 0.165f * tanh(deadzoneDelta(roll, baseRoll) / 0.35f)
-                if (abs(x - lastX) + abs(y - lastY) < 0.0025f) return
+                if (abs(x - lastX) + abs(y - lastY) < 0.008f) return
                 lastX = x
                 lastY = y
                 tilt.value = PhoneTilt(x = x, y = y, z = y * 0.095f)
@@ -103,7 +103,7 @@ fun rememberDeviceTilt(enabled: Boolean): State<PhoneTilt> {
             neutralPitch = null
             neutralRoll = null
             runCatching {
-                registered = sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+                registered = sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
             }
         }
 

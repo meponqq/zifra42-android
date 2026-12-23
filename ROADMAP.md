@@ -86,13 +86,23 @@
 - [x] Очистка репозитория: удалены 17 старых прогонов CI, устаревшие
   скриншоты и историческая археология в документации.
 
+- [x] Серверные `/api/app-auth/*`, `/app-auth/callback`,
+  `/.well-known/assetlinks.json`, `/api/app-telemetry` и
+  `/start android_auth_<state>` развёрнуты на `shield` (включая
+  автоудаление сообщения входа в Telegram после логина или замену на главное
+  меню через 60 с).
+- [x] Релиз `v0.6.0` (по итогам живого QA на CMF by Nothing Phone 2 Pro,
+  Android 16, `120 Гц`): переименование приложения в `Цифра 42`, фикс свайпа
+  расписания (сдвигается только контейнер пар, не шапка и не `DayStrip`),
+  аккуратная шапка с pill-переключателем группы, кнопкой `Сегодня` и
+  `ZifraToolbarButton`, полноэкранный `RealChatDialog` с `repeatOnLifecycle`
+  polling, корректный парсинг реальных курсов ЭИОС (`items_total`,
+  `progress_items`, тесты курса), превью вложений без пустого `:` и
+  термальная оптимизация под 120 Гц (`LessonProgressBar` `15s`/`30s`,
+  `LiveBreathingDot`, `SENSOR_DELAY_UI`, 60 FPS pacing в Filament 3D).
+
 ## Впереди
 
-- [ ] Деплой серверных `/api/app-auth/*`, `/app-auth/callback`,
-  `/.well-known/assetlinks.json`, `/api/app-telemetry` и
-  `/start android_auth_<state>` (реализованы и проверены в `server_rs/`
-  локально; ждут сборки под Linux/WSL, env-переменных и деплоя на `shield`).
 - [ ] Загрузка файловых вложений в сообщения/ответы (multipart upload).
-- [ ] Проверка на физическом устройстве (аппаратный GPU 60/90/120 Гц,
-  сильная биометрия `AndroidKeyStore`, подписанный R8 release, батарея,
-  TalkBack, launcher widget).
+- [ ] Долговременная проверка `v0.6.0` на физическом устройстве (нагрев,
+  батарея, сильная биометрия `AndroidKeyStore`, TalkBack, launcher widget).

@@ -26,22 +26,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -60,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -69,6 +73,11 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.zifra42.app.core.data.EiosActionResult
@@ -85,6 +94,7 @@ import ru.zifra42.app.core.data.EiosTaskBucket
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
+import ru.zifra42.app.core.designsystem.ZifraButton
 import ru.zifra42.app.core.designsystem.ZifraCard
 import ru.zifra42.app.core.designsystem.ZifraEmptyState
 import ru.zifra42.app.core.designsystem.ZifraIconButton
@@ -93,6 +103,8 @@ import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
+import ru.zifra42.app.core.designsystem.ZifraTextField
+import ru.zifra42.app.core.designsystem.ZifraToolbarButton
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.designsystem.zifraPressScale
@@ -514,7 +526,7 @@ fun EiosScreen(
     val activeRepo = eiosRepository
     if (activeRepo != null) {
         activeRealThread?.let { thread ->
-            RealChatSheet(
+            RealChatDialog(
                 thread = thread,
                 repository = activeRepo,
                 onOpenAttachment = openRemoteAttachment,
@@ -1232,12 +1244,20 @@ private fun RealCoursesSection(
             border = BorderStroke(1.dp, colors.border),
         ) {
             Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.Top) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
                     Text(course.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                    if (course.progress >= 0.999f) {
+                        Icon(
+                            imageVector = ZifraIcons.Done,
+                            contentDescription = "Завершён",
+                            tint = colors.success,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     Text(
                         text = "${(course.progress * 100).toInt()}%",
                         style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
-                        color = colors.scheduleAccent,
+                        color = if (course.progress >= 0.999f) colors.success else colors.scheduleAccent,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -1258,7 +1278,7 @@ private fun RealCoursesSection(
                                 scaleX = course.progress
                             }
                             .clip(ZifraShapes.full)
-                            .background(colors.scheduleAccent),
+                            .background(if (course.progress >= 0.999f) colors.success else colors.scheduleAccent),
                     )
                 }
             }
@@ -1351,7 +1371,7 @@ private fun RealChatSection(
 }
 
 @Composable
-private fun RealChatSheet(
+private fun RealChatDialog(
     thread: EiosChatThread,
     repository: EiosRepository,
     onOpenAttachment: (EiosAttachment) -> Unit,
@@ -1359,6 +1379,8 @@ private fun RealChatSheet(
 ) {
     val colors = LocalZifraColors.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val listState = rememberLazyListState()
     val threadId = thread.numericId
     var messages by remember(thread.id) { mutableStateOf<List<EiosChatMessage>>(emptyList()) }
     var loading by remember(thread.id) { mutableStateOf(threadId != null) }
@@ -1366,116 +1388,238 @@ private fun RealChatSheet(
     var draft by remember(thread.id) { mutableStateOf("") }
     var sending by remember(thread.id) { mutableStateOf(false) }
 
-    LaunchedEffect(threadId) {
+    LaunchedEffect(threadId, lifecycleOwner) {
         if (threadId == null) {
             error = "Идентификатор диалога недоступен."
             loading = false
             return@LaunchedEffect
         }
         repository.markChatRead(threadId)
-        while (true) {
-            when (val res = repository.loadChatMessages(threadId)) {
-                is EiosActionResult.Success -> {
-                    messages = res.value
-                    error = null
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                when (val res = repository.loadChatMessages(threadId)) {
+                    is EiosActionResult.Success -> {
+                        val grew = res.value.size > messages.size
+                        messages = res.value
+                        error = null
+                        if (grew && messages.isNotEmpty()) {
+                            listState.scrollToItem(messages.lastIndex)
+                        }
+                    }
+                    is EiosActionResult.Error -> {
+                        if (messages.isEmpty()) error = res.message
+                    }
                 }
-                is EiosActionResult.Error -> {
-                    if (messages.isEmpty()) error = res.message
-                }
+                loading = false
+                delay(12_000L)
             }
-            loading = false
-            delay(8_000L)
         }
     }
 
-    ZifraBottomSheet(onDismissRequest = onDismiss) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(thread.title, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-                Text("Переписка ЭИОС", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-            }
-            ZifraIconButton(
-                icon = ZifraIcons.Close,
-                contentDescription = "Закрыть чат",
-                onClick = onDismiss,
-                tint = colors.textSecondary,
-            )
-        }
-        Spacer(Modifier.height(ZifraSpacing.md))
-        when {
-            loading -> Box(Modifier.fillMaxWidth().padding(ZifraSpacing.xl), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(28.dp), color = colors.scheduleAccent, strokeWidth = 2.dp)
-            }
-            error != null && messages.isEmpty() -> Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.error)
-            messages.isEmpty() -> Text("Сообщений пока нет.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-            else -> Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ZifraSpacing.md, vertical = ZifraSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
             ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ZifraToolbarButton(
+                    icon = ZifraIcons.ChevronLeft,
+                    contentDescription = "Назад к чатам",
+                    onClick = onDismiss,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                        .border(1.dp, colors.scheduleAccent.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    items(messages, key = { it.id }) { msg ->
-                        ChatBubble(
-                            text = if (msg.isMine) msg.text else "${msg.senderName}: ${msg.text}",
-                            timeLabel = msg.timeLabel,
-                            isMine = msg.isMine,
-                        )
-                        msg.files.forEach { file ->
-                            Spacer(Modifier.height(4.dp))
-                            AttachmentPreview(
-                                fileName = file.name,
-                                meta = file.mime ?: "Вложение",
-                                onClick = { onOpenAttachment(file) },
-                            )
+                    Text(
+                        thread.initials,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.scheduleAccent,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        thread.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text("Переписка ЭИОС", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                }
+            }
+            HorizontalDivider(color = colors.divider)
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = colors.scheduleAccent, strokeWidth = 2.dp)
+                    }
+                    error != null && messages.isEmpty() -> Box(Modifier.fillMaxSize().padding(ZifraSpacing.xl), contentAlignment = Alignment.Center) {
+                        Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = colors.error)
+                    }
+                    messages.isEmpty() -> Box(Modifier.fillMaxSize().padding(ZifraSpacing.xl), contentAlignment = Alignment.Center) {
+                        Text("Сообщений пока нет.", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    }
+                    else -> LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = ZifraSpacing.screenHorizontal, vertical = ZifraSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                    ) {
+                        items(messages, key = { it.id }) { msg ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = if (msg.isMine) Alignment.End else Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (!msg.isMine && msg.senderName.isNotBlank()) {
+                                    Text(
+                                        msg.senderName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    )
+                                }
+                                Surface(
+                                    shape = ZifraShapes.card,
+                                    color = if (msg.isMine) colors.surfaceSelected else colors.surface,
+                                    border = BorderStroke(1.dp, if (msg.isMine) colors.scheduleAccent.copy(alpha = 0.3f) else colors.border),
+                                    modifier = Modifier.widthIn(max = 310.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (msg.text.isNotBlank()) {
+                                            Text(
+                                                msg.text,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colors.textPrimary,
+                                            )
+                                        }
+                                        msg.files.forEach { file ->
+                                            AttachmentPreview(
+                                                fileName = file.name,
+                                                meta = file.mime ?: "Вложение",
+                                                onClick = { onOpenAttachment(file) },
+                                            )
+                                        }
+                                        if (msg.timeLabel.isNotBlank()) {
+                                            Text(
+                                                msg.timeLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textSecondary,
+                                                modifier = Modifier.align(Alignment.End),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-        if (threadId != null) {
-            Spacer(Modifier.height(ZifraSpacing.md))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-            ) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("Сообщение…") },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 3,
-                )
-                ZifraIconButton(
-                    icon = ZifraIcons.Send,
-                    contentDescription = "Отправить",
-                    tint = colors.scheduleAccent,
-                    onClick = {
-                        val text = draft.trim()
-                        if (text.isEmpty() || sending) return@ZifraIconButton
-                        sending = true
-                        scope.launch {
-                            when (val res = repository.sendChatMessage(threadId, text)) {
-                                is EiosActionResult.Success -> {
-                                    draft = ""
-                                    error = null
-                                    when (val reload = repository.loadChatMessages(threadId)) {
-                                        is EiosActionResult.Success -> messages = reload.value
-                                        is EiosActionResult.Error -> Unit
-                                    }
-                                }
-                                is EiosActionResult.Error -> error = res.message
-                            }
-                            sending = false
-                        }
-                    },
+            if (error != null && messages.isNotEmpty()) {
+                Text(
+                    error.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.error,
+                    modifier = Modifier.padding(horizontal = ZifraSpacing.screenHorizontal, vertical = 4.dp),
                 )
             }
-            if (error != null && messages.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text(error.orEmpty(), style = MaterialTheme.typography.labelSmall, color = colors.error)
+            if (threadId != null) {
+                HorizontalDivider(color = colors.divider)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ZifraSpacing.md, vertical = ZifraSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    Surface(
+                        shape = ZifraShapes.full,
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (draft.isEmpty()) {
+                                Text("Сообщение…", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                            }
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                                cursorBrush = SolidColor(colors.scheduleAccent),
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    val canSend = draft.isNotBlank() && !sending
+                    Surface(
+                        onClick = {
+                            val text = draft.trim()
+                            if (text.isEmpty() || sending) return@Surface
+                            sending = true
+                            scope.launch {
+                                when (val res = repository.sendChatMessage(threadId, text)) {
+                                    is EiosActionResult.Success -> {
+                                        draft = ""
+                                        error = null
+                                        when (val reload = repository.loadChatMessages(threadId)) {
+                                            is EiosActionResult.Success -> {
+                                                messages = reload.value
+                                                if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                                            }
+                                            is EiosActionResult.Error -> Unit
+                                        }
+                                    }
+                                    is EiosActionResult.Error -> error = res.message
+                                }
+                                sending = false
+                            }
+                        },
+                        enabled = canSend,
+                        shape = CircleShape,
+                        color = if (canSend) colors.accent else colors.surface,
+                        border = BorderStroke(1.dp, if (canSend) colors.accent else colors.border),
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = ZifraIcons.Send,
+                                contentDescription = "Отправить",
+                                tint = if (canSend) colors.onAccent else colors.textSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1527,19 +1671,20 @@ private fun RealTaskSheet(
         }
         val postId = task.postId
         if (postId != null) {
-            OutlinedTextField(
+            ZifraTextField(
                 value = answerText,
                 onValueChange = { answerText = it },
-                label = { Text("Текст ответа") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 3,
-                maxLines = 6,
+                label = "Текст ответа",
+                singleLine = false,
             )
             Spacer(Modifier.height(ZifraSpacing.sm))
-            Button(
+            ZifraButton(
+                text = if (submitting) "Отправляем…" else "Отправить ответ",
+                loading = submitting,
+                enabled = !submitting && answerText.isNotBlank(),
                 onClick = {
                     val clean = answerText.trim()
-                    if (clean.isEmpty() || submitting) return@Button
+                    if (clean.isEmpty() || submitting) return@ZifraButton
                     submitting = true
                     feedback = null
                     scope.launch {
@@ -1558,11 +1703,8 @@ private fun RealTaskSheet(
                         submitting = false
                     }
                 },
-                enabled = !submitting && answerText.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (submitting) "Отправляем…" else "Отправить ответ")
-            }
+            )
             if (feedback != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Zifra 42</string>
-    <string name="widget_schedule_name">Расписание Zifra 42</string>
+    <string name="app_name">Цифра 42</string>
+    <string name="widget_schedule_name">Расписание · Цифра 42</string>
     <string name="widget_refresh_desc">Обновить виджет</string>
     <string name="widget_refresh_symbol">↻</string>
     <string name="shortcut_today">Сегодня</string>

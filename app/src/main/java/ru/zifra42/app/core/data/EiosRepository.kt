@@ -238,8 +238,9 @@ private fun formatGpa(raw: String?, numeric: Double?): Pair<String, Float> {
 private fun initialsFromTitle(title: String): String {
     val words = title.split(' ', '-', '.', ',').map(String::trim).filter(String::isNotEmpty)
     return when {
-        words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase()
-        words.size == 1 -> words[0].take(2).uppercase()
+        words.size >= 2 && words[1].first().isLetter() ->
+            "${words[0].first()}${words[1].first()}".uppercase()
+        words.isNotEmpty() -> words[0].take(2).uppercase()
         else -> "ЧТ"
     }
 }
@@ -385,20 +386,28 @@ fun parseEiosCoursesJson(root: JsonObject): List<EiosCourse> {
     return list.mapIndexedNotNull { idx, elem ->
         val item = elem as? JsonObject ?: return@mapIndexedNotNull null
         val title = item.str("title") ?: item.str("name") ?: return@mapIndexedNotNull null
-        val rawProgress = item.dbl("progress") ?: item.dbl("progress_pct") ?: 0.0
+        val itemsTotal = item.int("items_total") ?: item.int("itemsTotal")
+            ?: item.int("materials_count") ?: item.int("materialsCount")
+            ?: item.int("items_count") ?: item.int("lessons_count") ?: 0
+        val progressCount = item.int("progress_count") ?: item.int("progressCount") ?: 0
+        val rawProgress = item.dbl("progress_pct") ?: item.dbl("progress") ?: run {
+            if (itemsTotal > 0) (progressCount.toDouble() / itemsTotal.toDouble()) else 0.0
+        }
         val progress = (if (rawProgress > 1.0) rawProgress / 100.0 else rawProgress)
             .toFloat()
             .coerceIn(0f, 1f)
-        val materialsCount = item.int("materials_count")
-            ?: item.int("materialsCount")
-            ?: item.int("items_count")
-            ?: item.int("lessons_count")
+        val testsCount = item.arr("tests")?.size ?: 0
         val sectionsCount = item.int("sections_count") ?: item.int("sectionsCount")
         val meta = buildList {
-            if (materialsCount != null) add("$materialsCount матер.")
-            if (sectionsCount != null) add("$sectionsCount разд.")
+            if (itemsTotal > 0) {
+                add(if (progressCount > 0) "$progressCount из $itemsTotal матер." else "$itemsTotal матер.")
+            }
+            if (testsCount > 0) {
+                add("$testsCount ${if (testsCount == 1) "тест" else if (testsCount in 2..4) "теста" else "тестов"}")
+            }
+            if (sectionsCount != null && sectionsCount > 0) add("$sectionsCount разд.")
             item.str("teacher")?.let(::add)
-        }.joinToString(" · ").ifEmpty { "Онлайн-курс ЭИОС" }
+        }.joinToString(" · ").ifEmpty { "Онлайн-курс" }
         val numericId = item.long("id") ?: item.long("course_id")
         val id = numericId?.toString() ?: item.str("id") ?: "course_$idx"
         EiosCourse(
@@ -416,24 +425,46 @@ fun parseEiosCourseDetailsJson(
     courseId: Long,
     apiBaseUrl: String = BuildConfig.API_BASE_URL,
 ): EiosCourseDetails {
-    val dataObj = root.obj("data") ?: root.obj("course") ?: root
+    val dataObj = root.obj("data")?.obj("course")
+        ?: root.obj("data")
+        ?: root.obj("course")
+        ?: root
     val title = dataObj.str("title") ?: dataObj.str("name") ?: "Курс"
+    val progressItems = dataObj.obj("progress_items") ?: root.obj("data")?.obj("progress_items")
     val rawSections = dataObj.arr("sections") ?: dataObj.arr("modules")
-    val sections = if (rawSections != null && rawSections.isNotEmpty()) {
-        rawSections.mapIndexedNotNull { sIdx, sElem ->
-            val sObj = sElem as? JsonObject ?: return@mapIndexedNotNull null
-            val sTitle = sObj.str("title") ?: sObj.str("name") ?: "Раздел ${sIdx + 1}"
-            val itemsArr = sObj.arr("items") ?: sObj.arr("lessons") ?: sObj.arr("materials")
-            val items = parseCourseItems(itemsArr, courseId, apiBaseUrl)
-            EiosCourseSection(title = sTitle, items = items)
+    val sections = buildList {
+        if (rawSections != null && rawSections.isNotEmpty()) {
+            rawSections.forEachIndexed { sIdx, sElem ->
+                val sObj = sElem as? JsonObject ?: return@forEachIndexed
+                val sTitle = sObj.str("title") ?: sObj.str("name") ?: "Раздел ${sIdx + 1}"
+                val itemsArr = sObj.arr("items") ?: sObj.arr("lessons") ?: sObj.arr("materials")
+                val items = parseCourseItems(itemsArr, courseId, apiBaseUrl, progressItems)
+                if (items.isNotEmpty()) add(EiosCourseSection(title = sTitle, items = items))
+            }
+        } else {
+            val flatItems = parseCourseItems(
+                dataObj.arr("items") ?: dataObj.arr("materials") ?: dataObj.arr("lessons"),
+                courseId,
+                apiBaseUrl,
+                progressItems,
+            )
+            if (flatItems.isNotEmpty()) add(EiosCourseSection("Материалы", flatItems))
         }
-    } else {
-        val flatItems = parseCourseItems(
-            dataObj.arr("items") ?: dataObj.arr("materials") ?: dataObj.arr("lessons"),
-            courseId,
-            apiBaseUrl,
-        )
-        if (flatItems.isEmpty()) emptyList() else listOf(EiosCourseSection("Материалы", flatItems))
+        val tests = dataObj.arr("tests").orEmpty().mapIndexedNotNull { tIdx, tElem ->
+            val tObj = tElem as? JsonObject ?: return@mapIndexedNotNull null
+            val tId = tObj.long("id")
+            val tTitle = tObj.str("title") ?: tObj.str("name") ?: "Тест ${tIdx + 1}"
+            val grade = tObj.str("grade")
+            val done = (tObj.bool("completed") ?: false) || grade != null
+            EiosCourseItem(
+                id = "test_${tId ?: tIdx}",
+                numericId = null,
+                title = if (grade != null) "$tTitle ($grade)" else tTitle,
+                kind = "test",
+                done = done,
+            )
+        }
+        if (tests.isNotEmpty()) add(EiosCourseSection("Тесты курса", tests))
     }
     return EiosCourseDetails(courseId = courseId, title = title, sections = sections)
 }
@@ -442,13 +473,15 @@ private fun parseCourseItems(
     array: JsonArray?,
     courseId: Long,
     apiBaseUrl: String,
+    progressItems: JsonObject? = null,
 ): List<EiosCourseItem> = array.orEmpty().mapIndexedNotNull { idx, elem ->
     val item = elem as? JsonObject ?: return@mapIndexedNotNull null
     val numericId = item.long("id") ?: item.long("item_id")
     val id = numericId?.toString() ?: "item_$idx"
     val title = item.str("title") ?: item.str("name") ?: "Материал ${idx + 1}"
     val kind = item.str("kind") ?: item.str("type") ?: "lesson"
-    val done = item.bool("done") ?: item.bool("completed") ?: (item.int("done") == 1)
+    val markedInMap = numericId != null && progressItems?.containsKey(numericId.toString()) == true
+    val done = markedInMap || (item.bool("done") ?: item.bool("completed") ?: (item.int("done") == 1))
     val files = parseAttachmentList(
         array = item.arr("files"),
         baseUrl = apiBaseUrl,
@@ -482,11 +515,19 @@ fun parseEiosChatThreadsJson(root: JsonObject): List<EiosChatThread> {
         val preview = when {
             last == null -> "Нет сообщений"
             last.bool("deleted") == true -> "Сообщение удалено"
-            last.bool("mine") == true -> "Вы: ${last.str("body") ?: ""}"
+            last.bool("mine") == true -> {
+                val body = last.str("body")
+                if (body != null) "Вы: $body" else "Вы: Вложение"
+            }
             else -> {
                 val author = last.str("authorName") ?: last.str("author_name")
-                val body = last.str("body") ?: ""
-                if (author != null) "$author: $body" else body
+                val body = last.str("body")
+                when {
+                    author != null && body != null -> "$author: $body"
+                    author != null -> "$author: Вложение"
+                    body != null -> body
+                    else -> "Вложение"
+                }
             }
         }.trim().ifEmpty { "Нет сообщений" }
         val ts = last?.long("createdAt") ?: last?.long("created_at") ?: item.long("updatedAt")

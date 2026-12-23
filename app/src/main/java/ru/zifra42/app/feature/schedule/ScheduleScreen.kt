@@ -136,6 +136,7 @@ import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSkeleton
 import ru.zifra42.app.core.designsystem.ZifraSpacing
+import ru.zifra42.app.core.designsystem.ZifraToolbarButton
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.model.AcademicStatus
@@ -676,8 +677,7 @@ fun ScheduleScreenContent(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .widthIn(max = 840.dp)
-                            .graphicsLayer { translationX = swipeOffsetX.value },
+                            .widthIn(max = 840.dp),
                         contentPadding = PaddingValues(
                             start = ZifraSpacing.screenHorizontal,
                             end = ZifraSpacing.screenHorizontal,
@@ -691,7 +691,7 @@ fun ScheduleScreenContent(
                                 state = state,
                                 onGroupClick = callbacks.onGroupClick,
                                 onToday = callbacks.onToday,
-                                onCalendarClick = callbacks.onCalendarClick,
+                                onSearchClick = callbacks.onSearchClick,
                                 onBellsClick = callbacks.onBellsClick,
                             )
                         }
@@ -710,7 +710,6 @@ fun ScheduleScreenContent(
                                 refreshing = refreshing,
                                 onPreviousDay = callbacks.onPreviousDay,
                                 onNextDay = callbacks.onNextDay,
-                                onSearchClick = callbacks.onSearchClick,
                                 onShareDay = callbacks.onShareDay,
                             )
                         }
@@ -721,11 +720,13 @@ fun ScheduleScreenContent(
                                 nowMinutes = nowMinutes,
                                 density = density,
                                 notesByKey = notesByKey,
+                                swipeOffsetProvider = { swipeOffsetX.value },
                                 callbacks = callbacks,
                             )
                         } else {
                             weekContent(
                                 state = state,
+                                swipeOffsetProvider = { swipeOffsetX.value },
                                 callbacks = callbacks,
                             )
                         }
@@ -823,58 +824,144 @@ private fun TopBrandRow(
     state: ScheduleUiState,
     onGroupClick: () -> Unit,
     onToday: () -> Unit,
-    onCalendarClick: () -> Unit,
+    onSearchClick: () -> Unit,
     onBellsClick: () -> Unit,
 ) {
     val colors = LocalZifraColors.current
     val density = LocalDensity.current
     val isWide = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
+    val isToday = state.selectedDate == CollegeTime.now().toLocalDate()
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
     ) {
         // На планшете тот же знак уже стоит в навигационном рельсе слева.
-        if (!isWide) ZifraBrandLogo(size = 30.dp, cornerRadius = 8.dp)
-        Column(
-            modifier = Modifier.weight(1f).clip(ZifraShapes.control)
-                .clickable(role = Role.Button, onClick = onGroupClick)
+        if (!isWide) {
+            ZifraBrandLogo(size = 30.dp, cornerRadius = 8.dp)
+            Spacer(Modifier.width(2.dp))
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
                 .heightIn(min = 48.dp),
-            verticalArrangement = Arrangement.Center,
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    state.group.ifBlank { "Выбрать группу" },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Icon(ZifraIcons.Expand, null, Modifier.size(18.dp), tint = colors.textSecondary)
-                if (state.group.isNotBlank() && density.fontScale < 1.3f) {
-                    Text(subgroupLabel(state.subgroup), color = colors.textSecondary,
-                        style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Surface(
+                modifier = Modifier
+                    .clip(ZifraShapes.full)
+                    .clickable(role = Role.Button, onClick = onGroupClick),
+                shape = ZifraShapes.full,
+                color = colors.surface,
+                contentColor = colors.textPrimary,
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                state.group.ifBlank { "Выбрать группу" },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (state.group.isNotBlank() && density.fontScale < 1.3f && !state.isDemo) {
+                                Text(
+                                    subgroupLabel(state.subgroup),
+                                    color = colors.textSecondary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (state.isDemo) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(ZifraShapes.full)
+                                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        "демо",
+                                        color = colors.scheduleAccent,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (state.group.isNotBlank() && density.fontScale >= 1.3f && !state.isDemo) {
+                            Text(
+                                subgroupLabel(state.subgroup),
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Icon(
+                        ZifraIcons.Expand,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = colors.textSecondary,
+                    )
                 }
             }
-            if (density.fontScale >= 1.3f) {
-                Text(subgroupLabel(state.subgroup), color = colors.textSecondary, style = MaterialTheme.typography.labelSmall)
-            }
         }
-        if (state.isDemo) {
+        if (!isToday) {
             Box(
                 modifier = Modifier
-                    .clip(ZifraShapes.tiny)
-                    .background(colors.scheduleAccent.copy(alpha = 0.14f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .heightIn(min = 44.dp)
+                    .clip(ZifraShapes.full)
+                    .clickable(role = Role.Button, onClick = onToday)
+                    .semantics { contentDescription = "Сегодня" },
+                contentAlignment = Alignment.Center,
             ) {
-                Text("демо", color = colors.scheduleAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                Surface(
+                    shape = ZifraShapes.full,
+                    color = colors.scheduleAccent.copy(alpha = 0.14f),
+                    contentColor = colors.scheduleAccent,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.scheduleAccent.copy(alpha = 0.35f)),
+                ) {
+                    Text(
+                        text = "Сегодня",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.scheduleAccent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
-        if (state.selectedDate != CollegeTime.now().toLocalDate()) {
-            ZifraIconButton(ZifraIcons.Today, "Сегодня", onToday, tint = colors.scheduleAccent)
+        ZifraToolbarButton(
+            icon = ZifraIcons.Clock,
+            contentDescription = "Расписание звонков",
+            onClick = onBellsClick,
+            tint = colors.textSecondary,
+        )
+        if (state.day != null || state.week != null) {
+            ZifraToolbarButton(
+                icon = ZifraIcons.Search,
+                contentDescription = "Поиск по расписанию",
+                onClick = onSearchClick,
+                tint = colors.textSecondary,
+            )
         }
-        ZifraIconButton(ZifraIcons.Clock, "Расписание звонков", onBellsClick, tint = colors.textSecondary)
-        ZifraIconButton(ZifraIcons.Calendar, "Открыть календарь", onCalendarClick, tint = colors.textSecondary)
     }
 }
 
@@ -1045,7 +1132,6 @@ private fun ScheduleSummaryRow(
     refreshing: Boolean,
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
-    onSearchClick: () -> Unit,
     onShareDay: () -> Unit,
 ) {
     val colors = LocalZifraColors.current
@@ -1092,14 +1178,17 @@ private fun ScheduleSummaryRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         SummaryText(summary, updateLabel, refreshing, Modifier.weight(1f))
         DayArrows(onPreviousDay, onNextDay)
-        if (state.day != null || state.week != null) {
-            ZifraIconButton(ZifraIcons.Search, "Поиск по расписанию", onSearchClick, tint = colors.textSecondary)
-        }
         if (dayForSummary?.dataAvailable == true) {
-            ZifraIconButton(ZifraIcons.Share, "Поделиться расписанием", onShareDay, tint = colors.textSecondary)
+            ZifraToolbarButton(
+                icon = ZifraIcons.Share,
+                contentDescription = "Поделиться расписанием",
+                onClick = onShareDay,
+                tint = colors.textSecondary,
+            )
         }
     }
 }
@@ -1142,14 +1231,17 @@ private fun DayArrows(
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        ZifraIconButton(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        ZifraToolbarButton(
             icon = ZifraIcons.ChevronLeft,
             contentDescription = "Предыдущий день",
             onClick = onPreviousDay,
             tint = LocalZifraColors.current.textSecondary,
         )
-        ZifraIconButton(
+        ZifraToolbarButton(
             icon = ZifraIcons.ChevronRight,
             contentDescription = "Следующий день",
             onClick = onNextDay,
@@ -1164,6 +1256,7 @@ private fun LazyListScope.dayContent(
     nowMinutes: Int,
     density: CardDensity,
     notesByKey: Map<String, String>,
+    swipeOffsetProvider: () -> Float,
     callbacks: ScheduleCallbacks,
 ) {
     val day = state.day
@@ -1207,19 +1300,23 @@ private fun LazyListScope.dayContent(
     }
     if (day.pendingConfirmation && !day.dataAvailable) {
         item(key = "day-pending", contentType = "state") {
-            ZifraEmptyState(
-                icon = ZifraIcons.Calendar,
-                title = "Уточняем расписание",
-                message = "Сервер ещё не подтвердил данные на этот день. Это не значит, что пар нет.",
-                actionLabel = "Проверить снова",
-                onAction = callbacks.onRefresh,
-            )
+            Box(modifier = Modifier.graphicsLayer { translationX = swipeOffsetProvider() }) {
+                ZifraEmptyState(
+                    icon = ZifraIcons.Calendar,
+                    title = "Уточняем расписание",
+                    message = "Сервер ещё не подтвердил данные на этот день. Это не значит, что пар нет.",
+                    actionLabel = "Проверить снова",
+                    onAction = callbacks.onRefresh,
+                )
+            }
         }
         return
     }
     if (day.lessons.isEmpty()) {
         item(key = "day-empty", contentType = "state") {
-            EmptyDayState(day = day, onShowWeek = callbacks.onShowWeek)
+            Box(modifier = Modifier.graphicsLayer { translationX = swipeOffsetProvider() }) {
+                EmptyDayState(day = day, onShowWeek = callbacks.onShowWeek)
+            }
         }
         return
     }
@@ -1229,6 +1326,7 @@ private fun LazyListScope.dayContent(
         val inspection = LocalInspectionMode.current
         AnimatedContent(
             targetState = day,
+            modifier = Modifier.graphicsLayer { translationX = swipeOffsetProvider() },
             contentKey = { "${it.date}-${it.group}-${it.subgroup}" },
             transitionSpec = {
                 if (!animationsEnabled || inspection) {
@@ -1318,6 +1416,7 @@ private fun LazyListScope.dayContent(
 
 private fun LazyListScope.weekContent(
     state: ScheduleUiState,
+    swipeOffsetProvider: () -> Float,
     callbacks: ScheduleCallbacks,
 ) {
     val week = state.week
@@ -1346,11 +1445,13 @@ private fun LazyListScope.weekContent(
         key = { "week-day-${it.date}" },
         contentType = { "week-day" },
     ) { day ->
-        ZifraWeekDayCard(
-            day = day,
-            isToday = day.date == CollegeTime.now().toLocalDate(),
-            onLessonClick = { callbacks.onLessonClick(it, day.date) },
-        )
+        Box(modifier = Modifier.graphicsLayer { translationX = swipeOffsetProvider() }) {
+            ZifraWeekDayCard(
+                day = day,
+                isToday = day.date == CollegeTime.now().toLocalDate(),
+                onLessonClick = { callbacks.onLessonClick(it, day.date) },
+            )
+        }
     }
 }
 

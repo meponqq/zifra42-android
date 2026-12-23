@@ -545,8 +545,8 @@ fun LiveBreathingDot(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 phase.snapTo(0f)
-                phase.animateTo(1f, animationSpec = tween(durationMillis = 1600, easing = ZifraMotion.standardEase))
-                delay(400L)
+                phase.animateTo(1f, animationSpec = tween(durationMillis = 2400, easing = ZifraMotion.standardEase))
+                delay(2200L)
             }
         }
     }
@@ -614,6 +614,57 @@ fun ZifraIconButton(
                 tint = tint,
                 modifier = Modifier.size(22.dp),
             )
+        }
+    }
+}
+
+/** Компактная квадратная кнопка тулбара (38dp скруглённый квадрат внутри 44dp тап-зоны). */
+@Composable
+fun ZifraToolbarButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalZifraColors.current.textSecondary,
+    highlighted: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val colors = LocalZifraColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .clip(shape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier
+                .size(38.dp)
+                .zifraPressScale(interaction, pressedScale = 0.92f, enabled = enabled),
+            shape = shape,
+            color = if (highlighted) colors.scheduleAccent.copy(alpha = 0.14f) else colors.surface,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (highlighted) colors.scheduleAccent.copy(alpha = 0.4f) else colors.border,
+            ),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (highlighted) colors.scheduleAccent else tint,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
         }
     }
 }

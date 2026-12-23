@@ -519,7 +519,7 @@ private fun LessonProgressBar(
 ) {
     val colors = LocalZifraColors.current
     val perfProfile = LocalZifraPerformanceProfile.current
-    val tickMs = if (perfProfile.tier == PerformanceTier.LOW_POWER) 2000L else 1000L
+    val tickMs = if (perfProfile.tier == PerformanceTier.LOW_POWER) 30_000L else 15_000L
     val progress = remember(lesson.key) {
         mutableFloatStateOf(if (live) currentProgress(lesson.startMinutes, lesson.endMinutes) else staticProgress)
     }

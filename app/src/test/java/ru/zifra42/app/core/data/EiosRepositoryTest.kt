@@ -153,7 +153,7 @@ class EiosRepositoryTest {
     }
 
     @Test
-    fun `parseEiosCoursesJson normalizes percentage and fractional progress`() {
+    fun `parseEiosCoursesJson normalizes real server fields and progress`() {
         val courses = parseEiosCoursesJson(
             obj(
                 """
@@ -161,7 +161,7 @@ class EiosRepositoryTest {
                   "linked": true,
                   "data": {
                     "courses": [
-                      { "id": 10, "title": "Курс А", "progress": 75, "materials_count": 10, "sections_count": 3 },
+                      { "id": 10, "title": "Курс А", "progress_pct": 75, "items_total": 12, "progress_count": 9, "tests": [{ "id": 1 }, { "id": 2 }] },
                       { "id": 20, "title": "Курс Б", "progress": 0.4, "teacher": "Волкова" }
                     ]
                   }
@@ -172,27 +172,34 @@ class EiosRepositoryTest {
         assertEquals(2, courses.size)
         assertEquals(10L, courses[0].numericId)
         assertEquals(0.75f, courses[0].progress, 0.001f)
-        assertTrue(courses[0].meta.contains("10 матер."))
+        assertTrue(courses[0].meta.contains("9 из 12 матер."))
+        assertTrue(courses[0].meta.contains("2 теста"))
         assertEquals(0.4f, courses[1].progress, 0.001f)
         assertEquals("Волкова", courses[1].meta)
     }
 
     @Test
-    fun `parseEiosCourseDetailsJson parses sections items and files`() {
+    fun `parseEiosCourseDetailsJson unwraps data course and progress_items`() {
         val details = parseEiosCourseDetailsJson(
             obj(
                 """
                 {
                   "data": {
-                    "title": "Базы данных",
-                    "sections": [
-                      {
-                        "title": "Раздел 1",
-                        "items": [
-                          { "id": 101, "title": "Лекция 1", "kind": "pdf", "done": true, "files": [{ "id": 5, "name": "l1.pdf" }] }
-                        ]
-                      }
-                    ]
+                    "course": {
+                      "title": "Базы данных",
+                      "progress_items": { "101": true },
+                      "sections": [
+                        {
+                          "title": "Раздел 1",
+                          "items": [
+                            { "id": 101, "title": "Лекция 1", "kind": "pdf", "files": [{ "id": 5, "name": "l1.pdf" }] }
+                          ]
+                        }
+                      ],
+                      "tests": [
+                        { "id": 9, "title": "Итоговый тест", "grade": "5", "completed": true }
+                      ]
+                    }
                   }
                 }
                 """.trimIndent(),
@@ -201,14 +208,14 @@ class EiosRepositoryTest {
             apiBaseUrl = "https://zifra42.dpdns.org/",
         )
         assertEquals(77L, details.courseId)
-        assertEquals(1, details.sections.size)
-        assertEquals(1, details.sections.first().items.size)
-        assertTrue(details.sections.first().items.first().done)
-        assertTrue(details.sections.first().items.first().files.first().url.contains("course_id=77"))
+        assertEquals(2, details.sections.size)
+        assertTrue(details.sections[0].items.first().done)
+        assertTrue(details.sections[0].items.first().files.first().url.contains("course_id=77"))
+        assertEquals("Тесты курса", details.sections[1].title)
     }
 
     @Test
-    fun `parseEiosChatThreadsJson extracts preview and unread count`() {
+    fun `parseEiosChatThreadsJson handles group initials and attachment-only preview`() {
         val threads = parseEiosChatThreadsJson(
             obj(
                 """
@@ -217,9 +224,9 @@ class EiosRepositoryTest {
                   "threads": [
                     {
                       "id": 12,
-                      "title": "ИС-251",
+                      "title": "ИИ-251",
                       "unread": 3,
-                      "lastMessage": { "body": "Завтра пара", "authorName": "Староста", "mine": false, "createdAt": 1760000000 }
+                      "lastMessage": { "body": "", "authorName": "Головина Алена Валерьевна", "mine": false, "createdAt": 1760000000 }
                     }
                   ]
                 }
@@ -228,8 +235,8 @@ class EiosRepositoryTest {
         )
         assertEquals(1, threads.size)
         assertEquals(12L, threads.first().numericId)
-        assertEquals("ИС-251", threads.first().title)
-        assertEquals("Староста: Завтра пара", threads.first().preview)
+        assertEquals("ИИ", threads.first().initials)
+        assertEquals("Головина Алена Валерьевна: Вложение", threads.first().preview)
         assertEquals(3, threads.first().unread)
     }
 

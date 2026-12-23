@@ -722,7 +722,7 @@ private class FilamentCockpitRenderer(
     private var frameScheduled = false
 
     private val screenSampler = TextureSampler(
-        TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
+        TextureSampler.MinFilter.LINEAR,
         TextureSampler.MagFilter.LINEAR,
         TextureSampler.WrapMode.CLAMP_TO_EDGE,
     )
@@ -1006,7 +1006,6 @@ private class FilamentCockpitRenderer(
                 Texture.Type.UBYTE,
             )
             tex.setImage(eng, 0, descriptor)
-            tex.generateMipmaps(eng)
             markDirty()
         }
     }
@@ -1065,6 +1064,8 @@ private class FilamentCockpitRenderer(
         )
     }
 
+    private var lastFrameNanos = 0L
+
     override fun doFrame(frameTimeNanos: Long) {
         frameScheduled = false
         if (destroyed || paused) return
@@ -1072,8 +1073,13 @@ private class FilamentCockpitRenderer(
         val ren = renderer ?: return
         val vw = view ?: return
         if (!dirty || !uiHelper.isReadyToRender) return
+        if (lastFrameNanos != 0L && (frameTimeNanos - lastFrameNanos) < 16_000_000L) {
+            scheduleFrame()
+            return
+        }
         try {
             if (ren.beginFrame(sc, frameTimeNanos)) {
+                lastFrameNanos = frameTimeNanos
                 dirty = false
                 ren.render(vw)
                 ren.endFrame()
