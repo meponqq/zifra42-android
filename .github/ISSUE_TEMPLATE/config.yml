@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Обсуждения и вопросы (Discussions)
+    url: https://github.com/meponqq/zifra42-android/discussions
+    about: Задать вопрос по сборке, идеям и настройке приложения.
+  - name: Сообщить об уязвимости (Security Advisory)
+    url: https://github.com/meponqq/zifra42-android/security/advisories/new
+    about: Приватный канал для отчётов о проблемах безопасности.

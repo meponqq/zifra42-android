@@ -1,0 +1,33 @@
+name: Feature Request
+description: Предложить новую функцию, улучшение дизайна или оптимизацию
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу решает идея
+      description: Опишите сценарий использования.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+      description: Как это должно выглядеть и работать на Android.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Раздел приложения
+      options:
+        - Расписание и звонки
+        - 3D-онбординг и анимации
+        - ЭИОС и материалы
+        - Профиль, темы и уведомления
+        - Виджет и ярлыки
+        - CI / Автообновления / Телеметрия
+        - Другое
+    validations:
+      required: true

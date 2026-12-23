@@ -1,0 +1,45 @@
+name: Bug Report
+description: Сообщить об ошибке, сбое или визуальном дефекте в Zifra 42 Android
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за репорт! Не прикрепляйте пароли, токены, cookie, `initData` или логи с персональными данными.
+  - type: textarea
+    id: description
+    attributes:
+      label: Что случилось
+      description: Кратко опишите проблему и ожидаемое поведение.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Открыть ...
+        2. Нажать ...
+        3. Увидеть ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Устройство и версия Android
+      placeholder: Samsung Galaxy S24 / Android 15 (или json из Диагностики)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Скриншоты или обезличенная диагностика
+      description: Можно вставить JSON из Профиль -> Диагностика и устройство (без секретов).
