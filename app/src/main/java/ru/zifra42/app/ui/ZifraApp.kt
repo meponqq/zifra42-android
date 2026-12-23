@@ -74,6 +74,7 @@ import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.security.BiometricGate
+import ru.zifra42.app.core.security.SyncWindowSecureFlag
 import ru.zifra42.app.feature.auth.AuthRoute
 import ru.zifra42.app.feature.eios.EiosScreen
 import ru.zifra42.app.feature.gallery.UIGalleryScreen
@@ -156,6 +157,9 @@ fun ZifraApp(
         val animationsEnabled = LocalZifraAnimationsEnabled.current
         val perfProfile = LocalZifraPerformanceProfile.current
         val locked = settings.biometricLockEnabled && !unlockedThisSession && BiometricGate.isDeviceAuthAvailable(context)
+        SyncWindowSecureFlag(
+            secure = settings.privacyScreenEnabled || (!BuildConfig.DEBUG && (showAuth || locked)),
+        )
 
         LaunchedEffect(settings.telemetryEnabled, perfProfile.tier) {
             if (settings.telemetryEnabled) {

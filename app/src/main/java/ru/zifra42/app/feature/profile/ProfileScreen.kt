@@ -243,6 +243,9 @@ fun ProfileRoute(
         onTelemetryEnabledChange = { value ->
             scope.launch { settingsStore.setTelemetryEnabled(value) }
         },
+        onPrivacyScreenChange = { value ->
+            scope.launch { settingsStore.setPrivacyScreenEnabled(value) }
+        },
         onBiometricLockChange = { enabled ->
             if (enabled) {
                 if (!BiometricGate.isDeviceAuthAvailable(context)) {
@@ -407,6 +410,7 @@ fun ProfileScreen(
     onOpenNotificationSettings: () -> Unit = {},
     onClearScheduleCache: () -> Unit = {},
     onTelemetryEnabledChange: (Boolean) -> Unit = {},
+    onPrivacyScreenChange: (Boolean) -> Unit = {},
     onBiometricLockChange: (Boolean) -> Unit = {},
     onOpenTelemetryDiagnostics: (() -> Unit)? = null,
     onOpenGroupPicker: (() -> Unit)? = null,
@@ -470,10 +474,18 @@ fun ProfileScreen(
                         2 -> "2-я подгруппа"
                         else -> "Вся группа"
                     }
+                    val effectiveGroup = settings.group.ifBlank {
+                        if (settings.demoMode && BuildConfig.DEBUG) "ИС-251" else ""
+                    }
+                    val groupSubtitle = when {
+                        effectiveGroup.isBlank() -> "Не выбрана"
+                        settings.group.isBlank() -> "$effectiveGroup · $subText · демо"
+                        else -> "$effectiveGroup · $subText"
+                    }
                     ZifraCard {
                         ZifraListItem(
                             title = "Группа и подгруппа",
-                            subtitle = if (settings.group.isBlank()) "Не выбрана" else "${settings.group} · $subText",
+                            subtitle = groupSubtitle,
                             leadingIcon = ZifraIcons.School,
                             onClick = onOpenGroupPicker,
                         )
@@ -610,9 +622,53 @@ fun ProfileScreen(
                     }
                 }
             }
+            item(key = "security") {
+                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                    SectionLabel("Безопасность и приватность")
+                    ZifraCard {
+                        Column {
+                            ZifraListItem(
+                                title = "Android Keystore AES-256 · TLS 1.2+",
+                                subtitle = "Токены зашифрованы аппаратно, cleartext запрещён",
+                                leadingIcon = ZifraIcons.Lock,
+                            )
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                            ToggleRow(
+                                title = "Блокировка биометрией",
+                                subtitle = "Запрашивать биометрию (Android Keystore) при входе в приложение",
+                                checked = settings.biometricLockEnabled,
+                                onCheckedChange = onBiometricLockChange,
+                            )
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                            ToggleRow(
+                                title = "Защита экрана",
+                                subtitle = "Скрывать экран в списке приложений и блокировать скриншоты",
+                                checked = settings.privacyScreenEnabled,
+                                onCheckedChange = onPrivacyScreenChange,
+                            )
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                            ToggleRow(
+                                title = "Телеметрия устройства",
+                                subtitle = "Анонимная модель, Android, экран и события без личных данных",
+                                checked = settings.telemetryEnabled,
+                                onCheckedChange = onTelemetryEnabledChange,
+                            )
+                            if (onOpenTelemetryDiagnostics != null) {
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ZifraListItem(
+                                    title = "Диагностика и устройство",
+                                    subtitle = "Посмотреть собираемые данные, скопировать JSON или очистить",
+                                    leadingIcon = ZifraIcons.Info,
+                                    onClick = onOpenTelemetryDiagnostics,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             item(key = "data") {
                 Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                    SectionLabel("Данные и диагностика")
+                    SectionLabel("Уведомления и кэш")
                     ZifraCard {
                         Column {
                             ZifraListItem(
@@ -635,29 +691,6 @@ fun ProfileScreen(
                                 leadingIcon = ZifraIcons.Delete,
                                 onClick = onClearScheduleCache,
                             )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Блокировка биометрией",
-                                subtitle = "Запрашивать биометрию (Android Keystore) при входе в приложение",
-                                checked = settings.biometricLockEnabled,
-                                onCheckedChange = onBiometricLockChange,
-                            )
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Телеметрия устройства",
-                                subtitle = "Анонимная модель, Android, экран и события без личных данных",
-                                checked = settings.telemetryEnabled,
-                                onCheckedChange = onTelemetryEnabledChange,
-                            )
-                            if (onOpenTelemetryDiagnostics != null) {
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                ZifraListItem(
-                                    title = "Диагностика и устройство",
-                                    subtitle = "Посмотреть собираемые данные, скопировать JSON или очистить",
-                                    leadingIcon = ZifraIcons.Info,
-                                    onClick = onOpenTelemetryDiagnostics,
-                                )
-                            }
                         }
                     }
                 }

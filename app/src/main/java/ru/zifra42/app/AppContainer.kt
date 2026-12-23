@@ -2,6 +2,7 @@ package ru.zifra42.app
 
 import android.content.Context
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionSpec
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -43,6 +44,7 @@ class AppContainer(context: Context) {
     }
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -50,6 +52,10 @@ class AppContainer(context: Context) {
             HttpLoggingInterceptor().apply {
                 // BASIC пишет только метод, публичный URL и статус. Тела,
                 // токены и заголовки Authorization в лог не попадают.
+                redactHeader("Authorization")
+                redactHeader("Cookie")
+                redactHeader("Set-Cookie")
+                redactHeader("X-Auth-Token")
                 level = if (BuildConfig.DEBUG) {
                     HttpLoggingInterceptor.Level.BASIC
                 } else {

@@ -83,6 +83,7 @@ class SettingsStore(
     private val reminderLeadMinutesKey = intPreferencesKey("reminder_lead_minutes")
     private val updateChannelKey = stringPreferencesKey("update_channel")
     private val telemetryEnabledKey = booleanPreferencesKey("telemetry_enabled")
+    private val privacyScreenEnabledKey = booleanPreferencesKey("privacy_screen_enabled")
     private val biometricLockEnabledKey = booleanPreferencesKey("biometric_lock_enabled")
     private val favoriteGroupsKey = stringPreferencesKey("favorite_groups")
     private val groupKey = stringPreferencesKey("group")
@@ -111,6 +112,7 @@ class SettingsStore(
                 reminderLeadMinutes = reminderLeadFromStored(preferences[reminderLeadMinutesKey]),
                 updateChannel = updateChannelFromStored(preferences[updateChannelKey]),
                 telemetryEnabled = preferences[telemetryEnabledKey] ?: true,
+                privacyScreenEnabled = preferences[privacyScreenEnabledKey] ?: false,
                 biometricLockEnabled = preferences[biometricLockEnabledKey] ?: false,
                 favoriteGroups = favoriteGroupsFromStored(preferences[favoriteGroupsKey]),
                 group = preferences[groupKey].orEmpty(),
@@ -156,6 +158,9 @@ class SettingsStore(
 
     suspend fun setTelemetryEnabled(value: Boolean) =
         dataStore.edit { it[telemetryEnabledKey] = value }
+
+    suspend fun setPrivacyScreenEnabled(value: Boolean) =
+        dataStore.edit { it[privacyScreenEnabledKey] = value }
 
     suspend fun setBiometricLockEnabled(value: Boolean) =
         dataStore.edit { it[biometricLockEnabledKey] = value }

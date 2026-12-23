@@ -62,6 +62,7 @@ data class UserSettings(
     val reminderLeadMinutes: Int = 10,
     val updateChannel: UpdateChannel = UpdateChannel.BETA,
     val telemetryEnabled: Boolean = true,
+    val privacyScreenEnabled: Boolean = false,
     val biometricLockEnabled: Boolean = false,
     val favoriteGroups: List<String> = emptyList(),
     val group: String = "",

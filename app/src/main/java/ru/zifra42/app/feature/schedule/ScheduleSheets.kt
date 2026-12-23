@@ -11,6 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +75,7 @@ import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTextField
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
+import ru.zifra42.app.core.designsystem.zifraPressScale
 import ru.zifra42.app.core.model.CollegeBells
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.Lesson
@@ -432,21 +434,43 @@ fun ScheduleSearchSheet(
                             hit.lesson.teacher.takeIf(String::isNotBlank),
                             hit.lesson.room.takeIf(String::isNotBlank),
                         ).joinToString(" · ")
+                        val interactionSource = remember { MutableInteractionSource() }
                         Surface(
                             onClick = { onHitClick(hit.date, hit.lesson) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().zifraPressScale(interactionSource, pressedScale = 0.985f),
                             shape = ZifraShapes.control,
                             color = colors.surfaceElevated,
+                            border = BorderStroke(1.dp, colors.border),
+                            interactionSource = interactionSource,
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = ZifraSpacing.md, vertical = ZifraSpacing.sm),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(
-                                    text = meta,
-                                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                                    color = colors.scheduleAccent,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = meta,
+                                        modifier = Modifier.weight(1f),
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                        color = colors.scheduleAccent,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(ZifraShapes.tiny)
+                                            .background(colors.surfaceSelected)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = hit.matchedField,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = hit.lesson.discipline,
                                     style = MaterialTheme.typography.bodyLarge,
