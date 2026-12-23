@@ -87,35 +87,55 @@
      бейдж канала и кнопка «Переключиться на бету» при отсутствии стабильных
      релизов.
 3. **Очистка репозитория и CI:**
-   - **OBSERVED:** локальных и удалённых git-тегов `0`.
-   - **OBSERVED (`task-1120`):** удалены все 17 старых pre-rewrite прогонов
-     GitHub Actions (`EXIT=0`).
+   - **OBSERVED:** опубликованы стабильный релиз `v0.1.0` и auto-Beta пререлизы;
+     удалены все 17 старых pre-rewrite прогонов GitHub Actions (`EXIT=0`).
    - Удалены `docs/screenshots/graphite-refinement/` (46 файлов) и 6
      устаревших PNG (`gallery-dark`, `home-amoled`, `home-light`,
      `profile-reminder-settings`, `splash-graphite`, `tablet-home`).
    - Документация очищена до актуального состояния.
+4. **Дожим всех клиентских пунктов roadmap (`v0.2.0`) и безопасность CodeQL:**
+   - **CodeQL (`5f6cac6`):** 3 открытых high/error алерта
+     `java/android/implicit-pendingintents` закрыты заменой fallback `Intent()`
+     на явный `Intent(context, MainActivity::class.java)`; `codeql.yml`
+     обновлён до `github/codeql-action/*@v4`; `code-scanning/alerts?state=open` = `0`.
+   - **Избранные группы:** `favoriteGroups` в `UserSettings`/`SettingsStore`
+     (до 12 групп, dedupe/trim), секция «Избранные» и звезда в
+     `GroupPickerSheet`.
+   - **Поиск по расписанию:** `ScheduleSearch.kt` (многословный поиск по
+     предмету/преподавателю/кабинету/заменам), `ScheduleSearchSheet`,
+     `ensureWeekLoaded()` в `ScheduleViewModel`, кнопка поиска в
+     `ScheduleSummaryRow`.
+   - **Прямой импорт в системный календарь:** `lessonEpochRangeMillis` и
+     `ScheduleIcs.buildCalendarInsertIntent` (`CalendarContract.Events`),
+     кнопка в `LessonActions`.
+   - **Блокировка биометрией / PIN:** `BiometricGate.kt` (системные API,
+     `USE_BIOMETRIC`, без новых зависимостей), тумблер в `ProfileScreen`,
+     `BiometricLockOverlay` в `ZifraApp` (30 с grace period).
+   - **Двухпанельный планшетный режим (`>= 840dp`):** извлечён
+     `LessonDetailContent`, master-detail `Row` в `ScheduleScreenContent`.
 
 ## Результаты проверок (23.12.2026)
 
-- **OBSERVED (`task-1646`):** `assembleDebug :app:testDebugUnitTest
-  :app:lintDebug :app:connectedDebugAndroidTest` -> `BUILD SUCCESSFUL in 1m 57s`.
-  - JVM unit-тесты: **71/71 PASS** (`17` suites, `0` fail, `0` err; добавлены
-    `TelemetryRepositoryTest` и `SecuritySanitizersTest`).
+- **OBSERVED (`task-1861` + `task-1870`):** `:app:assembleDebug
+  :app:assembleRelease :app:testDebugUnitTest :app:lintDebug` и
+  `:app:connectedDebugAndroidTest` -> `BUILD SUCCESSFUL`.
+  - JVM unit-тесты: **77/77 PASS** (`18` suites, `0` fail, `0` err; добавлены
+    `ScheduleSearchTest`, проверки `lessonEpochRangeMillis` и
+    `favoriteGroupsFromStored`).
+  - R8 Release (`app-release-unsigned.apk`): **29 606 319 байт**
+    (SHA-256 `17e7869e6258391ddbd806dabe2406966cd2ef32386a5bd2db3bb70d199d37f1`),
+    `minifyReleaseWithR8`, `shrinkResources`, `lintVitalRelease` и
+    `compileReleaseArtProfile` прошли без ошибок.
   - Instrumented (`emulator-5582`): **12/12 PASS** (2
     `AppStressInstrumentedTest`, 2 `RoomScheduleCacheTest`, 3
     `OnboardingScreenUiTest`, 5 `ScheduleScreenUiTest`).
   - Lint: **`0 errors, 3 warnings, 0 hints`** (только внешние уведомления о
-    новых версиях Gradle `9.9.4` и Kotlin `2.5.0`).
-  - APK (debug, universal): **`52 229 950` байт**, SHA-256
-    **`ccdd1a2acbd6fd985fa54ed622d3f26d26069b7a35e4fdacf57da5c67fa2bdd7`**.
-- **OBSERVED (`task-1629` / `task-1646`):** визуальный QA + live телеметрия
-  на `emulator-5582`:
-  - `COLD` start `3104ms..3363ms`, `HOT` relaunch `89ms`.
-  - `BG_LOG_LINES=0` (5 с в фоне), `ERR_LOG_LINES=0`.
-  - `Activities: 1`, `AppContexts: 5`, `TOTAL PSS: 147109 KB`,
-    `Native Heap: 20157 KB`.
-  - Пересняты и визуально проверены все 8 скриншотов +
-    `TelemetryDiagnosticsSheet`.
+    новых версиях Gradle `9.9.4` и Kotlin `2.5.0`; предупреждение
+    `ModifierParameter` в `LessonDetailContent` устранено).
+  - Live телеметрия (`task-1629` / `task-1646`, до фич `v0.2.0`):
+    `COLD` start `3104ms..3363ms`, `HOT` relaunch `89ms`,
+    `BG_LOG_LINES=0` (5 с в фоне), `ERR_LOG_LINES=0`, `Activities: 1`,
+    `AppContexts: 5`, `TOTAL PSS: 147109 KB`, `Native Heap: 20157 KB`.
 
 ## Непроверенное и блокеры
 
