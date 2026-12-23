@@ -19,17 +19,34 @@
 
 ## Как выглядит
 
-| 3D-онбординг | Главная (Graphite) | Расписание звонков |
-| :---: | :---: | :---: |
-| ![3D-онбординг](docs/screenshots/onboarding-intro.png) | ![Главная Graphite](docs/screenshots/home-dark.png) | ![Расписание звонков](docs/screenshots/bells-sheet.png) |
+<table align="center">
+  <tr>
+    <th align="center">3D-онбординг</th>
+    <th align="center">Главная (Graphite)</th>
+    <th align="center">Расписание звонков</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/onboarding-intro.png" width="240" alt="3D-онбординг Цифра 42" /></td>
+    <td align="center"><img src="docs/screenshots/home-dark.png" width="240" alt="Главная Graphite без стрелок дней" /></td>
+    <td align="center"><img src="docs/screenshots/bells-sheet.png" width="240" alt="Расписание звонков" /></td>
+  </tr>
+  <tr>
+    <th align="center">ЭИОС и аналитика</th>
+    <th align="center">Профиль</th>
+    <th align="center">О приложении (BuildIdentity)</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/eios-dark.png" width="240" alt="ЭИОС оценки и посещаемость" /></td>
+    <td align="center"><img src="docs/screenshots/profile-dark.png" width="240" alt="Профиль и настройки" /></td>
+    <td align="center"><img src="docs/screenshots/profile-about.png" width="240" alt="О приложении и метаданные сборки" /></td>
+  </tr>
+</table>
 
 <p align="center">
   Другие снимки:
   <a href="docs/screenshots/onboarding-group.png">Звонки в 3D</a> ·
   <a href="docs/screenshots/onboarding-eios.png">ЭИОС в 3D</a> ·
   <a href="docs/screenshots/onboarding-appearance.png">Палитры в 3D</a> ·
-  <a href="docs/screenshots/eios-dark.png">ЭИОС</a> ·
-  <a href="docs/screenshots/profile-dark.png">Профиль</a> ·
   <a href="docs/screenshots/auth-screen.png">Экран входа</a> ·
   <a href="docs/screenshots/reminder-notification.png">Уведомление</a> ·
   <a href="docs/screenshots/material-viewer-page1.png">Просмотрщик PDF</a>
@@ -40,10 +57,10 @@
 - **Дизайн-система Graphite:** строгий монохром (`#F2F2F5` / `#18181B`), 6 палитр, 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), статические TTF `Onest` / `Manrope` / `Inter` / `Montserrat`, адаптивные экраны (телефон и планшет `>= 840dp`).
 - **3D-онбординг на Filament:** 4 интерактивных шага (`cockpit.glb`, Apache-2.0), поворот корпуса, обзор 360°, синхронные звонки и адаптивный энергосберегающий режим (`ZifraMotionPolicy`).
 - **Расписание:** день и неделя, свайпы без лишних стрелок, 6-дневная полоса `DayStrip`, календарь на `HorizontalPager`, сетка звонков `BellsSheet`, поиск, избранные группы, заметки, экспорт `.ics`, импорт в календарь Android, привязка не-администраторов к своей группе из ЭИОС.
-- **ЭИОС и аналитика (`v0.8.1`):** мгновенное открытие из кэша и поэтапная дозагрузка вкладок, графики на Jetpack Compose `Canvas` (средний балл по предметам, динамика оценок, распределение `5/4/3/2`), поиск/сортировка предметов, калькулятор «сколько пятёрок до 4,50», каталог преподавателей и студентов с запуском диалога прямо из карточки предмета, комнаты, задания, онлайн-курсы и просмотр PDF/изображений.
-- **Мгновенные уведомления (App-First):** прямой SSE-канал доставки (`<1 сек`), скрываемая системная плашка фонового канала, in-process режим без плашки при открытом приложении, утренние (`07:40`) и воскресные (`18:00`) сводки, выбор режима (`Приложение` / `Приложение + TG` / `Только Telegram`), напоминания о парах (`5/10/15/30 мин`), виджет и 4 app shortcuts.
-- **Новости и обновления:** лента новостей и релизов с комментариями и реакциями, встроенный `AppUpdater` с каналами `Релиз`/`Бета` и потоковой проверкой SHA-256.
-- **Безопасность:** Android Keystore AES-256-GCM для refresh-токена, короткоживущий access JWT только в памяти (с single-flight ротацией), `BiometricGate`, `FLAG_SECURE`, `ConnectionSpec.MODERN_TLS`, `autoVerify` App Links, SLSA Build Provenance.
+- **ЭИОС и аналитика (`v0.8.1`):** мгновенное открытие из кэша и поэтапная дозагрузка вкладок, графики на Jetpack Compose `Canvas` (средний балл по предметам, динамика оценок, распределение `5/4/3/2`), поиск/сортировка предметов, калькулятор «сколько пятёрок до 4,50», каталог преподавателей и студентов с запуском диалога прямо из карточки предмета, комнаты, задания с multipart-загрузкой файлов (до 5 файлов / 20 МБ), онлайн-курсы и просмотр PDF/изображений.
+- **Мгновенные уведомления (App-First + optional FCM):** data-only FCM строго в `official` flavor (`community`/`dev` на 100% без Google-зависимостей; при активном FCM фоновая плашка отключается), прямой SSE-канал доставки (`<1 сек`) как FOSS-fallback, скрываемая системная плашка, in-process режим без плашки, утренние (`07:40`) и воскресные (`18:00`) сводки, выбор режима (`Приложение` / `Приложение + TG` / `Только Telegram`), напоминания о парах (`5/10/15/30 мин`), виджет и 4 app shortcuts.
+- **Новости и обновления:** лента новостей и релизов с комментариями и реакциями, встроенный `AppUpdater` с каналами `Релиз`/`Бета`, защитой от перезаписи форков официальными APK, лимитом загрузки 120 МБ и потоковой проверкой SHA-256.
+- **Производительность и безопасность:** ленивый `AppContainer` + `prewarmAsync()`, ART `baseline-prof.txt` (HSP) + `R8 Full Mode`, Android Keystore AES-256-GCM для refresh-токена, короткоживущий access JWT (2ч) только в памяти (с single-flight ротацией), `BiometricGate` (`CryptoObject`), `FLAG_SECURE`, `ConnectionSpec.MODERN_TLS`, строгая валидация `isSafeExternalUrl()` / `ALLOWED_LAUNCH_TARGETS` / deep-link `code`+`state`, `autoVerify` App Links, SLSA Build Provenance.
 
 ## Стек
 
@@ -83,7 +100,7 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 .\gradlew.bat --no-daemon :app:assembleCommunityDebug :app:testOfficialDebugUnitTest :app:lintOfficialDebug
 ```
 
-Локально проверено на `v0.8.1`: **115/115 JVM-тестов** (`24` suites), `lintDebug`: **`0 errors, 0 warnings`**, гигиена `DASH_HITS=0`, `HARDCODED_HITS=0`.
+Локально проверено на `v0.8.1`+: **124/124 JVM-тестов** (`26` suites), **13/13 instrumented-тестов** (`ZifraAndroidQA`, API 35), `lintOfficialDebug`: **`0 errors`**, `FIREBASE_LEAK_COMMUNITY=0`, гигиена `DASH_HITS=0`, `HARDCODED_HITS=0`.
 
 ### Проверка подписанного APK
 

@@ -1,5 +1,9 @@
 package ru.zifra42.app
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -74,24 +78,27 @@ class AppStressInstrumentedTest {
             week = DemoData.week("ИИ-251", today.minusDays(2), 0),
         )
         composeRule.setContent {
+            var currentMode by remember { mutableStateOf(ScheduleViewMode.DAY) }
             ZifraTheme(settings = UserSettings(demoMode = true, onboardingCompleted = true)) {
                 ScheduleScreenContent(
-                    state = state,
+                    state = state.copy(viewMode = currentMode),
                     callbacks = ScheduleCallbacks(
                         onNextDay = { nextClicks += 1 },
                         onPreviousDay = { prevClicks += 1 },
-                        onModeChange = { modeClicks += 1 },
+                        onModeChange = { nextMode ->
+                            currentMode = nextMode
+                            modeClicks += 1
+                        },
                     ),
                     nowMinutesOverride = 615,
                 )
             }
         }
         repeat(10) {
-            composeRule.onNodeWithContentDescription("Следующий день").performClick()
-            composeRule.onNodeWithContentDescription("Предыдущий день").performClick()
+            composeRule.onNodeWithText("Неделя").performClick()
+            composeRule.onNodeWithText("День").performClick()
         }
-        composeRule.onNodeWithText("Неделя").performClick()
         composeRule.waitForIdle()
-        assertTrue(nextClicks == 10 && prevClicks == 10 && modeClicks == 1)
+        assertTrue(modeClicks == 20)
     }
 }
