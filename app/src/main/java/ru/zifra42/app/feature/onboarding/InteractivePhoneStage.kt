@@ -59,7 +59,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.filament.Camera
@@ -184,7 +186,7 @@ fun InteractivePhoneStage(
         PhoneScreenCanvas.bitmapDimensions(perfProfile.phoneTextureScale)
     }
     val screenBitmap = remember(bmpW, bmpH) {
-        Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        createBitmap(bmpW, bmpH)
     }
     // Only bumped for the 2D fallback Image so Filament updates never force Compose recomposition.
     var fallbackBitmapVersion by remember { mutableIntStateOf(0) }

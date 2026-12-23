@@ -60,15 +60,15 @@ object ZifraTypography {
         headlineLarge = headlineLarge.style(family, FontWeight.Bold, 24, 30, -0.35),
         headlineMedium = headlineMedium.style(family, FontWeight.SemiBold, 22, 28, -0.25),
         headlineSmall = headlineSmall.style(family, FontWeight.SemiBold, 20, 26, -0.2),
-        titleLarge = titleLarge.style(family, FontWeight.SemiBold, 20, 26, -0.15),
-        titleMedium = titleMedium.style(family, FontWeight.SemiBold, 17, 23, -0.05),
+        titleLarge = titleLarge.style(family, FontWeight.SemiBold, 18, 24, -0.25),
+        titleMedium = titleMedium.style(family, FontWeight.SemiBold, 16, 22, -0.15),
         titleSmall = titleSmall.style(family, FontWeight.SemiBold, 15, 20, 0.0),
         bodyLarge = bodyLarge.style(family, FontWeight.Normal, 16, 23, 0.0),
-        bodyMedium = bodyMedium.style(family, FontWeight.Normal, 15, 21, 0.05),
-        bodySmall = bodySmall.style(family, FontWeight.Normal, 13, 18, 0.1),
+        bodyMedium = bodyMedium.style(family, FontWeight.Normal, 14, 20, 0.0),
+        bodySmall = bodySmall.style(family, FontWeight.Normal, 12, 17, 0.05),
         labelLarge = labelLarge.style(family, FontWeight.Medium, 14, 19, 0.0),
-        labelMedium = labelMedium.style(family, FontWeight.Medium, 13, 18, 0.1),
-        labelSmall = labelSmall.style(family, FontWeight.Medium, 11, 15, 0.25),
+        labelMedium = labelMedium.style(family, FontWeight.Medium, 12, 16, 0.05),
+        labelSmall = labelSmall.style(family, FontWeight.Medium, 11, 15, 0.15),
     )
 
     private fun TextStyle.style(

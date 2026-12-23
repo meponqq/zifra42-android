@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +38,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -211,7 +213,7 @@ fun EiosScreen(
         }
     }
 
-    var lastHapticPage by remember { mutableStateOf(0) }
+    var lastHapticPage by remember { mutableIntStateOf(0) }
     LaunchedEffect(pagerState.settledPage) {
         if (pagerState.settledPage != lastHapticPage) {
             lastHapticPage = pagerState.settledPage
@@ -227,23 +229,26 @@ fun EiosScreen(
         )
     }
 
+    val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
+        colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
     val topGlowEndPx = with(LocalDensity.current) { 200.dp.toPx() }
-    val glowColor = colors.scheduleAccent.copy(alpha = 0.08f)
+    val glowColor = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.08f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
             .drawWithCache {
-                val glowBrush = Brush.verticalGradient(
-                    colors = listOf(glowColor, Color.Transparent),
-                    endY = topGlowEndPx,
-                )
-                onDrawBehind { drawRect(glowBrush) }
+                val glowBrush = if (glowColor.alpha > 0f) {
+                    Brush.verticalGradient(colors = listOf(glowColor, Color.Transparent), endY = topGlowEndPx)
+                } else {
+                    null
+                }
+                onDrawBehind { if (glowBrush != null) drawRect(glowBrush) }
             },
         contentAlignment = Alignment.TopCenter,
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().widthIn(max = 840.dp),
+            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
             contentPadding = PaddingValues(
                 start = ZifraSpacing.screenHorizontal,
                 end = ZifraSpacing.screenHorizontal,
@@ -321,7 +326,7 @@ fun EiosScreen(
                             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
                         ) {
                             when (EiosTab.entries[page]) {
-                                EiosTab.GRADES -> GradesSection()
+                                EiosTab.GRADES -> GradesSection(onOpenTasks = { selectTab(EiosTab.TASKS) })
                                 EiosTab.TASKS -> TasksSection(taskFilter) { taskFilter = it }
                                 EiosTab.COURSES -> CoursesSection(onOpenMaterial = openDemoPdf)
                                 EiosTab.CHAT -> ChatSection(onOpenChat = { activeChat = it })
@@ -363,7 +368,6 @@ fun EiosScreen(
                             fileName = msg.attachmentName,
                             meta = "203 КБ · PDF",
                             onClick = {
-                                activeChat = null
                                 openDemoPdf(msg.attachmentName)
                             },
                         )
@@ -417,13 +421,74 @@ private fun <T> ScrollableChipRow(
 }
 
 @Composable
-private fun GradesSection() {
+private fun GradesSection(onOpenTasks: () -> Unit) {
     val colors = LocalZifraColors.current
+    // Компактный блок "Что делать сегодня", согласованный с 3D-превью ЭИОС.
+    Surface(
+        onClick = onOpenTasks,
+        modifier = Modifier.fillMaxWidth(),
+        shape = ZifraShapes.card,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = ZifraSpacing.lg, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Что делать сегодня",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Icon(
+                    imageVector = ZifraIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.scheduleAccent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = "Компьютерные сети · Задание",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+            ) {
+                Text(
+                    text = "Отчёт по лабораторной",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "сегодня",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.scheduleAccent,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
     // Двухколоночная сводка (как в Mini App): средний балл + посещаемость.
     ZifraCard {
         Row(
             modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -458,7 +523,7 @@ private fun GradesSection() {
                     )
                 }
             }
-            VerticalDivider(modifier = Modifier.height(64.dp), color = colors.divider)
+            VerticalDivider(modifier = Modifier.height(60.dp), color = colors.divider)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Посещаемость", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
                 Text(
@@ -476,6 +541,12 @@ private fun GradesSection() {
         }
     }
     demoGrades.forEach { grade ->
+        val numericAvg = grade.average.replace(',', '.').toDoubleOrNull() ?: 0.0
+        val gradeColor = when {
+            numericAvg >= 4.5 -> colors.success
+            numericAvg >= 3.5 -> colors.warning
+            else -> colors.error
+        }
         ZifraCard {
             BoxWithConstraints(
                 modifier = Modifier
@@ -490,9 +561,9 @@ private fun GradesSection() {
                             horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
                             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
                         ) {
-                            Text("Средний балл ${grade.average}", style = MaterialTheme.typography.labelLarge)
+                            Text("Средний балл ${grade.average}", style = MaterialTheme.typography.labelLarge, color = gradeColor)
                             grade.latest?.let {
-                                Text("Последняя: $it", style = MaterialTheme.typography.labelLarge, color = colors.success)
+                                Text("Последняя: $it", style = MaterialTheme.typography.labelLarge, color = gradeColor)
                             }
                         }
                     }
@@ -506,13 +577,13 @@ private fun GradesSection() {
                             Box(
                                 modifier = Modifier
                                     .clip(ZifraShapes.control)
-                                    .background(colors.success.copy(alpha = 0.14f))
+                                    .background(gradeColor.copy(alpha = 0.14f))
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 Text(
                                     text = grade.average,
                                     style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
-                                    color = colors.success,
+                                    color = gradeColor,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -710,9 +781,10 @@ private fun ChatSection(onOpenChat: (DemoChat) -> Unit) {
                     if (chat.unread > 0) {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
                                 .clip(CircleShape)
-                                .background(colors.scheduleAccent),
+                                .background(colors.scheduleAccent)
+                                .padding(horizontal = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

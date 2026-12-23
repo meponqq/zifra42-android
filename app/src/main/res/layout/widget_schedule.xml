@@ -38,7 +38,7 @@
             android:ellipsize="end"
             android:gravity="end"
             android:maxLines="1"
-            android:textColor="#38BDF8"
+            android:textColor="#F4F4F5"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -47,9 +47,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:contentDescription="Обновить виджет"
+            android:contentDescription="@string/widget_refresh_desc"
             android:paddingHorizontal="4dp"
-            android:text="↻"
+            android:text="@string/widget_refresh_symbol"
             android:textColor="#A1A1AA"
             android:textSize="15sp" />
     </LinearLayout>

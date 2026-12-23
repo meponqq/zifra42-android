@@ -318,17 +318,21 @@ fun ProfileScreen(
 ) {
     val colors = LocalZifraColors.current
     val systemDark = isSystemInDarkTheme()
-    val glowColor = colors.scheduleAccent.copy(alpha = 0.08f)
+    val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
+        colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
+    val topGlowEndPx = with(androidx.compose.ui.platform.LocalDensity.current) { 200.dp.toPx() }
+    val glowColor = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.08f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
             .drawWithCache {
-                val glowBrush = Brush.verticalGradient(
-                    colors = listOf(glowColor, Color.Transparent),
-                    endY = 260f,
-                )
-                onDrawBehind { drawRect(glowBrush) }
+                val glowBrush = if (glowColor.alpha > 0f) {
+                    Brush.verticalGradient(colors = listOf(glowColor, Color.Transparent), endY = topGlowEndPx)
+                } else {
+                    null
+                }
+                onDrawBehind { if (glowBrush != null) drawRect(glowBrush) }
             },
         contentAlignment = Alignment.TopCenter,
     ) {

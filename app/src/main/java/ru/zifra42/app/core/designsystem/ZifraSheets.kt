@@ -42,10 +42,13 @@ fun ZifraBottomSheet(
         scrimColor = Color.Black.copy(alpha = 0.56f),
         tonalElevation = 0.dp,
         dragHandle = {
-            Box(modifier = Modifier.size(ZifraSpacing.touchTarget), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 34.dp, height = 4.dp)
+                        .size(width = 36.dp, height = 4.dp)
                         .background(colors.surfacePressed, RoundedCornerShape(50)),
                 )
             }

@@ -5,10 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.zifra42.app.core.datastore.lessonNoteKey
+import ru.zifra42.app.core.designsystem.LocalZifraColors
+import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.model.CardDensity
 import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.LessonState
@@ -33,14 +36,16 @@ fun ScheduleTimeline(
     notesByKey: Map<String, String> = emptyMap(),
     onLessonClick: (Lesson) -> Unit = {},
 ) {
+    val colors = LocalZifraColors.current
     val nextKey = if (nowMinutes < 0) null else nextLessonKey(lessons, nowMinutes)
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (embedded) 0.dp else 2.dp)) {
         lessons.forEachIndexed { index, lesson ->
             val note = date?.let { notesByKey[lessonNoteKey(it, lesson.pairNumber, lesson.discipline)] }
+            val timeline = timelineFor(lesson, nowMinutes, nextKey)
             androidx.compose.runtime.key(lesson.key) {
                 ZifraLessonCard(
                     lesson = lesson,
-                    timeline = timelineFor(lesson, nowMinutes, nextKey),
+                    timeline = timeline,
                     density = density,
                     onClick = { onLessonClick(lesson) },
                     liveProgress = embedded,
@@ -59,6 +64,17 @@ fun ScheduleTimeline(
                         nowMinutes = nowMinutes,
                         breakEndMinutes = next.startMinutes,
                     )
+                } else if (embedded) {
+                    if (timeline.state == LessonState.CURRENT ||
+                        timelineFor(next, nowMinutes, nextKey).state == LessonState.CURRENT
+                    ) {
+                        Spacer(Modifier.height(6.dp))
+                    } else {
+                        HorizontalDivider(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = colors.divider,
+                        )
+                    }
                 }
             }
             if (!embedded && index < lessons.lastIndex) Spacer(Modifier.height(8.dp))

@@ -55,7 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -64,6 +64,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -231,23 +233,30 @@ fun AuthScreen(
         }
     }
 
+    val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
+        colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
+    val glowColor = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.16f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            colors.scheduleAccent.copy(alpha = 0.16f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.14f),
-                        radius = size.width * 0.72f,
-                    ),
-                    radius = size.width * 0.72f,
-                    center = Offset(size.width * 0.5f, size.height * 0.14f),
-                )
+            .drawWithCache {
+                val center = Offset(size.width * 0.5f, size.height * 0.14f)
+                val radius = size.width * 0.72f
+                val glowBrush = if (glowColor.alpha > 0f) {
+                    Brush.radialGradient(
+                        colors = listOf(glowColor, Color.Transparent),
+                        center = center,
+                        radius = radius,
+                    )
+                } else {
+                    null
+                }
+                onDrawBehind {
+                    if (glowBrush != null) {
+                        drawCircle(brush = glowBrush, radius = radius, center = center)
+                    }
+                }
             }
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding(),
@@ -255,8 +264,8 @@ fun AuthScreen(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
                 .widthIn(max = 480.dp)
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ZifraSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -446,8 +455,10 @@ fun AuthScreen(
                     showPassword = showPassword,
                     imeAction = ImeAction.Go,
                     onImeAction = {
-                        focusManager.clearFocus()
-                        onEiosLogin(username, password)
+                        if (!busy && username.isNotBlank() && password.isNotBlank()) {
+                            focusManager.clearFocus()
+                            onEiosLogin(username, password)
+                        }
                     },
                     trailing = {
                         ZifraIconButton(
@@ -599,7 +610,8 @@ private fun AuthFieldRow(
                 onValueChange = onValueChange,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { focused = it.isFocused },
+                    .onFocusChanged { focused = it.isFocused }
+                    .semantics { contentDescription = placeholder },
                 enabled = enabled,
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
@@ -612,7 +624,7 @@ private fun AuthFieldRow(
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
-                    keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Email,
+                    keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
                     imeAction = imeAction,
                 ),
                 keyboardActions = KeyboardActions(

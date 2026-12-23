@@ -161,9 +161,19 @@ fun resolveScreenAction(
                 if (showBells) PhoneScreenAction.ToggleBells else PhoneScreenAction.CycleDefault
             // In detail view, tapping the remind/bells row or bottom CTA button toggles the bells sheet.
             !showBells && (y in 534f..596f || y >= 654f) -> PhoneScreenAction.ToggleBells
-            // In bells view, tapping inside the 6-bell list focuses that pair.
-            showBells && y in 344f..724f -> {
-                val idx = ((y - 344f) / 62f).toInt().coerceIn(0, PhoneScreenCanvas.demoPairs.lastIndex)
+            // In bells view, map the exact 6-bell layout (50f step + 26f big break after pair 2) to demoPairs (pairs 2..5).
+            showBells && y in 342f..672f -> {
+                val bellPair = when {
+                    y < 392f -> 1
+                    y < 442f -> 2
+                    y < 468f -> 2
+                    y < 518f -> 3
+                    y < 568f -> 4
+                    y < 618f -> 5
+                    else -> 6
+                }
+                val idx = PhoneScreenCanvas.demoPairs.indexOfFirst { it.num == bellPair }
+                    .let { if (it >= 0) it else if (bellPair <= 2) 0 else PhoneScreenCanvas.demoPairs.lastIndex }
                 PhoneScreenAction.SelectPair(idx)
             }
             else -> PhoneScreenAction.CycleDefault

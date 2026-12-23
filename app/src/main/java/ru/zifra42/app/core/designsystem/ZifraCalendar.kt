@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
@@ -177,7 +177,7 @@ private fun CalendarCell(
 ) {
     val colors = LocalZifraColors.current
     if (date == null) {
-        Spacer(modifier = modifier.aspectRatio(1f))
+        Spacer(modifier = modifier.heightIn(min = 42.dp))
         return
     }
     val shape = ZifraShapes.control
@@ -187,7 +187,7 @@ private fun CalendarCell(
     Box(
         modifier = modifier
             .padding(1.5.dp)
-            .aspectRatio(1f)
+            .heightIn(min = 42.dp)
             .clip(shape)
             .background(background)
             .then(if (border != null) Modifier.border(border, shape) else Modifier)

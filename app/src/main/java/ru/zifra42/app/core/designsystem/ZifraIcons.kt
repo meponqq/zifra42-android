@@ -6,7 +6,6 @@ import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -54,7 +53,6 @@ object ZifraIcons {
     val Profile: ImageVector = Icons.Outlined.PersonOutline
     val Bell: ImageVector = Icons.Outlined.NotificationsNone
     val NotificationsActive: ImageVector = Icons.Outlined.NotificationsActive
-    val VolumeUp: ImageVector = Icons.AutoMirrored.Outlined.VolumeUp
     val Coffee: ImageVector = Icons.Outlined.LocalCafe
     val Snooze: ImageVector = Icons.Outlined.Snooze
     val Gallery: ImageVector = Icons.Outlined.Palette

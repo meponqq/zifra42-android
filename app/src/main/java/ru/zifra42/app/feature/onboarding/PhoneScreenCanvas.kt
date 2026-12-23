@@ -231,12 +231,12 @@ object PhoneScreenCanvas {
                 from.step == 0 && to.step == 1 -> {
                     drawFrame(canvas, res, from, eiosIndicatorPos = 0f, sheetProgress = 0f)
                     val p = makePen(canvas, res, to)
-                    drawPairSheet(p, to.focusedPairIndex, to.showBells, progress = t)
+                    drawPairSheet(p, to.focusedPairIndex, to.showBells, progress = t, countdownSeconds = to.countdownSeconds)
                 }
                 from.step == 1 && to.step == 0 -> {
                     drawFrame(canvas, res, to, eiosIndicatorPos = 0f, sheetProgress = 0f)
                     val p = makePen(canvas, res, from)
-                    drawPairSheet(p, from.focusedPairIndex, from.showBells, progress = 1f - t)
+                    drawPairSheet(p, from.focusedPairIndex, from.showBells, progress = 1f - t, countdownSeconds = from.countdownSeconds)
                 }
                 from.step == 2 && to.step == 2 -> {
                     val indicator = from.eiosTab + (to.eiosTab - from.eiosTab) * t
@@ -338,7 +338,7 @@ object PhoneScreenCanvas {
             1 -> {
                 drawDayScreen(p, state.settings, state.focusedPairIndex, highlightSubgroup = true, countdownSeconds = state.countdownSeconds)
                 p.dock(0)
-                drawPairSheet(p, state.focusedPairIndex, state.showBells, progress = sheetProgress)
+                drawPairSheet(p, state.focusedPairIndex, state.showBells, progress = sheetProgress, countdownSeconds = state.countdownSeconds)
             }
             2 -> {
                 drawEiosScreen(p, state.eiosTab, indicatorPos = eiosIndicatorPos)
@@ -475,9 +475,18 @@ object PhoneScreenCanvas {
         p.iconChevronDown(348f, 672f, 13f, p.dim)
     }
 
-    private fun drawPairSheet(p: Pen, focusedIndex: Int, showBells: Boolean, progress: Float) {
+    private fun drawPairSheet(
+        p: Pen,
+        focusedIndex: Int,
+        showBells: Boolean,
+        progress: Float,
+        countdownSeconds: Int,
+    ) {
         val activeIdx = focusedIndex.coerceIn(0, demoPairs.lastIndex)
         val selected = demoPairs[activeIdx]
+        val minsLeft = (countdownSeconds / 60).coerceAtLeast(1)
+        val frac = (1f - countdownSeconds / 4500f).coerceIn(0.06f, 0.96f)
+        val pct = (frac * 100f).toInt()
         val clamped = progress.coerceIn(0f, 1f)
 
         // Dim overlay scaled with slide progress, keeping the top bar, date, and full 6-day calendar strip legible.
@@ -493,37 +502,58 @@ object PhoneScreenCanvas {
         p.roundBox(176f, sheetTop + 13f, 41f, 4.5f, 3f, ColorUtils.setAlphaComponent(p.dim, 150))
 
         if (showBells) {
-            // Faithful BellsModal replica: header + live college clock + status pill + 6 bells + big break row.
-            p.label("Расписание звонков", 22f, sheetTop + 44f, 19f, p.white, 720, 270f)
-            p.label("Общая сетка · 6 пар по 75 мин", 22f, sheetTop + 68f, 11.5f, p.dim, 480, 240f)
-            p.right("10:15", 332f, sheetTop + 44f, 17f, p.white, 700, 66f)
-            p.right("в колледже", 332f, sheetTop + 64f, 9.5f, p.dim, 480, 74f)
+            // Borderless BellsModal replica matching Mini App: clean hairlines, zero heavy bordered boxes.
+            p.label("Расписание звонков", 22f, sheetTop + 42f, 18.5f, p.white, 720, 270f)
+            p.label("Общая сетка · 6 пар по 75 мин", 22f, sheetTop + 65f, 11f, p.dim, 480, 240f)
             p.iconClose(358f, sheetTop + 44f, 15f, p.dim)
 
-            p.roundBox(20f, sheetTop + 88f, 353f, 36f, 11f, ColorUtils.setAlphaComponent(p.accent, 28), ColorUtils.setAlphaComponent(p.accent, 110))
-            p.iconDot(36f, sheetTop + 106f, 3.8f, p.accent)
-            p.label("Идёт 2-я пара · осталось 12 мин", 48f, sheetTop + 106f, 12f, p.accent, 680, 310f)
+            // Borderless bell-now status row + single hairline divider below.
+            val endParts = selected.end.split(":")
+            val endTotal = (endParts.getOrNull(0)?.toIntOrNull() ?: 11) * 60 +
+                (endParts.getOrNull(1)?.toIntOrNull() ?: 10)
+            val clockTotal = (endTotal - minsLeft).coerceIn(0, 1439)
+            val clockLabel = "%02d:%02d".format(clockTotal / 60, clockTotal % 60)
+            p.label("Идёт ${selected.num}-я пара · осталось $minsLeft мин", 22f, sheetTop + 100f, 13f, p.white, 660, 250f)
+            p.right(clockLabel, 371f, sheetTop + 95f, 17f, p.white, 720, 74f)
+            p.right("в колледже", 371f, sheetTop + 112f, 9.5f, p.dim, 480, 84f)
+            p.roundBox(20f, sheetTop + 126f, 353f, 1f, 0f, p.border)
 
-            var rowY = sheetTop + 140f
+            // 6 airy borderless rows; only the current pair gets a subtle soft tint.
+            var rowY = sheetTop + 138f
             officialBells.forEach { (pair, start, end) ->
                 val isCurrent = pair == selected.num
-                p.roundBox(
-                    20f, rowY, 353f, 49f, 13f,
-                    if (isCurrent) ColorUtils.setAlphaComponent(p.accent, 34) else p.shade,
-                    if (isCurrent) ColorUtils.setAlphaComponent(p.accent, 150) else p.border,
-                )
-                p.label("$pair-я пара", 36f, rowY + (if (isCurrent) 18f else 24.5f), 14f, if (isCurrent) p.white else p.white, if (isCurrent) 720 else 580, 140f)
                 if (isCurrent) {
-                    p.label("Сейчас", 36f, rowY + 36f, 10.5f, p.accent, 680, 100f)
+                    p.roundBox(16f, rowY, 361f, 46f, 12f, ColorUtils.setAlphaComponent(p.accent, 26))
                 }
-                p.right("$start - $end", 357f, rowY + 24.5f, 14.5f, if (isCurrent) p.accent else p.dim, if (isCurrent) 700 else 580, 160f)
-                rowY += 57f
+                p.label(
+                    "$pair-я пара",
+                    30f,
+                    rowY + (if (isCurrent) 17f else 23f),
+                    14f,
+                    if (isCurrent) p.white else p.dim,
+                    if (isCurrent) 700 else 550,
+                    140f,
+                )
+                if (isCurrent) {
+                    p.iconDot(33f, rowY + 34f, 3f, p.accent)
+                    p.label("Сейчас", 41f, rowY + 34f, 10.5f, p.accent, 680, 100f)
+                }
+                p.right(
+                    "$start - $end",
+                    363f,
+                    rowY + 23f,
+                    14.5f,
+                    if (isCurrent) p.accent else p.white,
+                    if (isCurrent) 700 else 580,
+                    160f,
+                )
+                rowY += 50f
 
                 if (pair == 2) {
-                    p.roundBox(20f, rowY - 2f, 353f, 26f, 9f, ColorUtils.setAlphaComponent(p.accent, 16))
-                    p.label("Большая перемена · 40 мин", 34f, rowY + 11f, 10.5f, p.accent, 600, 210f)
-                    p.right("11:10 - 11:50", 357f, rowY + 11f, 10.5f, p.accent, 650, 120f)
-                    rowY += 32f
+                    p.iconDot(32f, rowY + 11f, 2.8f, p.accent)
+                    p.label("Большая перемена · 40 мин", 42f, rowY + 11f, 10.5f, p.accent, 600, 210f)
+                    p.right("11:10 - 11:50", 363f, rowY + 11f, 10.5f, p.accent, 650, 120f)
+                    rowY += 26f
                 }
             }
         } else {
@@ -543,9 +573,9 @@ object PhoneScreenCanvas {
 
             val liveY = afterTitleY + 22f
             p.roundBox(20f, liveY, 353f, 58f, 15f, ColorUtils.setAlphaComponent(p.accent, 26), ColorUtils.setAlphaComponent(p.accent, 110))
-            p.label("Идёт сейчас · осталось 12 мин", 34f, liveY + 20f, 12f, p.dim, 520, 240f)
-            p.right("83%", 357f, liveY + 20f, 12.5f, p.accent, 720, 60f)
-            p.meter(34f, liveY + 39f, 323f, 0.83f, p.accent, 5.5f)
+            p.label("Идёт сейчас · осталось $minsLeft мин", 34f, liveY + 20f, 12f, p.dim, 520, 240f)
+            p.right("$pct%", 357f, liveY + 20f, 12.5f, p.accent, 720, 60f)
+            p.meter(34f, liveY + 39f, 323f, frac, p.accent, 5.5f)
 
             val cardY = liveY + 74f
             val online = selected.room.equals("Онлайн", ignoreCase = true) || selected.room.equals("Дистант", ignoreCase = true)
@@ -609,13 +639,15 @@ object PhoneScreenCanvas {
             p.center(title, cx + 6f, 122f, 11f, col, if (i == tab) 700 else 560, 62f)
         }
 
-        // Action banner.
-        p.roundBox(14f, 160f, 365f, 88f, 15f, p.panel, p.border)
-        p.label("Что делать сегодня", 29f, 183f, 15.5f, p.white, 700, 280f)
-        p.iconChevronRight(349f, 183f, 14f, p.accent)
-        p.label("Компьютерные сети · Задание", 29f, 209f, 11.5f, p.dim, 520, 270f)
-        p.label("Отчёт по лабораторной", 29f, 230f, 14.5f, p.white, 675, 250f)
-        p.right("сегодня", 362f, 230f, 11f, p.accent, 650, 80f)
+        // Action banner only on Grades and Tasks tabs, matching appScreens.ts.
+        if (tab < 2) {
+            p.roundBox(14f, 160f, 365f, 88f, 15f, p.panel, p.border)
+            p.label("Что делать сегодня", 29f, 183f, 15.5f, p.white, 700, 280f)
+            p.iconChevronRight(349f, 183f, 14f, p.accent)
+            p.label("Компьютерные сети · Задание", 29f, 209f, 11.5f, p.dim, 520, 270f)
+            p.label("Отчёт по лабораторной", 29f, 230f, 14.5f, p.white, 675, 250f)
+            p.right("сегодня", 362f, 230f, 11f, p.accent, 650, 80f)
+        }
 
         when (tab) {
             1 -> {
@@ -634,39 +666,39 @@ object PhoneScreenCanvas {
                 }
             }
             2 -> {
-                p.label("КОМНАТЫ ДИСЦИПЛИН", 18f, 276f, 11f, p.dim, 600, 220f)
+                p.label("КОМНАТЫ ДИСЦИПЛИН", 18f, 178f, 11f, p.dim, 600, 220f)
                 val courses = listOf(
                     Triple("Основы проектирования БД", "14 материалов · 72%", 0.72f),
                     Triple("Разработка программных модулей", "9 материалов · 48%", 0.48f),
                     Triple("Высшая математика", "12 материалов · 35%", 0.35f),
                 )
                 courses.forEachIndexed { i, (t, meta, frac) ->
-                    val y = 294f + i * 90f
-                    p.roundBox(14f, y, 365f, 78f, 16f, p.panel, p.border)
-                    p.label(t, 29f, y + 24f, 14f, p.white, 660, 310f)
-                    p.label(meta, 29f, y + 45f, 11.5f, p.dim, 500, 280f)
-                    p.meter(29f, y + 61f, 332f, frac, p.accent, 5f)
+                    val y = 198f + i * 94f
+                    p.roundBox(14f, y, 365f, 80f, 16f, p.panel, p.border)
+                    p.label(t, 29f, y + 25f, 14f, p.white, 660, 310f)
+                    p.label(meta, 29f, y + 46f, 11.5f, p.dim, 500, 280f)
+                    p.meter(29f, y + 63f, 332f, frac, p.accent, 5f)
                 }
             }
             3 -> {
-                p.label("ПЕРЕПИСКИ", 18f, 276f, 11f, p.dim, 600, 180f)
-                p.right("3 диалога", 374f, 276f, 11f, p.dim, 500, 100f)
+                p.label("ПЕРЕПИСКИ", 18f, 178f, 11f, p.dim, 600, 180f)
+                p.right("3 диалога", 374f, 178f, 11f, p.dim, 500, 100f)
                 val chats = listOf(
                     arrayOf("ИС", "ИС-251 · группа", "Староста: Методичку прикрепил", "10:42", "2"),
                     arrayOf("ВМ", "Куратор · Волкова М.С.", "Вы: Спасибо, посмотрю вечером", "Вчера", "0"),
                     arrayOf("КП", "Команда проекта", "Лебедев: Схема БД в курсе", "Вчера", "1"),
                 )
                 chats.forEachIndexed { i, row ->
-                    val y = 294f + i * 86f
-                    p.roundBox(14f, y, 365f, 74f, 16f, p.panel, p.border)
-                    p.roundBox(28f, y + 17f, 40f, 40f, 20f, ColorUtils.setAlphaComponent(p.accent, 34), ColorUtils.setAlphaComponent(p.accent, 110))
-                    p.center(row[0], 48f, y + 37f, 13f, p.accent, 700, 34f)
-                    p.label(row[1], 80f, y + 27f, 13.5f, p.white, 680, 210f)
-                    p.label(row[2], 80f, y + 48f, 11.5f, p.dim, 480, 224f)
-                    p.right(row[3], 362f, y + 27f, 10.5f, p.dim, 500, 64f)
+                    val y = 198f + i * 90f
+                    p.roundBox(14f, y, 365f, 76f, 16f, p.panel, p.border)
+                    p.roundBox(28f, y + 18f, 40f, 40f, 20f, ColorUtils.setAlphaComponent(p.accent, 34), ColorUtils.setAlphaComponent(p.accent, 110))
+                    p.center(row[0], 48f, y + 38f, 13f, p.accent, 700, 34f)
+                    p.label(row[1], 80f, y + 28f, 13.5f, p.white, 680, 210f)
+                    p.label(row[2], 80f, y + 49f, 11.5f, p.dim, 480, 224f)
+                    p.right(row[3], 362f, y + 28f, 10.5f, p.dim, 500, 64f)
                     if (row[4] != "0") {
-                        p.roundBox(341f, y + 39f, 21f, 21f, 10.5f, p.accent)
-                        p.center(row[4], 351.5f, y + 49.5f, 11f, p.ink, 700, 20f)
+                        p.roundBox(341f, y + 40f, 21f, 21f, 10.5f, p.accent)
+                        p.center(row[4], 351.5f, y + 50.5f, 11f, p.ink, 700, 20f)
                     }
                 }
             }

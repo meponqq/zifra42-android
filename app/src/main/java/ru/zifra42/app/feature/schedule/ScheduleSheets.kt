@@ -1,11 +1,5 @@
 package ru.zifra42.app.feature.schedule
 
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,37 +30,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
 import ru.zifra42.app.core.designsystem.ZifraButton
@@ -86,9 +68,6 @@ import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.formatClock
 import java.time.LocalDate
-import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.sin
 
 @Composable
 private fun SheetTitle(
@@ -134,6 +113,43 @@ fun CalendarSheet(
             Spacer(Modifier.height(ZifraSpacing.lg))
             ZifraCalendar(selectedDate = selectedDate, onDateSelected = onDateSelected)
             Spacer(Modifier.height(ZifraSpacing.md))
+            val today = CollegeTime.now().toLocalDate()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+            ) {
+                Surface(
+                    onClick = { onDateSelected(today) },
+                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                    shape = ZifraShapes.control,
+                    color = if (selectedDate == today) colors.scheduleAccent.copy(alpha = 0.14f) else colors.surfaceElevated,
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(
+                            "Сегодня",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selectedDate == today) colors.scheduleAccent else colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                Surface(
+                    onClick = { onDateSelected(today.plusDays(1)) },
+                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                    shape = ZifraShapes.control,
+                    color = if (selectedDate == today.plusDays(1)) colors.scheduleAccent.copy(alpha = 0.14f) else colors.surfaceElevated,
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(
+                            "Завтра",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selectedDate == today.plusDays(1)) colors.scheduleAccent else colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(ZifraSpacing.sm))
             Text(
                 text = "Нажмите на число, чтобы открыть расписание.",
                 style = MaterialTheme.typography.bodySmall,
@@ -497,7 +513,7 @@ private data class BellAgendaRow(
     val subjects: List<Lesson>,
 )
 
-/** Шторка расписания звонков 1:1 с BellsModal.svelte: мои пары/сетка, живые часы и звук звонка. */
+/** Шторка расписания звонков в чистом безрамочном стиле Mini App: мои пары или все 6 звонков. */
 @Composable
 fun BellsSheet(
     nowMinutes: Int,
@@ -510,17 +526,7 @@ fun BellsSheet(
     val colors = LocalZifraColors.current
     val haptics = rememberZifraHaptics()
     val officialBells = CollegeBells.official
-    val scope = rememberCoroutineScope()
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var playing by remember { mutableStateOf(false) }
-    var chimeJob by remember { mutableStateOf<Job?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            chimeJob?.cancel()
-            chimeJob = null
-        }
-    }
 
     val agenda = remember(lessons, isToday) {
         if (!isToday) {
@@ -746,7 +752,7 @@ fun BellsSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = if (isBig) 4.dp else 1.dp),
+                            .padding(horizontal = 6.dp, vertical = if (isBig) 5.dp else 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -824,70 +830,6 @@ fun BellsSheet(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            // Sleek bell-tool button matching BellsModal.svelte with top specular sheen & 4-bar wave.
-            Surface(
-                onClick = {
-                    if (playing) return@Surface
-                    haptics.click()
-                    playing = true
-                    chimeJob = scope.launch {
-                        try {
-                            playCollegeChime()
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Throwable) {
-                            // Ignore audio failure on headless/muted devices.
-                        } finally {
-                            playing = false
-                        }
-                    }
-                },
-                enabled = !playing,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Послушать звонок" },
-                shape = RoundedCornerShape(14.dp),
-                color = colors.surfaceElevated,
-                border = BorderStroke(1.dp, colors.border),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawBehind {
-                            drawRect(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.White.copy(alpha = 0.07f), Color.Transparent),
-                                ),
-                            )
-                        }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-                ) {
-                    if (playing) {
-                        BellWaveBars(color = colors.scheduleAccent)
-                        Text(
-                            text = "Звучит...",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                            color = colors.scheduleAccent,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = ZifraIcons.VolumeUp,
-                            contentDescription = null,
-                            tint = colors.scheduleAccent,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Text(
-                            text = "Звук звонка",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                            color = colors.scheduleAccent,
-                        )
-                    }
-                }
-            }
             Spacer(Modifier.height(ZifraSpacing.xs))
         }
     }
@@ -903,91 +845,4 @@ private fun bellSubjectMeta(item: Lesson, selectedSubgroup: Int): String {
     }
     val sub = if (selectedSubgroup == 0 && item.subgroup > 0) "${item.subgroup}-я подгр." else ""
     return listOf(item.discipline, place, sub).filter(String::isNotBlank).joinToString(" · ")
-}
-
-@Composable
-private fun BellWaveBars(color: Color) {
-    val noteStarts = remember { listOf(0L, 220L, 440L, 700L) }
-    val baseHeights = remember { listOf(8.dp, 14.dp, 14.dp, 8.dp) }
-    val scales = remember { List(4) { Animatable(0.42f) } }
-    LaunchedEffect(Unit) {
-        noteStarts.forEachIndexed { index, startMs ->
-            launch {
-                delay(startMs)
-                scales[index].animateTo(1f, tween(90, easing = FastOutSlowInEasing))
-                scales[index].animateTo(0.42f, tween(260, easing = FastOutSlowInEasing))
-            }
-        }
-    }
-    Row(
-        modifier = Modifier.size(17.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-    ) {
-        scales.forEachIndexed { i, anim ->
-            Box(
-                modifier = Modifier
-                    .width(2.dp)
-                    .height(baseHeights[i])
-                    .graphicsLayer { scaleY = anim.value }
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(color),
-            )
-        }
-    }
-}
-
-/** Synthesizes the 4-note college chime (C5-E5-G5-C6) cleanly via AudioTrack with guaranteed release. */
-private suspend fun playCollegeChime() = withContext(Dispatchers.Default) {
-    val sampleRate = 22_050
-    val durationSec = 1.45
-    val totalSamples = (sampleRate * durationSec).toInt()
-    val pcm = ShortArray(totalSamples)
-    val notes = arrayOf(
-        doubleArrayOf(523.25, 0.00, 0.30),
-        doubleArrayOf(659.25, 0.22, 0.30),
-        doubleArrayOf(783.99, 0.44, 0.35),
-        doubleArrayOf(1046.50, 0.70, 0.65),
-    )
-    for (n in notes) {
-        val freq = n[0]
-        val start = (n[1] * sampleRate).toInt()
-        val len = (n[2] * sampleRate).toInt()
-        val attack = (0.01 * sampleRate).toInt().coerceAtLeast(1)
-        for (i in 0 until len) {
-            val idx = start + i
-            if (idx >= totalSamples) break
-            val t = i.toDouble() / sampleRate
-            val env = if (i < attack) i.toDouble() / attack else exp(-4.8 * (t - 0.01) / n[2])
-            val sample = (sin(2.0 * PI * freq * t) * 0.28 * env * Short.MAX_VALUE).toInt()
-            val mixed = pcm[idx].toInt() + sample
-            pcm[idx] = mixed.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-        }
-    }
-    val byteCount = pcm.size * 2
-    val track = AudioTrack.Builder()
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build(),
-        )
-        .setAudioFormat(
-            AudioFormat.Builder()
-                .setSampleRate(sampleRate)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .build(),
-        )
-        .setBufferSizeInBytes(byteCount)
-        .setTransferMode(AudioTrack.MODE_STATIC)
-        .build()
-    try {
-        track.write(pcm, 0, pcm.size)
-        track.play()
-        delay(1450L)
-    } finally {
-        runCatching { track.stop() }
-        runCatching { track.release() }
-    }
 }

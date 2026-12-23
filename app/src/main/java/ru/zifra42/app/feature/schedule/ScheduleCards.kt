@@ -29,6 +29,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -103,29 +105,21 @@ fun ZifraLessonCard(
     val isPast = timeline.state == LessonState.PAST
     val isCancelled = timeline.state == LessonState.CANCELLED
     val container = when {
-        isCurrent -> lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.11f else 0.14f)
-        isNext && embedded -> lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.06f else 0.085f)
-        embedded -> colors.surface
+        isCurrent -> lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.09f else 0.10f)
+        embedded -> Color.Transparent
         isNext -> colors.surfaceElevated
-        isCancelled -> colors.surface
         else -> colors.surface
     }
-    val borderBrush = remember(isCurrent, isNext, isCancelled, embedded, colors.scheduleAccent, colors.error) {
+    val borderBrush = remember(isCurrent, isCancelled, embedded, colors.scheduleAccent, colors.error) {
         when {
             isCurrent -> Brush.verticalGradient(
                 colors = listOf(
-                    colors.scheduleAccent.copy(alpha = 0.72f),
-                    colors.scheduleAccent.copy(alpha = 0.34f),
+                    colors.scheduleAccent.copy(alpha = 0.24f),
+                    colors.scheduleAccent.copy(alpha = 0.10f),
                 ),
             )
-            isNext && embedded -> Brush.verticalGradient(
-                colors = listOf(
-                    colors.scheduleAccent.copy(alpha = 0.42f),
-                    colors.scheduleAccent.copy(alpha = 0.18f),
-                ),
-            )
-            isCancelled -> Brush.verticalGradient(
-                colors = listOf(colors.error.copy(alpha = 0.42f), colors.error.copy(alpha = 0.22f)),
+            isCancelled && !embedded -> Brush.verticalGradient(
+                colors = listOf(colors.error.copy(alpha = 0.36f), colors.error.copy(alpha = 0.18f)),
             )
             else -> null
         }
@@ -139,12 +133,13 @@ fun ZifraLessonCard(
     val pressed by interactionSource.collectIsPressedAsState()
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     val largeText = LocalDensity.current.fontScale >= 1.4f
-    val timeWidth = 72.dp
+    val timeWidth = 60.dp
     val pressScale by animateFloatAsState(
         targetValue = if (pressed && animationsEnabled) 0.985f else 1f,
         animationSpec = tween(durationMillis = 100),
         label = "lessonPress",
     )
+    val cardAccentBar = colors.scheduleAccent
 
     Surface(
         onClick = onClick,
@@ -165,9 +160,29 @@ fun ZifraLessonCard(
             else -> BorderStroke(1.dp, border)
         },
         tonalElevation = 0.dp,
-        shadowElevation = if (isCurrent && !colors.isLight) 4.dp else androidx.compose.ui.unit.Dp.Hairline,
+        shadowElevation = androidx.compose.ui.unit.Dp.Hairline,
     ) {
-        Column {
+        Column(
+            modifier = if (isCurrent) {
+                Modifier.drawWithCache {
+                    val barW = 3.dp.toPx()
+                    val barInset = 1.dp.toPx()
+                    val vPad = (if (embedded) 14.dp else 20.dp).toPx()
+                    val barR = CornerRadius(barW / 2f, barW / 2f)
+                    onDrawBehind {
+                        val barH = (size.height - vPad * 2f).coerceAtLeast(12f)
+                        drawRoundRect(
+                            color = cardAccentBar,
+                            topLeft = Offset(barInset, vPad),
+                            size = Size(barW, barH),
+                            cornerRadius = barR,
+                        )
+                    }
+                }
+            } else {
+                Modifier
+            },
+        ) {
             val dimmed = isPast || isCancelled
             if (largeText) {
                 // При системном шрифте 1.6x+ колонка времени сверху: иначе
@@ -220,15 +235,15 @@ fun ZifraLessonCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(ZifraShapes.tiny)
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     when {
                                         isCurrent -> colors.scheduleAccent
-                                        isNext -> colors.scheduleAccent.copy(alpha = 0.15f)
-                                        else -> Color.Transparent
+                                        isNext -> colors.scheduleAccent.copy(alpha = 0.14f)
+                                        else -> colors.surfaceSelected
                                     },
                                 )
-                                .padding(horizontal = if (isCurrent || isNext) 6.dp else 0.dp, vertical = if (isCurrent || isNext) 2.dp else 0.dp),
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 "${lesson.pairNumber} пара",
@@ -276,18 +291,18 @@ fun ZifraLessonCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${(timeline.progress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.scheduleAccent,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 3,
-                        )
-                        Spacer(Modifier.width(ZifraSpacing.sm))
-                        Text(
                             text = "осталось ${durationLabel(timeline.minutesLeft)}",
                             modifier = Modifier.weight(1f),
                             style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
                             color = colors.textSecondary,
+                            maxLines = 3,
+                        )
+                        Spacer(Modifier.width(ZifraSpacing.sm))
+                        Text(
+                            text = "${(timeline.progress * 100).toInt()}%",
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                            color = colors.scheduleAccent,
+                            fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.End,
                             maxLines = 3,
                         )
@@ -591,7 +606,7 @@ private fun currentProgress(start: Int, end: Int): Float {
     return ((minutes - start) / (end - start).coerceAtLeast(1)).coerceIn(0f, 1f)
 }
 
-/** Аккуратная строка перемены с обратным отсчётом, если она идёт сейчас. */
+/** Аккуратная капсула перемены с точкой и временем для длинных/активных перемен. */
 @Composable
 fun ZifraBreakRow(
     gapMinutes: Int,
@@ -601,27 +616,53 @@ fun ZifraBreakRow(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZifraColors.current
+    val isBig = gapMinutes >= 30
     val active = nowMinutes in 0 until breakEndMinutes && breakEndMinutes - nowMinutes > 0 &&
         nowMinutes >= breakEndMinutes - gapMinutes
+    val breakStart = (breakEndMinutes - gapMinutes).coerceAtLeast(0)
     val label = if (active) {
         val remaining = (breakEndMinutes - nowMinutes).coerceAtLeast(0)
         "До $nextPair пары · ${durationLabel(remaining)}"
     } else {
-        val title = if (gapMinutes >= 30) "Большая перемена" else "Перемена"
+        val title = if (isBig) "Большая перемена" else "Перемена"
         "$title · ${durationLabel(gapMinutes)}"
     }
+    val timeRange = if (isBig && breakEndMinutes > breakStart) {
+        "${formatClock(breakStart)} - ${formatClock(breakEndMinutes)}"
+    } else {
+        ""
+    }
+    val highlight = active || isBig
     Row(
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
     ) {
         HorizontalDivider(modifier = Modifier.weight(1f), color = colors.divider)
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = ZifraSpacing.sm, vertical = ZifraSpacing.xs),
-            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-            color = if (active) colors.scheduleAccent else colors.textSecondary,
-            maxLines = 2,
-        )
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (highlight) colors.scheduleAccent.copy(alpha = 0.11f) else colors.surfaceElevated)
+                .padding(horizontal = 11.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (highlight) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(colors.scheduleAccent),
+                )
+            }
+            Text(
+                text = if (timeRange.isNotEmpty()) "$label  $timeRange" else label,
+                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                color = if (highlight) colors.scheduleAccent else colors.textSecondary,
+                fontWeight = if (highlight) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 2,
+            )
+        }
         HorizontalDivider(modifier = Modifier.weight(1f), color = colors.divider)
     }
 }

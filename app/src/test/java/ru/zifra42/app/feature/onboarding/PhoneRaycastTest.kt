@@ -86,7 +86,13 @@ class PhoneRaycastTest {
         assertEquals(PhoneScreenAction.ToggleBells, resolveScreenAction(1, closeX, closeV, 0, true))
         val ctaV = 684f / PhoneScreenCanvas.LOGICAL_H
         assertEquals(PhoneScreenAction.ToggleBells, resolveScreenAction(1, 0.5f, ctaV, 0, false))
-        val bellRowV = 360f / PhoneScreenCanvas.LOGICAL_H
-        assertEquals(PhoneScreenAction.SelectPair(0), resolveScreenAction(1, 0.5f, bellRowV, 0, true))
+        val pair2V = 415f / PhoneScreenCanvas.LOGICAL_H
+        assertEquals(PhoneScreenAction.SelectPair(0), resolveScreenAction(1, 0.5f, pair2V, 0, true))
+        val pair3V = 492f / PhoneScreenCanvas.LOGICAL_H
+        assertEquals(PhoneScreenAction.SelectPair(1), resolveScreenAction(1, 0.5f, pair3V, 0, true))
+        val pair4V = 542f / PhoneScreenCanvas.LOGICAL_H
+        assertEquals(PhoneScreenAction.SelectPair(2), resolveScreenAction(1, 0.5f, pair4V, 0, true))
+        val pair5V = 592f / PhoneScreenCanvas.LOGICAL_H
+        assertEquals(PhoneScreenAction.SelectPair(3), resolveScreenAction(1, 0.5f, pair5V, 0, true))
     }
 }

@@ -414,7 +414,11 @@ fun OnboardingScreen(
             Text(
                 text = when (step) {
                     0 -> "Крути, тапай 3D-экран или 2× тап для обзора 360°"
-                    1 -> "Нажми «Посмотреть звонки»: экран обновится сразу"
+                    1 -> if (showBells) {
+                        "Нажми «Скрыть звонки», чтобы вернуться к парам"
+                    } else {
+                        "Нажми «Посмотреть звонки»: экран обновится сразу"
+                    }
                     2 -> "Переключай разделы прямо на 3D-телефоне или ниже"
                     else -> "Шрифт, плотность и размер текста доступны в профиле"
                 },
@@ -722,7 +726,6 @@ private fun OnboardingGroupDeck(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OnboardingEiosDeck(
     activeTab: Int,
@@ -807,7 +810,7 @@ private fun OnboardingAppearanceDeck(
                             Icon(
                                 imageVector = ZifraIcons.Check,
                                 contentDescription = null,
-                                tint = Color(0xFF0A0A0D),
+                                tint = preview.onAccent,
                                 modifier = Modifier.size(16.dp),
                             )
                         }

@@ -67,9 +67,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import android.util.LruCache
+import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
@@ -77,13 +81,14 @@ import ru.zifra42.app.core.designsystem.ZifraEmptyState
 import ru.zifra42.app.core.designsystem.ZifraIconButton
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraSpacing
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import kotlin.math.roundToInt
 
-private const val MAX_PDF_PAGES = 60
 private const val MAX_IMAGE_DIMENSION = 4096
+private const val PDF_CACHE_MAX_PAGES = 5
 
 sealed interface MaterialSource {
     val displayName: String
@@ -102,12 +107,55 @@ sealed interface MaterialSource {
     ) : MaterialSource
 }
 
-private enum class MaterialKind { PDF, IMAGE }
+private class PdfDocumentSession(
+    private val descriptor: ParcelFileDescriptor,
+    private val renderer: PdfRenderer,
+) : Closeable {
+    private val mutex = Mutex()
+    private val cache = LruCache<Int, ImageBitmap>(PDF_CACHE_MAX_PAGES)
+    @Volatile private var closed = false
+    val pageCount: Int get() = renderer.pageCount
 
-private data class LoadedMaterial(
-    val kind: MaterialKind,
-    val pages: List<ImageBitmap>,
-)
+    suspend fun renderPage(index: Int): ImageBitmap = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (closed) throw IOException("PDF session closed")
+            val clamped = index.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
+            cache.get(clamped)?.let { return@withLock it }
+            renderer.openPage(clamped).use { page ->
+                val width = 1400
+                val height = (width * page.height.toFloat() / page.width).roundToInt().coerceAtLeast(1)
+                val bitmap = createBitmap(width, height)
+                bitmap.eraseColor(AndroidColor.WHITE)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                val image = bitmap.asImageBitmap()
+                cache.put(clamped, image)
+                image
+            }
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        cache.evictAll()
+        runCatching { renderer.close() }
+        runCatching { descriptor.close() }
+    }
+}
+
+private sealed interface LoadedMaterial : Closeable {
+    val pageCount: Int
+
+    class Pdf(val session: PdfDocumentSession) : LoadedMaterial {
+        override val pageCount: Int get() = session.pageCount
+        override fun close() = session.close()
+    }
+
+    class SingleImage(val image: ImageBitmap) : LoadedMaterial {
+        override val pageCount: Int get() = 1
+        override fun close() = Unit
+    }
+}
 
 private sealed interface MaterialViewerState {
     data object Loading : MaterialViewerState
@@ -158,6 +206,11 @@ fun MaterialViewerScreen(
         }
     }
 
+    DisposableEffect(state) {
+        val ready = state as? MaterialViewerState.Ready
+        onDispose { ready?.material?.close() }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -194,7 +247,9 @@ fun MaterialViewerScreen(
             ZifraIconButton(
                 icon = ZifraIcons.Link,
                 contentDescription = "Открыть в другом приложении",
-                onClick = { openMaterialExternally(context, source) },
+                onClick = {
+                    scope.launch { openMaterialExternally(context, source) }
+                },
                 tint = colors.textSecondary,
             )
             ZifraIconButton(
@@ -217,7 +272,9 @@ fun MaterialViewerScreen(
             ZifraIconButton(
                 icon = ZifraIcons.Share,
                 contentDescription = "Поделиться материалом",
-                onClick = { shareMaterial(context, source) },
+                onClick = {
+                    scope.launch { shareMaterial(context, source) }
+                },
                 tint = colors.textSecondary,
             )
         }
@@ -241,24 +298,58 @@ fun MaterialViewerScreen(
                 )
             }
             is MaterialViewerState.Ready -> {
-                val pages = current.material.pages
+                val material = current.material
+                val totalPages = material.pageCount
                 var pageIndex by remember(source) { mutableIntStateOf(0) }
-                if (pages.isEmpty()) {
+                var renderedPage by remember(material, pageIndex) {
+                    mutableStateOf((material as? LoadedMaterial.SingleImage)?.image)
+                }
+                var pageError by remember(material, pageIndex) { mutableStateOf<String?>(null) }
+
+                if (material is LoadedMaterial.Pdf && totalPages > 0) {
+                    LaunchedEffect(material, pageIndex) {
+                        pageError = null
+                        try {
+                            renderedPage = material.session.renderPage(pageIndex)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Throwable) {
+                            pageError = "Не удалось отобразить страницу ${pageIndex + 1}."
+                        }
+                    }
+                }
+
+                val currentBitmap = renderedPage
+                if (totalPages <= 0) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("В документе нет страниц", color = colors.textSecondary)
                     }
+                } else if (pageError != null) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(pageError.orEmpty(), color = colors.error)
+                    }
+                } else if (currentBitmap == null) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = colors.accent)
+                    }
                 } else {
                     key(pageIndex) {
                         ZoomablePage(
-                            page = pages[pageIndex.coerceIn(0, pages.lastIndex)],
+                            page = currentBitmap,
                             modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
                         )
                     }
                 }
-                if (pages.size > 1) {
+                if (totalPages > 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = ZifraSpacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
@@ -272,7 +363,7 @@ fun MaterialViewerScreen(
                             tint = colors.textSecondary,
                         )
                         Text(
-                            text = "${pageIndex + 1} / ${pages.size}",
+                            text = "${pageIndex + 1} / $totalPages",
                             modifier = Modifier.padding(horizontal = ZifraSpacing.lg),
                             style = MaterialTheme.typography.labelLarge,
                             color = colors.textSecondary,
@@ -280,8 +371,8 @@ fun MaterialViewerScreen(
                         ZifraIconButton(
                             icon = ZifraIcons.ChevronRight,
                             contentDescription = "Следующая страница",
-                            onClick = { pageIndex = (pageIndex + 1).coerceAtMost(pages.lastIndex) },
-                            enabled = pageIndex < pages.lastIndex,
+                            onClick = { pageIndex = (pageIndex + 1).coerceAtMost(totalPages - 1) },
+                            enabled = pageIndex < totalPages - 1,
                             tint = colors.textSecondary,
                         )
                     }
@@ -394,17 +485,15 @@ private suspend fun loadMaterial(context: Context, source: MaterialSource): Load
         val name = source.displayName.lowercase()
         val mime = source.mimeType?.lowercase().orEmpty()
         when {
-            mime.contains("pdf") || name.endsWith(".pdf") -> LoadedMaterial(
-                kind = MaterialKind.PDF,
-                pages = loadPdfPages(context, source),
+            mime.contains("pdf") || name.endsWith(".pdf") -> LoadedMaterial.Pdf(
+                session = openPdfSession(context, source),
             )
             mime.startsWith("image/") ||
                 name.endsWith(".png") ||
                 name.endsWith(".jpg") ||
                 name.endsWith(".jpeg") ||
-                name.endsWith(".webp") -> LoadedMaterial(
-                kind = MaterialKind.IMAGE,
-                pages = listOf(loadImagePage(context, source)),
+                name.endsWith(".webp") -> LoadedMaterial.SingleImage(
+                image = loadImagePage(context, source),
             )
             else -> throw IOException("Unsupported material type")
         }
@@ -428,7 +517,7 @@ private fun openMaterialInput(context: Context, source: MaterialSource): InputSt
         ?: throw IOException("Content resolver returned no stream")
 }
 
-private fun loadPdfPages(context: Context, source: MaterialSource): List<ImageBitmap> {
+private fun openPdfSession(context: Context, source: MaterialSource): PdfDocumentSession {
     val descriptor: ParcelFileDescriptor = when (source) {
         is MaterialSource.Asset ->
             ParcelFileDescriptor.open(materialAssetFile(context, source), ParcelFileDescriptor.MODE_READ_ONLY)
@@ -436,24 +525,12 @@ private fun loadPdfPages(context: Context, source: MaterialSource): List<ImageBi
             context.contentResolver.openFileDescriptor(source.uri, "r")
                 ?: throw IOException("Content resolver returned no descriptor")
     }
-    val renderer = PdfRenderer(descriptor)
     return try {
-        val count = minOf(renderer.pageCount, MAX_PDF_PAGES)
-        val pages = ArrayList<ImageBitmap>(count)
-        for (index in 0 until count) {
-            renderer.openPage(index).use { page ->
-                val width = 1400
-                val height = (width * page.height.toFloat() / page.width).roundToInt().coerceAtLeast(1)
-                val bitmap = createBitmap(width, height)
-                bitmap.eraseColor(AndroidColor.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                pages += bitmap.asImageBitmap()
-            }
-        }
-        pages
-    } finally {
-        renderer.close()
-        descriptor.close()
+        val renderer = PdfRenderer(descriptor)
+        PdfDocumentSession(descriptor, renderer)
+    } catch (error: Throwable) {
+        runCatching { descriptor.close() }
+        throw error
     }
 }
 
@@ -490,14 +567,16 @@ private fun resolveMaterialUriAndMime(context: Context, source: MaterialSource):
     return uri to mime
 }
 
-private fun openMaterialExternally(context: Context, source: MaterialSource) {
+private suspend fun openMaterialExternally(context: Context, source: MaterialSource) {
     try {
-        val (uri, mime) = resolveMaterialUriAndMime(context, source)
+        val (uri, mime) = withContext(Dispatchers.IO) { resolveMaterialUriAndMime(context.applicationContext, source) }
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(viewIntent, "Открыть в приложении"))
+    } catch (error: CancellationException) {
+        throw error
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, "Нет приложения для этого типа файла", Toast.LENGTH_SHORT).show()
     } catch (_: IllegalArgumentException) {
@@ -505,9 +584,9 @@ private fun openMaterialExternally(context: Context, source: MaterialSource) {
     }
 }
 
-private fun shareMaterial(context: Context, source: MaterialSource) {
+private suspend fun shareMaterial(context: Context, source: MaterialSource) {
     try {
-        val (uri, mime) = resolveMaterialUriAndMime(context, source)
+        val (uri, mime) = withContext(Dispatchers.IO) { resolveMaterialUriAndMime(context.applicationContext, source) }
         val send = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -515,6 +594,8 @@ private fun shareMaterial(context: Context, source: MaterialSource) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(send, "Поделиться материалом"))
+    } catch (error: CancellationException) {
+        throw error
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, "Не найдено приложение для отправки", Toast.LENGTH_SHORT).show()
     } catch (_: IllegalArgumentException) {

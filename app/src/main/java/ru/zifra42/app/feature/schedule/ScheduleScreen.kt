@@ -450,19 +450,22 @@ fun ScheduleScreenContent(
     val latestCallbacks by rememberUpdatedState(callbacks)
     val latestAnimationsEnabled by rememberUpdatedState(animationsEnabled)
     val latestHaptics by rememberUpdatedState(haptics)
+    val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
+        colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
     val topGlowEndPx = with(LocalDensity.current) { 220.dp.toPx() }
-    val accentGlow = colors.scheduleAccent.copy(alpha = 0.12f)
+    val accentGlow = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.11f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
             .drawWithCache {
-                val glowBrush = Brush.verticalGradient(
-                    listOf(accentGlow, Color.Transparent),
-                    endY = topGlowEndPx,
-                )
-                onDrawBehind { drawRect(glowBrush) }
+                val glowBrush = if (accentGlow.alpha > 0f) {
+                    Brush.verticalGradient(listOf(accentGlow, Color.Transparent), endY = topGlowEndPx)
+                } else {
+                    null
+                }
+                onDrawBehind { if (glowBrush != null) drawRect(glowBrush) }
             }
             .pointerInput(Unit) {
                 val threshold = 64.dp.toPx()
@@ -795,31 +798,23 @@ fun WeekCalendar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZifraColors.current
-    val week = CollegeTime.calendarWeek(selectedDate)
+    val fullWeek = CollegeTime.calendarWeek(selectedDate)
     val today = CollegeTime.now().toLocalDate()
-    val scroll = rememberScrollState()
-    val selectedIndex = week.indexOf(selectedDate)
-    val animationsEnabled = LocalZifraAnimationsEnabled.current
-    LaunchedEffect(CollegeTime.weekStart(selectedDate), selectedDate, animationsEnabled) {
-        withFrameNanos { }
-        val target = if (selectedIndex >= 4) scroll.maxValue else 0
-        if (animationsEnabled) scroll.animateScrollTo(target) else scroll.scrollTo(target)
-    }
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val cellWidth = (maxWidth / 7).coerceAtLeast(ZifraSpacing.touchTarget)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
-        ) {
-            week.forEach { date ->
-                WeekDayCell(
-                    date = date,
-                    selected = date == selectedDate,
-                    isToday = date == today,
-                    colors = colors,
-                    onClick = { if (date != selectedDate) onDateSelected(date) },
-                    modifier = Modifier.width(cellWidth),
-                )
-            }
+    val startIdx = if (fullWeek.indexOf(selectedDate) == 6) 1 else 0
+    val days = fullWeek.subList(startIdx, (startIdx + 6).coerceAtMost(fullWeek.size))
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        days.forEach { date ->
+            WeekDayCell(
+                date = date,
+                selected = date == selectedDate,
+                isToday = date == today,
+                colors = colors,
+                onClick = { if (date != selectedDate) onDateSelected(date) },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -833,14 +828,14 @@ private fun WeekDayCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val background = if (selected) colors.scheduleAccent.copy(alpha = 0.13f) else Color.Transparent
+    val background = if (selected) colors.scheduleAccent.copy(alpha = 0.12f) else Color.Transparent
     Column(
         modifier = modifier
-            .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+            .heightIn(min = 54.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(background)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(top = 5.dp),
+            .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -860,7 +855,8 @@ private fun WeekDayCell(
         )
         Box(
             modifier = Modifier
-                .fillMaxWidth(if (selected) 1f else 0.28f).height(3.dp)
+                .fillMaxWidth(if (selected) 0.54f else 0.24f)
+                .height(3.dp)
                 .clip(CircleShape)
                 .background(
                     when {

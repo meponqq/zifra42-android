@@ -212,15 +212,6 @@ fun ZifraBottomNavigation(
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     val largeText = LocalDensity.current.fontScale >= 1.6f
     val selectedIndex = items.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
-    val dockBorderBrush = remember(colors.isLight, colors.border) {
-        Brush.verticalGradient(
-            colors = if (colors.isLight) {
-                listOf(Color.Black.copy(alpha = 0.08f), colors.border)
-            } else {
-                listOf(Color.White.copy(alpha = 0.16f), colors.border.copy(alpha = 0.65f))
-            },
-        )
-    }
     val scrimBrush = remember(colors.background) {
         Brush.verticalGradient(
             colors = listOf(
@@ -230,14 +221,7 @@ fun ZifraBottomNavigation(
             ),
         )
     }
-    val indicatorBrush = remember(colors.surface, colors.scheduleAccent, colors.isLight) {
-        Brush.verticalGradient(
-            colors = listOf(
-                lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.17f else 0.28f),
-                lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.12f else 0.16f),
-            ),
-        )
-    }
+    val indicatorFill = colors.scheduleAccent.copy(alpha = if (colors.isLight) 0.14f else 0.18f)
 
     Box(
         modifier = modifier
@@ -256,8 +240,8 @@ fun ZifraBottomNavigation(
             shape = ZifraShapes.dock,
             color = colors.surface.copy(alpha = 0.94f),
             contentColor = colors.textPrimary,
-            border = BorderStroke(1.dp, dockBorderBrush),
-            shadowElevation = if (colors.isLight) 8.dp else 10.dp,
+            border = BorderStroke(1.dp, colors.border),
+            shadowElevation = if (colors.isLight) 3.dp else 2.dp,
             tonalElevation = 0.dp,
         ) {
             BoxWithConstraints(
@@ -277,12 +261,7 @@ fun ZifraBottomNavigation(
                         .width(itemWidth)
                         .height(ZifraSpacing.floatingDockHeight)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(indicatorBrush)
-                        .border(
-                            width = 1.dp,
-                            color = colors.scheduleAccent.copy(alpha = if (colors.isLight) 0.22f else 0.28f),
-                            shape = RoundedCornerShape(18.dp),
-                        ),
+                        .background(indicatorFill),
                 )
                 Row(
                     modifier = Modifier
@@ -652,7 +631,7 @@ internal fun ZifraChoiceGrid(
     }
 }
 
-/** Двух- или многопозиционный переключатель с мягким переходом выделения. */
+/** Двух- или многопозиционный переключатель со скользящей капсулой. */
 @Composable
 fun <T> ZifraSegmentedControl(
     options: List<T>,
@@ -663,48 +642,118 @@ fun <T> ZifraSegmentedControl(
 ) {
     val colors = LocalZifraColors.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
-    ZifraChoiceGrid(
-        maxColumns = options.size,
-        gap = ZifraSpacing.xxs,
+    val largeText = LocalDensity.current.fontScale >= 1.45f
+    if (options.isEmpty()) return
+    if (largeText && options.size > 2) {
+        ZifraChoiceGrid(
+            maxColumns = options.size,
+            gap = ZifraSpacing.xxs,
+            modifier = modifier
+                .clip(ZifraShapes.small)
+                .background(colors.surfaceElevated)
+                .border(1.dp, colors.divider, ZifraShapes.small)
+                .padding(3.dp)
+                .selectableGroup(),
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val foreground by animateColorAsState(
+                    targetValue = if (isSelected) colors.textPrimary else colors.textSecondary,
+                    animationSpec = if (animationsEnabled) ZifraMotion.quick() else snap(),
+                    label = "segment-foreground",
+                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .clip(ZifraShapes.control)
+                        .background(if (isSelected) (if (colors.isLight) colors.surface else colors.surfaceSelected) else Color.Transparent)
+                        .selectable(
+                            selected = isSelected,
+                            onClick = { if (!isSelected) onSelect(option) },
+                            role = Role.Tab,
+                        )
+                        .padding(horizontal = ZifraSpacing.sm, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label(option),
+                        color = foreground,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        return
+    }
+    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+    val thumbColor = if (colors.isLight) colors.surface else colors.surfaceSelected
+    val slidePos by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
+        label = "segment-thumb",
+    )
+    BoxWithConstraints(
         modifier = modifier
             .clip(ZifraShapes.small)
-            .background(colors.surface)
-            .border(1.dp, colors.border, ZifraShapes.small)
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.divider, ZifraShapes.small)
             .padding(3.dp)
             .selectableGroup(),
     ) {
-        options.forEach { option ->
-            val isSelected = option == selected
-            val background = animateColorAsState(
-                targetValue = if (isSelected) colors.surfaceSelected else Color.Transparent,
-                animationSpec = if (animationsEnabled) ZifraMotion.quick() else snap(),
-                label = "segment-background",
-            )
-            val foreground by animateColorAsState(
-                targetValue = if (isSelected) colors.textPrimary else colors.textSecondary,
-                animationSpec = if (animationsEnabled) ZifraMotion.quick() else snap(),
-                label = "segment-foreground",
-            )
+        val segmentWidth = maxWidth / options.size
+        Box(
+            modifier = Modifier
+                .width(segmentWidth)
+                .heightIn(min = 38.dp)
+                .matchParentSize()
+                .graphicsLayer {
+                    val slotPx = size.width / options.size
+                    translationX = slidePos * slotPx
+                },
+        ) {
             Box(
                 modifier = Modifier
-                    .heightIn(min = ZifraSpacing.touchTarget)
+                    .fillMaxHeight()
+                    .width(segmentWidth)
                     .clip(ZifraShapes.control)
-                    .drawBehind { drawRect(background.value) }
-                    .selectable(
-                        selected = isSelected,
-                        onClick = { if (!isSelected) onSelect(option) },
-                        role = Role.Tab,
-                    )
-                    .padding(horizontal = ZifraSpacing.sm, vertical = ZifraSpacing.xs),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label(option),
-                    color = foreground,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
+                    .background(thumbColor),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val foreground by animateColorAsState(
+                    targetValue = if (isSelected) colors.textPrimary else colors.textSecondary,
+                    animationSpec = if (animationsEnabled) ZifraMotion.quick() else snap(),
+                    label = "segment-foreground",
                 )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                        .clip(ZifraShapes.control)
+                        .selectable(
+                            selected = isSelected,
+                            onClick = { if (!isSelected) onSelect(option) },
+                            role = Role.Tab,
+                        )
+                        .padding(horizontal = ZifraSpacing.sm, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label(option),
+                        color = foreground,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -818,22 +867,12 @@ fun ZifraCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalZifraColors.current
-    val useSpecular = !colors.isLight && borderColor == colors.border
-    val borderBrush = remember(useSpecular, borderColor) {
-        if (useSpecular) {
-            Brush.verticalGradient(
-                colors = listOf(Color.White.copy(alpha = 0.13f), borderColor.copy(alpha = 0.8f)),
-            )
-        } else {
-            null
-        }
-    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = color,
         contentColor = colors.textPrimary,
-        border = if (borderBrush != null) BorderStroke(1.dp, borderBrush) else BorderStroke(1.dp, borderColor),
+        border = BorderStroke(1.dp, borderColor),
         tonalElevation = 0.dp,
         shadowElevation = ZifraElevation.none,
         content = { Column(modifier = Modifier.fillMaxWidth(), content = content) },
