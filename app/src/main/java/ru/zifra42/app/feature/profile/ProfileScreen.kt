@@ -246,7 +246,7 @@ fun ProfileRoute(
         onBiometricLockChange = { enabled ->
             if (enabled) {
                 if (!BiometricGate.isDeviceAuthAvailable(context)) {
-                    Toast.makeText(context, "Настройте отпечаток, лицо или PIN в настройках Android", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Настройте биометрию (отпечаток или лицо) в настройках Android", Toast.LENGTH_SHORT).show()
                 } else {
                     BiometricGate.requestDeviceAuth(
                         context = context,
@@ -638,7 +638,7 @@ fun ProfileScreen(
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                             ToggleRow(
                                 title = "Блокировка биометрией",
-                                subtitle = "Запрашивать отпечаток, лицо или PIN при входе в приложение",
+                                subtitle = "Запрашивать биометрию (Android Keystore) при входе в приложение",
                                 checked = settings.biometricLockEnabled,
                                 onCheckedChange = onBiometricLockChange,
                             )

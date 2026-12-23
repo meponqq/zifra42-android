@@ -452,7 +452,7 @@ private fun BiometricLockOverlay(
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "Подтвердите личность по отпечатку, лицу или системному PIN.",
+                text = "Подтвердите личность по отпечатку или лицу (Android Keystore).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textSecondary,
                 textAlign = TextAlign.Center,
