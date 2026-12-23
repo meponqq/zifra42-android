@@ -2,24 +2,23 @@
 
 Дата: 23.12.2026. AVD `ZifraAndroidQA` (`emulator-5582`, Android 35,
 `1080x2400 @420dpi`, SwiftShader), debug APK
-`e25f86605aca02578f1aeee642304a5396e244bd9d858cc33f3c4abfdd606622`.
+`ccdd1a2acbd6fd985fa54ed622d3f26d26069b7a35e4fdacf57da5c67fa2bdd7`.
 
-## Актуальная матрица скриншотов (P1-P5 + Round 2)
+## Актуальная матрица скриншотов (v0.1.0: P1-P5 + Motion/3D + Telemetry)
 
-**OBSERVED.** Все снимки проверены визуально (`task-1382`/`task-1387`/
-`task-1396`/`task-1428`); `logcat AndroidRuntime:E Filament:E` пуст
-(`ERR_LOG_LINES=0`, `BG_LOG_LINES=0`).
+**OBSERVED.** Все снимки проверены визуально (`task-1629`/`task-1646`);
+`logcat AndroidRuntime:E Filament:E` пуст (`ERR_LOG_LINES=0`, `BG_LOG_LINES=0`).
 
 | Экран | Что проверено | Снимок |
 |---|---|---|
-| 3D-онбординг 1/4 | Строгий монохром `#F4F4F5` на фоне `#0D0E11`, глубокий чёрный экран в Filament `cockpit.glb`, без голубого оттенка | [onboarding-intro.png](screenshots/onboarding-intro.png) |
+| 3D-онбординг 1/4 | Строгий монохром `#F4F4F5` на `#0D0E11`, нейтральный титановый свет в Filament `cockpit.glb`, без голубого отлива | [onboarding-intro.png](screenshots/onboarding-intro.png) |
 | 3D-онбординг 2/4 | Воздушная borderless шторка звонков, расчётные часы `10:58` (`11:10 - 12 мин`), динамическая подсказка под кнопкой | [onboarding-group.png](screenshots/onboarding-group.png) |
 | 3D-онбординг 3/4 | 1:1 с `appScreens.ts`: `refresh`/`exit`, «Что делать сегодня», единая карточка GPA/посещаемости (`4.62` / `72%`), цветные оценки | [onboarding-eios.png](screenshots/onboarding-eios.png) |
 | 3D-онбординг 4/4 | Палитра `Сапфир`: все 6 свотчей различимы, иконки режимов темы и мини-карточки палитр 1:1 | [onboarding-appearance.png](screenshots/onboarding-appearance.png) |
-| Главная (Graphite) | 6-дневная полоса `DayStrip`, скользящий `День`/`Неделя`, плоские вложенные карточки, отступ `6.dp` между параллельными подгруппами, акцент-полоса `isCurrent` вписана внутрь скруглений | [home-dark.png](screenshots/home-dark.png) |
-| Шторка звонков | 1:1 с `BellsModal.svelte`: borderless `bell-now` (`14:02 Сейчас в колледже`), воздух у перемены перед `4-й парой`, `Coffee` на большой перемене, `Все 6 звонков колледжа`, без кнопки звука звонка | [bells-sheet.png](screenshots/bells-sheet.png) |
-| ЭИОС (demo) | Карточка «Что делать сегодня», выровненная по верху сводка GPA/посещаемости, цветовая кодировка `4,67` / `4,50` / `4,25` | [eios-dark.png](screenshots/eios-dark.png) |
-| Профиль | Чистый монохромный верх без цветового glow, аккаунт, группа/подгруппа, живой мини-предпросмотр Graphite, карточки палитр | [profile-dark.png](screenshots/profile-dark.png) |
+| Главная (Graphite) | 6-дневная полоса `DayStrip` со скользящей пилюлей, `День`/`Неделя`, отступ `6.dp` между активными подгруппами, вписанная акцент-полоса `isCurrent`, dock-пилюля с 1dp rim | [home-dark.png](screenshots/home-dark.png) |
+| Шторка звонков | 1:1 с `BellsModal.svelte`: верхний 1dp rim, borderless `bell-now` (`14:22 Сейчас в колледже`), `LiveBreathingDot`, воздух у перемены, `Coffee`, `Все 6 звонков колледжа` | [bells-sheet.png](screenshots/bells-sheet.png) |
+| ЭИОС (demo) | Карточка «Что делать сегодня», 1:1 трекинг сегмента с пейджером, выровненная по верху сводка GPA/посещаемости, цветовая кодировка `4,67` / `4,50` / `4,25` | [eios-dark.png](screenshots/eios-dark.png) |
+| Профиль | Чистый монохромный верх, живой 3D-tilt предпросмотр с монохромным specular sheen, карточки палитр, телеметрия и `TelemetryDiagnosticsSheet` | [profile-dark.png](screenshots/profile-dark.png) |
 
 ## Дополнительные актуальные снимки
 

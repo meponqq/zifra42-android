@@ -41,8 +41,10 @@
 - **Энергоэффективность:** `ZifraMotionPolicy` (`HIGH`/`BALANCED`/`LOW_POWER`),
   `repeatOnLifecycle` для таймеров и тикеров, `pause()`/`resume()` для
   Filament, `ON_RESUME`/`ON_PAUSE` для датчика наклона.
-- **Автообновление:** переключатель каналов `Релиз` / `Бета` в профиле,
-  потоковая проверка SHA-256 и установка через `FileProvider`.
+- **Автообновление и диагностика:** переключатель каналов `Релиз` / `Бета`
+  в профиле, потоковая проверка SHA-256 и установка через `FileProvider`;
+  прозрачная анонимная телеметрия устройства (`TelemetryDiagnosticsSheet`) с
+  отключением, копированием JSON и очисткой буфера.
 
 ## Сборка и тесты
 
@@ -53,7 +55,7 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 .\gradlew.bat --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-Проверено на `emulator-5582`: **64/64 JVM-теста** (`15` suites), **12/12
+Проверено на `emulator-5582`: **71/71 JVM-тест** (`17` suites), **12/12
 instrumented-тестов**, `lintDebug`: `0 errors, 3 warnings, 0 hints`.
 
 ## Как выглядит

@@ -41,7 +41,39 @@
      `selected.end - minsLeft`.
    - `OnboardingScreen.kt`: нижняя подсказка на шаге 2/4 меняется в
      зависимости от `showBells`.
-3. **Автоматические двухканальные релизы (Beta + Stable):**
+3. **Аудит багов (12 фиксов), flagship motion/3D (7 апгрейдов), телеметрия и OSS-безопасность:**
+   - **Безопасность, гонки и утечки:** `PdfDocumentSession` (`ReentrantLock` +
+     eager `pageCount`), `sanitizeMaterialFileName` / `sanitizeUpdateFileName`
+     + HTTPS GitHub host allowlist + `Mutex` в `AppUpdater` (`Dispatchers.Main`),
+     `refreshSession()` и персистентный Telegram `state` в `AuthRepository`,
+     `MainActivity.onCreate` guard `savedInstanceState == null`, переиспользование
+     `ZifraApplication.container` в виджете (без утечки `RoomDatabase`),
+     раздельные `dayLoadJob`/`weekLoadJob` + подписка на `authRepository.session`,
+     `date.atStartOfDay(zone).plusMinutes(...)` в `LessonReminders`/`ScheduleIcs`,
+     `ExistingWorkPolicy.KEEP` и `enqueueUniqueWork` для snooze, минутный тикер
+     `OngoingLessonNotifier`, ожидание DataStore в `ZifraApp` (без вспышки 3D),
+     `AuthRoute` overlay без сброса `backStack`, фикс утечки Filament `Engine`
+     в `doFrame()`/`init` и 50 Гц датчика наклона через `Animatable`.
+   - **Анимации и 3D-взаимодействие:** `Modifier.zifraPressScale`,
+     compositor-only док-пилюля (squash-and-stretch + 1dp rim), 1:1 трекинг
+     `ZifraSegmentedControl` в ЭИОС, направленные spring-переходы `NavDisplay` /
+     `DAY` / `WeekCalendar`, lifecycle-safe `LiveBreathingDot` и `ZifraSkeleton`,
+     `BellsSheet` `animateContentSize` + animated chevron, верхний 1dp rim у
+     `ZifraBottomSheet`, 3D-наклон + монохромный specular sheen на
+     `LiveAppearancePreview`, `0ms` одиночный тап и прерываемый 360°-спин в
+     Filament, нейтральный титановый свет `0xFFE6E6E9` для Graphite,
+     `AnimatedContent` фильтров ЭИОС и compositor-прогресс-бары.
+   - **Телеметрия и диагностика:** `core/telemetry/AppTelemetry.kt`
+     (случайный UUID `installId`, ring-buffer `50` событий, фильтр секретов/PII,
+     отправка не чаще раза за сессию на `api/app-telemetry` без ретраев),
+     переключатель и `TelemetryDiagnosticsSheet` в профиле.
+   - **GitHub OSS & Security:** `.github/workflows/codeql.yml`,
+     `CODEOWNERS`, YAML Issue Forms, `CODE_OF_CONDUCT.md`, обновлённые
+     `CONTRIBUTING.md`/`SECURITY.md`/PR-шаблон, `setup-java@v5`; включены
+     Private Vulnerability Reporting, Dependabot alerts & security updates,
+     Discussions, `delete_branch_on_merge`, защита `main` (`Build`, 1 approval,
+     `code_owner`, linear).
+4. **Автоматические двухканальные релизы (Beta + Stable):**
    - `app/build.gradle.kts`: дефолт `0.1.0-beta.1` + поддержка
      `-PoverrideVersionName` и `-PoverrideVersionCode`.
    - `.github/workflows/release.yml`: авто-Beta pre-release на `push` в
@@ -65,26 +97,25 @@
 
 ## Результаты проверок (23.12.2026)
 
-- **OBSERVED (`task-1423`):** `assembleDebug :app:testDebugUnitTest
-  :app:lintDebug :app:connectedDebugAndroidTest` -> `BUILD SUCCESSFUL in 1m 51s`.
-  - JVM unit-тесты: **64/64 PASS** (`15` suites, `0` fail, `0` err).
+- **OBSERVED (`task-1646`):** `assembleDebug :app:testDebugUnitTest
+  :app:lintDebug :app:connectedDebugAndroidTest` -> `BUILD SUCCESSFUL in 1m 57s`.
+  - JVM unit-тесты: **71/71 PASS** (`17` suites, `0` fail, `0` err; добавлены
+    `TelemetryRepositoryTest` и `SecuritySanitizersTest`).
   - Instrumented (`emulator-5582`): **12/12 PASS** (2
     `AppStressInstrumentedTest`, 2 `RoomScheduleCacheTest`, 3
     `OnboardingScreenUiTest`, 5 `ScheduleScreenUiTest`).
   - Lint: **`0 errors, 3 warnings, 0 hints`** (только внешние уведомления о
     новых версиях Gradle `9.9.4` и Kotlin `2.5.0`).
-  - APK (debug, universal): **`52 266 114` байт**, SHA-256
-    **`e25f86605aca02578f1aeee642304a5396e244bd9d858cc33f3c4abfdd606622`**.
-- **OBSERVED (`task-1428`):** визуальный QA Round 2 + live телеметрия на
-  `emulator-5582`:
-  - `COLD` start `3964ms`, `HOT` relaunch `104ms`.
+  - APK (debug, universal): **`52 229 950` байт**, SHA-256
+    **`ccdd1a2acbd6fd985fa54ed622d3f26d26069b7a35e4fdacf57da5c67fa2bdd7`**.
+- **OBSERVED (`task-1629` / `task-1646`):** визуальный QA + live телеметрия
+  на `emulator-5582`:
+  - `COLD` start `3104ms..3363ms`, `HOT` relaunch `89ms`.
   - `BG_LOG_LINES=0` (5 с в фоне), `ERR_LOG_LINES=0`.
-  - `Activities: 1`, `AppContexts: 5`, `TOTAL PSS: 142123 KB`,
-    `Native Heap: 17585 KB`.
-  - `gfxinfo`: `514` frames, `109` janky (`21.21%`), `50p 32ms`, `90p 57ms`,
-    `95p 109ms`, `99p 300ms` (SwiftShader).
-  - Пересняты и визуально проверены все 8 скриншотов + временная проверка
-    светлой темы Graphite.
+  - `Activities: 1`, `AppContexts: 5`, `TOTAL PSS: 147109 KB`,
+    `Native Heap: 20157 KB`.
+  - Пересняты и визуально проверены все 8 скриншотов +
+    `TelemetryDiagnosticsSheet`.
 
 ## Непроверенное и блокеры
 

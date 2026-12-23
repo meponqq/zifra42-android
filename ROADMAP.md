@@ -41,10 +41,17 @@
 - [x] Двухканальные авторелизы GitHub (Beta на `push` в `main` + Stable по
   тегу `v*` / `workflow_dispatch`), переключатель `Релиз` / `Бета` в
   профиле, `AppUpdater` с обязательной проверкой SHA-256.
-- [x] P1-P5 и Round 2 полировка + тесты: 64/64 JVM (`15` suites), 12/12
-  instrumented, lint `0 errors, 3 warnings, 0 hints` (только уведомления о
-  новых версиях Gradle/Kotlin), live AVD проверка (`BG_LOG_LINES=0`,
-  `ERR_LOG_LINES=0`, `Activities: 1`, `HOT 104ms`, `gfxinfo` jank `21.21%`).
+- [x] P1-P5 + аудит багов (12 фиксов утечек/гонок/безопасности) + 7
+  motion/3D апгрейдов + приватная телеметрия (`core/telemetry/` +
+  `TelemetryDiagnosticsSheet`): 71/71 JVM (`17` suites), 12/12 instrumented,
+  lint `0 errors, 3 warnings, 0 hints` (только уведомления о новых версиях
+  Gradle/Kotlin), live AVD проверка (`BG_LOG_LINES=0`, `ERR_LOG_LINES=0`,
+  `Activities: 1`, `COLD 3104ms..3363ms`, `HOT 89ms`).
+- [x] Open-source & Security настройка GitHub (`meponqq/zifra42-android`):
+  `codeql.yml`, `CODEOWNERS`, YAML Issue Forms, `CODE_OF_CONDUCT.md`,
+  обновлённые `CONTRIBUTING.md`, `SECURITY.md`, PR-шаблон, `setup-java@v5`,
+  Private Vulnerability Reporting, Dependabot alerts & security updates,
+  Discussions, защита `main` (`Build`, 1 approval, `code_owner`, linear).
 - [x] Очистка репозитория: удалены 17 старых прогонов CI, устаревшие
   скриншоты и историческая археология в документации.
 

@@ -55,9 +55,14 @@
   (авто-Beta `v0.1.0-beta.<run_number>` на `push` в `main` + Stable по
   чистому тегу `v*` или `workflow_dispatch`), переключатель `Релиз` / `Бета`
   в профиле и `AppUpdater` с обязательной потоковой проверкой SHA-256.
-- **Тесты и качество:** **64/64 JVM-теста** (`15` suites), **12/12
+- **Тесты и качество:** **71/71 JVM-тест** (`17` suites), **12/12
   instrumented-тестов** на `emulator-5582`, lint `0 errors, 3 warnings,
   0 hints` (только уведомления о новых версиях Gradle/Kotlin).
+- **Телеметрия и Open-Source безопасность:** `core/telemetry/AppTelemetry.kt`
+  (анонимный UUID `installId`, ring-buffer 50 событий, фильтр секретов/PII,
+  `TelemetryDiagnosticsSheet`), `codeql.yml`, `CODEOWNERS`, YAML Issue Forms,
+  `CODE_OF_CONDUCT.md`, Private Vulnerability Reporting, Dependabot alerts &
+  security updates, Discussions и защита `main`.
 
 ## Обязательные правила
 
@@ -94,16 +99,15 @@ PNG с AVD снимать в `/sdcard` и забирать через `adb pull`
 
 ## Проверено 23.12.2026
 
-- APK (debug, universal): `52 266 114` байт, SHA-256
-  `e25f86605aca02578f1aeee642304a5396e244bd9d858cc33f3c4abfdd606622`.
-- `testDebugUnitTest`: `64/64 PASS` (`15` suites).
+- APK (debug, universal): `52 229 950` байт, SHA-256
+  `ccdd1a2acbd6fd985fa54ed622d3f26d26069b7a35e4fdacf57da5c67fa2bdd7`.
+- `testDebugUnitTest`: `71/71 PASS` (`17` suites).
 - `connectedDebugAndroidTest` (`emulator-5582`): `12/12 PASS` (2
   `AppStressInstrumentedTest`, 2 `RoomScheduleCacheTest`, 3
   `OnboardingScreenUiTest`, 5 `ScheduleScreenUiTest`).
 - `lintDebug`: `0 errors, 3 warnings, 0 hints`.
-- Live AVD телеметрия: `COLD 3964ms`, `HOT 104ms`, `BG_LOG_LINES=0`,
-  `ERR_LOG_LINES=0`, `Activities: 1`, `TOTAL PSS: 142123 KB`, `gfxinfo` jank
-  `21.21%` (SwiftShader).
+- Live AVD телеметрия: `COLD 3104ms..3363ms`, `HOT 89ms`, `BG_LOG_LINES=0`,
+  `ERR_LOG_LINES=0`, `Activities: 1`, `TOTAL PSS: 147109 KB`.
 - Свежие скриншоты: `onboarding-intro.png`, `onboarding-group.png`,
   `onboarding-eios.png`, `onboarding-appearance.png`, `home-dark.png`,
   `bells-sheet.png`, `eios-dark.png`, `profile-dark.png`.

@@ -29,10 +29,12 @@
   (ленивый `PdfRenderer` + `LruCache(5)`, `detectTransformGestures`,
   `ACTION_VIEW`), Home Screen AppWidget в чистом Graphite, 4 app shortcuts,
   `profileinstaller:1.4.1`, `-PreleaseAbiSplits=true`.
-- **Авторелизы и обновления:** `.github/workflows/release.yml` (автоматическая
-  Beta на `push` в `main` + Stable по чистому тегу `v*` / `workflow_dispatch`),
-  переключатель каналов `Релиз` / `Бета` в профиле и `AppUpdater` с
-  обязательной проверкой SHA-256.
+- **Авторелизы, телеметрия и безопасность:** `.github/workflows/release.yml`
+  (авто-Beta на `push` в `main` + Stable по чистому тегу `v*` /
+  `workflow_dispatch`), `codeql.yml`, `CODEOWNERS`, Issue Forms,
+  `CODE_OF_CONDUCT.md`, Private Vulnerability Reporting, Dependabot alerts &
+  security updates, Discussions, защита `main`; `AppUpdater` (SHA-256 + host
+  allowlist); `core/telemetry/AppTelemetry.kt` + `TelemetryDiagnosticsSheet`.
 
 ## Главный блокер
 

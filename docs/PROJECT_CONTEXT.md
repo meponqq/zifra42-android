@@ -48,7 +48,8 @@ android_app/app/src/main/java/ru/zifra42/app/
     network/            ZifraApi (Retrofit)
     notifications/      каналы, WorkManager, OngoingLessonNotifier, ScheduleChangeDetector
     security/           AuthRepository, SecureSessionStore (Keystore AES-GCM)
-    update/             AppUpdater (GitHub Releases + SHA-256)
+    telemetry/          AppTelemetry (UUID installId, ring-buffer 50, PII filter)
+    update/             AppUpdater (GitHub Releases + SHA-256 + host allowlist)
   feature/
     auth/               экран входа Telegram / ЭИОС
     eios/               demo-журнал (Оценки / Задания / Курсы / Чат)

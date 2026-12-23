@@ -19,7 +19,8 @@
 | Уведомления (напоминания 5/10/15/30 мин, каналы) | `notificationPreferences` | WorkManager, 4 канала, «Отложить на 5 мин», `OngoingLessonNotifier` | TESTED |
 | Просмотр PDF/изображений, download, Share, `ACTION_VIEW` | `documentViewer.svelte.ts` | `MaterialViewer` (ленивый `PdfDocumentSession` + `LruCache(5)`, `detectTransformGestures`) | IMPLEMENTED |
 | Виджет главного экрана и app shortcuts | нет прямого аналога | `ZifraScheduleWidgetProvider`, `shortcuts.xml` | IMPLEMENTED |
-| Автообновления Beta/Stable + SHA-256 | нет прямого аналога | `AppUpdater`, `UpdateBottomSheet`, `release.yml` | TESTED (unit) |
+| Автообновления Beta/Stable + SHA-256 | нет прямого аналога | `AppUpdater` (host allowlist, `Mutex`), `UpdateBottomSheet`, `release.yml` | TESTED (unit) |
+| Приватная телеметрия и диагностика | нет прямого аналога | `core/telemetry/AppTelemetry.kt`, `TelemetryDiagnosticsSheet` | TESTED (unit + AVD) |
 | Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository`, `SecureSessionStore` | BLOCKED (сервер) |
 | ЭИОС: оценки, «Что делать сегодня», задания, курсы, чат | `JournalView`, `CoursesView`, `ChatView` | `EiosScreen` (цветной GPA, «Что делать сегодня», синтетика) | DEMO / BLOCKED |
 | Поиск, избранное, биометрия, 2-панельный планшет | - | - | TODO |
