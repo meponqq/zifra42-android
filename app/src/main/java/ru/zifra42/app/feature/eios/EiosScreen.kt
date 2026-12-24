@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -94,6 +95,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -1364,66 +1366,86 @@ private fun CoursesSection(onOpenMaterial: (String) -> Unit) {
 
 @Composable
 private fun ChatSection(onOpenChat: (DemoChat) -> Unit) {
-    demoChats.forEach { chat ->
-        val colors = LocalZifraColors.current
-        val interaction = remember { MutableInteractionSource() }
-        Surface(
-            onClick = { onOpenChat(chat) },
-            interactionSource = interaction,
-            modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.982f),
-            shape = ZifraShapes.card,
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.border),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
-            ) {
-                Box(
+    val colors = LocalZifraColors.current
+    if (demoChats.isEmpty()) return
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = ZifraShapes.card,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            demoChats.forEachIndexed { index, chat ->
+                val interaction = remember { MutableInteractionSource() }
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
-                        .border(1.dp, colors.scheduleAccent.copy(alpha = 0.35f), CircleShape),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .clickable(interactionSource = interaction, indication = null) { onOpenChat(chat) }
+                        .zifraPressScale(interaction, pressedScale = 0.99f)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        chat.initials,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.scheduleAccent,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(chat.title, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
-                    Text(
-                        chat.preview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(chat.time, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                    if (chat.unread > 0) {
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-                                .clip(CircleShape)
-                                .background(colors.scheduleAccent)
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center,
+                    ContactAvatar(initials = chat.initials, seed = chat.title, size = 46.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                chat.unread.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onAccent,
-                                fontWeight = FontWeight.Bold,
+                                text = chat.title,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = chat.time,
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 11.sp),
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(start = 8.dp),
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = chat.preview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (chat.unread > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.scheduleAccent)
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        chat.unread.toString(),
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 11.sp),
+                                        color = colors.onAccent,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
                     }
+                }
+                if (index < demoChats.lastIndex) {
+                    HorizontalDivider(
+                        color = colors.divider,
+                        modifier = Modifier.padding(start = 72.dp),
+                    )
                 }
             }
         }
@@ -2776,24 +2798,25 @@ private fun RealChatSection(
         }
         Surface(
             onClick = { showPeers = !showPeers },
-            shape = ZifraShapes.control,
-            color = if (showPeers) colors.surfaceSelected else colors.scheduleAccent.copy(alpha = 0.14f),
+            shape = ZifraShapes.full,
+            color = if (showPeers) colors.surfaceSelected else colors.surfaceElevated,
+            border = BorderStroke(1.dp, colors.border),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(
-                    imageVector = ZifraIcons.Chat,
+                    imageVector = if (showPeers) ZifraIcons.Close else ZifraIcons.Chat,
                     contentDescription = null,
-                    tint = colors.scheduleAccent,
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = if (showPeers) "Скрыть" else "Новый чат",
+                    text = if (showPeers) "Скрыть" else "Написать",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.scheduleAccent,
+                    color = colors.textPrimary,
                 )
             }
         }
@@ -2830,27 +2853,36 @@ private fun RealChatSection(
         enter = if (peersAnim) fadeIn() + expandVertically() else EnterTransition.None,
         exit = if (peersAnim) fadeOut() + shrinkVertically() else ExitTransition.None,
     ) {
-        ZifraCard {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-            ) {
-                Text(
-                    text = "Написать преподавателю или студенту",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = colors.textPrimary,
-                )
-                CompactSearchBox(
-                    value = peerQuery,
-                    onValueChange = { peerQuery = it },
-                    placeholder = "Имя преподавателя или группа",
-                )
-                ScrollableChipRow(
-                    options = PeerRoleFilter.entries,
-                    selected = peerRoleFilter,
-                    label = { it.label },
-                    onSelect = { peerRoleFilter = it },
-                )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = ZifraShapes.card,
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    Text(
+                        text = "Новый диалог",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                    )
+                    CompactSearchBox(
+                        value = peerQuery,
+                        onValueChange = { peerQuery = it },
+                        placeholder = "Имя преподавателя или группа",
+                    )
+                    ScrollableChipRow(
+                        options = PeerRoleFilter.entries,
+                        selected = peerRoleFilter,
+                        label = { it.label },
+                        onSelect = { peerRoleFilter = it },
+                    )
+                }
                 val visiblePeers = remember(peers, peerRoleFilter) {
                     when (peerRoleFilter) {
                         PeerRoleFilter.ALL -> peers
@@ -2863,9 +2895,17 @@ private fun RealChatSection(
                         text = "Список собеседников доступен после входа.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
-                    peersLoading && visiblePeers.isEmpty() -> StageInlineLoader("Ищем собеседников...")
-                    peersError != null && visiblePeers.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    peersLoading && visiblePeers.isEmpty() -> Box(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        StageInlineLoader("Ищем собеседников...")
+                    }
+                    peersError != null && visiblePeers.isEmpty() -> Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(peersError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                         ZifraButton(
                             text = "Повторить",
@@ -2877,75 +2917,96 @@ private fun RealChatSection(
                         text = "Никого не найдено. Попробуйте другую фамилию или группу.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
-                    else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        visiblePeers.take(25).forEach { peer ->
+                    else -> {
+                        val shownPeers = visiblePeers.take(25)
+                        HorizontalDivider(color = colors.divider)
+                        shownPeers.forEachIndexed { idx, peer ->
                             val isOpening = openingPeerId == peer.id
-                            Surface(
-                                onClick = {
-                                    if (openingPeerId != null) return@Surface
-                                    openingPeerId = peer.id
-                                    openError = null
-                                    scope.launch {
-                                        when (val res = repository.openChatWithPeer(peer.id)) {
-                                            is EiosActionResult.Success -> onThreadClick(res.value)
-                                            is EiosActionResult.Error -> openError = res.message
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (openingPeerId != null) return@clickable
+                                        openingPeerId = peer.id
+                                        openError = null
+                                        scope.launch {
+                                            when (val res = repository.openChatWithPeer(peer.id)) {
+                                                is EiosActionResult.Success -> onThreadClick(res.value)
+                                                is EiosActionResult.Error -> openError = res.message
+                                            }
+                                            openingPeerId = null
                                         }
-                                        openingPeerId = null
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = ZifraShapes.small,
-                                color = colors.surfaceElevated,
-                                border = BorderStroke(1.dp, colors.border),
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ContactAvatar(initials = peer.initials, seed = peer.name, size = 40.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.scheduleAccent.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center,
+                                    Text(
+                                        text = peer.name,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Text(
-                                            text = peer.initials,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = colors.scheduleAccent,
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = peer.name,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = colors.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        val meta = listOfNotNull(
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(colors.surfaceElevated)
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = if (peer.isTeacher) "Преподаватель" else "Студент",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = colors.textSecondary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        val extraMeta = listOfNotNull(
                                             peer.role?.takeIf(String::isNotBlank),
                                             peer.group?.takeIf(String::isNotBlank),
-                                        ).joinToString(" · ").ifBlank { if (peer.isTeacher) "Преподаватель" else "Студент" }
-                                        Text(meta, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                                    }
-                                    if (isOpening) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = colors.scheduleAccent,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = ZifraIcons.ChevronRight,
-                                            contentDescription = "Открыть чат",
-                                            tint = colors.textSecondary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                        ).joinToString(" · ")
+                                        if (extraMeta.isNotBlank()) {
+                                            Text(
+                                                text = extraMeta,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                                color = colors.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
+                                if (isOpening) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.scheduleAccent,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = ZifraIcons.ChevronRight,
+                                        contentDescription = "Открыть чат",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                            if (idx < shownPeers.lastIndex) {
+                                HorizontalDivider(
+                                    color = colors.divider,
+                                    modifier = Modifier.padding(start = 66.dp),
+                                )
                             }
                         }
                     }
@@ -2987,61 +3048,87 @@ private fun RealChatSection(
             it.title.contains(q, ignoreCase = true) || it.preview.contains(q, ignoreCase = true)
         }
     }
-    visibleThreads.forEach { chat ->
-        val interaction = remember { MutableInteractionSource() }
+    if (visibleThreads.isNotEmpty()) {
         Surface(
-            onClick = { onThreadClick(chat) },
-            interactionSource = interaction,
-            modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.985f),
+            modifier = Modifier.fillMaxWidth(),
             shape = ZifraShapes.card,
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
-                        .border(1.dp, colors.scheduleAccent.copy(alpha = 0.35f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(chat.initials, style = MaterialTheme.typography.labelMedium, color = colors.scheduleAccent, fontWeight = FontWeight.Bold)
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(chat.title, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
-                    Text(
-                        chat.preview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (chat.timeLabel.isNotBlank()) {
-                        Text(chat.timeLabel, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                    }
-                    if (chat.unread > 0) {
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-                                .clip(CircleShape)
-                                .background(colors.scheduleAccent)
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                chat.unread.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onAccent,
-                                fontWeight = FontWeight.Bold,
-                            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                visibleThreads.forEachIndexed { index, chat ->
+                    val interaction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(interactionSource = interaction, indication = null) { onThreadClick(chat) }
+                            .zifraPressScale(interaction, pressedScale = 0.99f)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ContactAvatar(initials = chat.initials, seed = chat.title, size = 46.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = chat.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (chat.timeLabel.isNotBlank()) {
+                                    Text(
+                                        text = chat.timeLabel,
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 11.sp),
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.padding(start = 8.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = chat.preview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (chat.unread > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.scheduleAccent)
+                                            .padding(horizontal = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            chat.unread.toString(),
+                                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 11.sp),
+                                            color = colors.onAccent,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+                    if (index < visibleThreads.lastIndex) {
+                        HorizontalDivider(
+                            color = colors.divider,
+                            modifier = Modifier.padding(start = 72.dp),
+                        )
                     }
                 }
             }
@@ -3110,42 +3197,34 @@ private fun RealChatDialog(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ZifraSpacing.md, vertical = ZifraSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-            ) {
-                ZifraToolbarButton(
-                    icon = ZifraIcons.ChevronLeft,
-                    contentDescription = "Назад к чатам",
-                    onClick = onDismiss,
-                )
-                Box(
+            Surface(color = colors.surface) {
+                Row(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
-                        .border(1.dp, colors.scheduleAccent.copy(alpha = 0.35f), CircleShape),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(horizontal = ZifraSpacing.sm, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        thread.initials,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.scheduleAccent,
-                        fontWeight = FontWeight.Bold,
+                    ZifraToolbarButton(
+                        icon = ZifraIcons.ChevronLeft,
+                        contentDescription = "Назад к чатам",
+                        onClick = onDismiss,
                     )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        thread.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text("Переписка ЭИОС", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                    ContactAvatar(initials = thread.initials, seed = thread.title, size = 38.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            thread.title,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "Личная переписка ЭИОС",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = colors.textSecondary,
+                        )
+                    }
                 }
             }
             HorizontalDivider(color = colors.divider)
@@ -3163,38 +3242,64 @@ private fun RealChatDialog(
                     else -> LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = ZifraSpacing.screenHorizontal, vertical = ZifraSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = ZifraSpacing.md),
+                        verticalArrangement = Arrangement.Top,
                     ) {
-                        items(messages, key = { it.id }) { msg ->
+                        itemsIndexed(messages, key = { _, it -> it.id }) { index, msg ->
+                            val prev = messages.getOrNull(index - 1)
+                            val next = messages.getOrNull(index + 1)
+                            val prevSameSender = prev != null && prev.isMine == msg.isMine && prev.senderName == msg.senderName
+                            val nextSameSender = next != null && next.isMine == msg.isMine && next.senderName == msg.senderName
+                            val bubbleShape = if (msg.isMine) {
+                                RoundedCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = if (prevSameSender) 6.dp else 18.dp,
+                                    bottomStart = 18.dp,
+                                    bottomEnd = if (nextSameSender) 6.dp else 4.dp,
+                                )
+                            } else {
+                                RoundedCornerShape(
+                                    topStart = if (prevSameSender) 6.dp else 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomStart = if (nextSameSender) 6.dp else 4.dp,
+                                    bottomEnd = 18.dp,
+                                )
+                            }
+                            val myBubbleBg = if (colors.isLight) Color(0xFF18181B) else lerp(colors.surfaceElevated, colors.scheduleAccent, 0.14f)
+                            val myBubbleText = if (colors.isLight) Color(0xFFF5F5F7) else colors.textPrimary
+                            val myBubbleBorder = if (colors.isLight) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.24f)
+
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = if (index == 0) 0.dp else if (prevSameSender) 3.dp else 10.dp),
                                 horizontalAlignment = if (msg.isMine) Alignment.End else Alignment.Start,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
-                                if (!msg.isMine && msg.senderName.isNotBlank()) {
+                                if (!msg.isMine && !prevSameSender && msg.senderName.isNotBlank()) {
                                     Text(
                                         msg.senderName,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                         color = colors.textSecondary,
-                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp),
                                     )
                                 }
                                 Surface(
-                                    shape = ZifraShapes.card,
-                                    color = if (msg.isMine) colors.surfaceSelected else colors.surface,
-                                    border = BorderStroke(1.dp, if (msg.isMine) colors.scheduleAccent.copy(alpha = 0.3f) else colors.border),
+                                    shape = bubbleShape,
+                                    color = if (msg.isMine) myBubbleBg else colors.surface,
+                                    border = if (msg.isMine && myBubbleBorder == Color.Transparent) null
+                                    else BorderStroke(1.dp, if (msg.isMine) myBubbleBorder else colors.border),
                                     modifier = Modifier.widthIn(max = 310.dp),
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         if (msg.text.isNotBlank()) {
                                             Text(
                                                 msg.text,
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = colors.textPrimary,
+                                                color = if (msg.isMine) myBubbleText else colors.textPrimary,
                                             )
                                         }
                                         msg.files.forEach { file ->
@@ -3207,8 +3312,8 @@ private fun RealChatDialog(
                                         if (msg.timeLabel.isNotBlank()) {
                                             Text(
                                                 msg.timeLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.textSecondary,
+                                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 10.sp),
+                                                color = if (msg.isMine) myBubbleText.copy(alpha = 0.62f) else colors.textSecondary,
                                                 modifier = Modifier.align(Alignment.End),
                                             )
                                         }
@@ -3229,73 +3334,83 @@ private fun RealChatDialog(
             }
             if (threadId != null) {
                 HorizontalDivider(color = colors.divider)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = ZifraSpacing.md, vertical = ZifraSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                ) {
-                    Surface(
-                        shape = ZifraShapes.full,
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.border),
-                        modifier = Modifier.weight(1f),
+                Surface(color = colors.surface) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.CenterStart,
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = colors.surfaceElevated,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.weight(1f),
                         ) {
-                            if (draft.isEmpty()) {
-                                Text("Сообщение…", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                            }
-                            BasicTextField(
-                                value = draft,
-                                onValueChange = { draft = it },
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                                cursorBrush = SolidColor(colors.scheduleAccent),
-                                maxLines = 4,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                    val canSend = draft.isNotBlank() && !sending
-                    Surface(
-                        onClick = {
-                            val text = draft.trim()
-                            if (text.isEmpty() || sending) return@Surface
-                            sending = true
-                            scope.launch {
-                                when (val res = repository.sendChatMessage(threadId, text)) {
-                                    is EiosActionResult.Success -> {
-                                        draft = ""
-                                        error = null
-                                        when (val reload = repository.loadChatMessages(threadId)) {
-                                            is EiosActionResult.Success -> {
-                                                messages = reload.value
-                                                if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
-                                            }
-                                            is EiosActionResult.Error -> Unit
-                                        }
-                                    }
-                                    is EiosActionResult.Error -> error = res.message
+                            Box(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (draft.isEmpty()) {
+                                    Text("Сообщение…", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
                                 }
-                                sending = false
+                                BasicTextField(
+                                    value = draft,
+                                    onValueChange = { draft = it },
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                                    cursorBrush = SolidColor(colors.scheduleAccent),
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
-                        },
-                        enabled = canSend,
-                        shape = CircleShape,
-                        color = if (canSend) colors.accent else colors.surface,
-                        border = BorderStroke(1.dp, if (canSend) colors.accent else colors.border),
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = ZifraIcons.Send,
-                                contentDescription = "Отправить",
-                                tint = if (canSend) colors.onAccent else colors.textSecondary,
-                                modifier = Modifier.size(19.dp),
-                            )
+                        }
+                        val canSend = draft.isNotBlank() && !sending
+                        Surface(
+                            onClick = {
+                                val text = draft.trim()
+                                if (text.isEmpty() || sending) return@Surface
+                                sending = true
+                                scope.launch {
+                                    when (val res = repository.sendChatMessage(threadId, text)) {
+                                        is EiosActionResult.Success -> {
+                                            draft = ""
+                                            error = null
+                                            when (val reload = repository.loadChatMessages(threadId)) {
+                                                is EiosActionResult.Success -> {
+                                                    messages = reload.value
+                                                    if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                                                }
+                                                is EiosActionResult.Error -> Unit
+                                            }
+                                        }
+                                        is EiosActionResult.Error -> error = res.message
+                                    }
+                                    sending = false
+                                }
+                            },
+                            enabled = canSend,
+                            shape = CircleShape,
+                            color = if (canSend) colors.accent else colors.surfaceElevated,
+                            border = BorderStroke(1.dp, if (canSend) colors.accent else colors.border),
+                            modifier = Modifier.size(42.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (sending) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.onAccent,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = ZifraIcons.Send,
+                                        contentDescription = "Отправить",
+                                        tint = if (canSend) colors.onAccent else colors.textSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

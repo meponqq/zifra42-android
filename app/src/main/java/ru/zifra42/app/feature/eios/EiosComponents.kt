@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,8 +32,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ru.zifra42.app.core.designsystem.LocalZifraColors
+import kotlin.math.abs
 import ru.zifra42.app.core.designsystem.ZifraCard
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraListItem
@@ -209,6 +213,63 @@ fun CourseCard(
         }
     } else {
         ZifraCard(modifier = modifier) { body() }
+    }
+}
+
+/**
+ * Deterministic muted tonal avatar circle for contacts and chat threads.
+ * Picks one of 6 high-contrast tones from the name hash without harsh borders.
+ */
+@Composable
+fun ContactAvatar(
+    initials: String,
+    seed: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+) {
+    val colors = LocalZifraColors.current
+    val palette = if (colors.isLight) {
+        listOf(
+            Color(0xFF475569) to Color(0xFFEFF2F6), // Slate
+            Color(0xFF4338CA) to Color(0xFFEEF2FF), // Indigo
+            Color(0xFF047857) to Color(0xFFECFDF5), // Emerald
+            Color(0xFF0F766E) to Color(0xFFF0FDFA), // Teal
+            Color(0xFFB45309) to Color(0xFFFFFBEB), // Amber
+            Color(0xFFBE123C) to Color(0xFFFFF1F2), // Rose
+        )
+    } else {
+        listOf(
+            Color(0xFFCBD5E1) to Color(0xFF232730), // Slate
+            Color(0xFFA5B4FC) to Color(0xFF1F2338), // Indigo
+            Color(0xFF6EE7B7) to Color(0xFF162925), // Emerald
+            Color(0xFF5EEAD4) to Color(0xFF162929), // Teal
+            Color(0xFFFCD34D) to Color(0xFF2B2418), // Amber
+            Color(0xFFFDA4AF) to Color(0xFF2E1E24), // Rose
+        )
+    }
+    val idx = abs(seed.ifBlank { initials }.hashCode()) % palette.size
+    val (fg, bg) = palette[idx]
+    val fontSize = when {
+        size >= 44.dp -> 14.sp
+        size >= 38.dp -> 12.sp
+        else -> 11.sp
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = initials.take(2).uppercase(),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = fontSize,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = fg,
+            maxLines = 1,
+        )
     }
 }
 

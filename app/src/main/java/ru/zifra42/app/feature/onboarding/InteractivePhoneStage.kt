@@ -378,24 +378,27 @@ fun InteractivePhoneStage(
             .drawWithCache {
                 val primaryRadius = size.minDimension * 0.66f
                 val secondaryRadius = size.minDimension * 0.46f
+                val isAmoledBg = colors.background == Color.Black
+                val primaryAlpha = if (isAmoledBg) 0f else if (colors.isLight) 0.05f else 0.045f
+                val secondaryAlpha = if (isAmoledBg) 0f else if (colors.isLight) 0.025f else 0.02f
                 val primaryBrush = Brush.radialGradient(
                     colors = listOf(
-                        beamColor.copy(alpha = 0.14f),
-                        beamColor.copy(alpha = 0.04f),
+                        beamColor.copy(alpha = primaryAlpha),
+                        beamColor.copy(alpha = primaryAlpha * 0.25f),
                         Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.48f, size.height * 0.44f),
+                    center = Offset(size.width * 0.50f, size.height * 0.46f),
                     radius = primaryRadius,
                 )
                 val secondaryBrush = Brush.radialGradient(
                     colors = listOf(
-                        beamColor.copy(alpha = 0.07f),
+                        beamColor.copy(alpha = secondaryAlpha),
                         Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.56f, size.height * 0.56f),
+                    center = Offset(size.width * 0.54f, size.height * 0.54f),
                     radius = secondaryRadius,
                 )
-                val shadowAlpha = if (colors.isLight) 0.24f else 0.76f
+                val shadowAlpha = if (colors.isLight) 0.20f else 0.55f
                 val shadowBrush = Brush.radialGradient(
                     colors = listOf(Color.Black.copy(alpha = shadowAlpha), Color.Transparent),
                     center = Offset(size.width * 0.50f, size.height * 0.94f),

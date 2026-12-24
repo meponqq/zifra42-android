@@ -1349,8 +1349,8 @@ private fun LazyListScope.dayContent(
                 if (targetDay.date == today && targetDay.lessons.any { !it.isCancelled && it.startMinutes > 0 }) {
                     ScheduleLiveHeroCard(
                         lessons = targetDay.lessons,
-                        nowSecondsOverride = nowSecondsOverride,
                         onOpenBells = callbacks.onBellsClick,
+                        nowSecondsOverride = nowSecondsOverride,
                     )
                 }
                 ScheduleTimeline(
@@ -1517,20 +1517,8 @@ private fun ScheduleChangesBanner(
     val allCancelled = changed.isNotEmpty() && changed.all { it.isCancelled }
     val tone = if (allCancelled) colors.error else colors.warning
     val icon = if (allCancelled) ZifraIcons.Warning else ZifraIcons.Refresh
-    val bgBrush = remember(tone, colors.surfaceElevated, colors.surface, colors.isLight) {
-        Brush.horizontalGradient(
-            colors = listOf(
-                tone.copy(alpha = if (colors.isLight) 0.12f else 0.16f),
-                colors.surfaceElevated,
-                colors.surface,
-            ),
-        )
-    }
-    val borderBrush = remember(tone, colors.border) {
-        Brush.horizontalGradient(
-            colors = listOf(tone.copy(alpha = 0.45f), colors.border),
-        )
-    }
+    val cardColor = lerp(colors.surface, tone, if (colors.isLight) 0.05f else 0.06f)
+    val borderColor = tone.copy(alpha = if (colors.isLight) 0.28f else 0.30f)
     val interactionSource = remember { MutableInteractionSource() }
     var expanded by rememberSaveable(day.date) { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
@@ -1556,50 +1544,30 @@ private fun ScheduleChangesBanner(
                 else Modifier,
             ),
         shape = ZifraShapes.card,
-        color = colors.surfaceElevated,
+        color = cardColor,
         contentColor = colors.textPrimary,
-        border = androidx.compose.foundation.BorderStroke(1.dp, borderBrush),
-        shadowElevation = 1.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(bgBrush)
-                .drawWithCache {
-                    val barW = 3.dp.toPx()
-                    val vPad = 14.dp.toPx()
-                    val barR = CornerRadius(barW / 2f, barW / 2f)
-                    onDrawBehind {
-                        val barH = (size.height - vPad * 2f).coerceAtLeast(12f)
-                        drawRoundRect(
-                            color = tone,
-                            topLeft = Offset(1.dp.toPx(), vPad),
-                            size = Size(barW, barH),
-                            cornerRadius = barR,
-                        )
-                    }
-                },
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 15.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(tone.copy(alpha = 0.15f))
-                        .border(1.dp, tone.copy(alpha = 0.30f), RoundedCornerShape(10.dp)),
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(tone.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
                         tint = tone,
-                        modifier = Modifier.size(17.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
                 Column(

@@ -262,12 +262,6 @@ fun OnboardingScreen(
                     maxLines = 1,
                 )
             }
-            Text(
-                text = "${step + 1} / $STEP_COUNT",
-                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                color = colors.textSecondary,
-                maxLines = 1,
-            )
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -333,27 +327,30 @@ fun OnboardingScreen(
                 onEdgeTap = { delta -> goToStep(step + delta) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1.18f)
-                    .heightIn(min = 210.dp, max = 420.dp),
+                    .weight(1f)
+                    .heightIn(min = 240.dp, max = 490.dp),
             )
         }
 
-        // Synced interactive bottom deck.
+        // Synced compact bottom deck (no dead black void between card and CTA).
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = 1,
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.Bottom,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(if (showPhoneStage) 0.92f else 1f),
+                .then(
+                    if (showPhoneStage) Modifier.heightIn(min = 175.dp, max = 238.dp)
+                    else Modifier.weight(1f),
+                ),
         ) { currentStep ->
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(top = ZifraSpacing.xs, bottom = ZifraSpacing.xs),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
             ) {
                 when (currentStep) {
                     0 -> OnboardingIntroDeck(
@@ -409,30 +406,23 @@ fun OnboardingScreen(
             }
         }
 
-        // Micro-hint + anchored story controls.
+        // Anchored story controls (clean bottom area without noisy developer hints).
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = ZifraSpacing.xs, bottom = ZifraSpacing.md),
+                .padding(top = ZifraSpacing.sm, bottom = ZifraSpacing.md),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
         ) {
-            Text(
-                text = when (step) {
-                    0 -> "Крути, тапай 3D-экран или 2× тап для обзора 360°"
-                    1 -> if (showBells) {
-                        "Нажми «Скрыть звонки», чтобы вернуться к парам"
-                    } else {
-                        "Нажми «Посмотреть звонки»: экран обновится сразу"
-                    }
-                    2 -> "Переключай разделы прямо на 3D-телефоне или ниже"
-                    else -> "Шрифт, плотность и размер текста доступны в профиле"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-            )
+            if (step == 3) {
+                Text(
+                    text = "Шрифт, плотность и размер текста доступны в профиле",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
@@ -503,129 +493,100 @@ private fun OnboardingIntroDeck(
     val ss = (secs % 60).toString().padStart(2, '0')
 
     StoryHeading("Расписание всегда под рукой")
+    Text(
+        text = "Живой таймер, замены и звонки на одном экране",
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+    )
 
-    // Live synced Agenda Detail Card matching Mini App IntroModal.
+    // Unified Graphite preview card combining pair selector and live timer.
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = colors.surface.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, colors.scheduleAccent.copy(alpha = 0.34f)),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(colors.scheduleAccent)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "${pair.num} пара",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onAccent,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
+                    pairs.forEachIndexed { i, slot ->
+                        val selected = i == idx
+                        Surface(
+                            onClick = { onSelectPair(i) },
+                            modifier = Modifier
+                                .size(30.dp)
+                                .semantics { contentDescription = "${slot.num}-я пара: ${slot.title}" },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (selected) colors.scheduleAccent else colors.surfaceElevated,
+                            contentColor = if (selected) colors.onAccent else colors.textSecondary,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) colors.scheduleAccent else colors.border,
+                            ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = slot.num.toString(),
+                                    style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium),
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
                 }
                 Text(
-                    text = pair.start,
-                    style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
+                    text = "Осталось $mm:$ss",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = colors.scheduleAccent,
+                    maxLines = 1,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = pair.title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = pair.end,
+                    text = "${pair.start}-${pair.end} · ${pair.room}",
                     style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
                     color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Box(
                 modifier = Modifier
-                    .width(1.dp)
-                    .height(64.dp)
-                    .background(colors.border),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceSelected),
             ) {
-                Text(
-                    text = pair.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = pair.room,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = "Осталось $mm:$ss",
-                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                        color = colors.scheduleAccent,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
                         .clip(CircleShape)
-                        .background(colors.surfaceSelected),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(colors.scheduleAccent),
-                    )
-                }
-            }
-        }
-    }
-
-    // 4 circular interactive pair buttons synced with 3D phone.
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        pairs.forEachIndexed { i, slot ->
-            val selected = i == idx
-            Surface(
-                onClick = { onSelectPair(i) },
-                modifier = Modifier
-                    .size(44.dp)
-                    .semantics { contentDescription = "${slot.num}-я пара: ${slot.title}" },
-                shape = CircleShape,
-                color = if (selected) colors.scheduleAccent else colors.surface,
-                contentColor = if (selected) colors.onAccent else colors.textSecondary,
-                border = BorderStroke(1.dp, if (selected) colors.scheduleAccent else colors.border),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = slot.num.toString(),
-                        style = ZifraTypography.tabular(MaterialTheme.typography.titleSmall),
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                        .background(colors.scheduleAccent),
+                )
             }
         }
     }
