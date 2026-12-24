@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/meponqq/zifra42-android?style=for-the-badge&color=18181B)](https://github.com/meponqq/zifra42-android/releases)
 [![Android CI](https://img.shields.io/github/actions/workflow/status/meponqq/zifra42-android/android-ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/meponqq/zifra42-android/actions/workflows/android-ci.yml)
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/meponqq/zifra42-android/codeql.yml?branch=main&label=CodeQL&style=for-the-badge)](https://github.com/meponqq/zifra42-android/actions/workflows/codeql.yml)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![Min SDK](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](app/build.gradle.kts)
 [![License](https://img.shields.io/badge/Client-GPL--3.0--only-blue?style=for-the-badge)](LICENSE)
 
@@ -67,7 +67,7 @@
 
 | Слой | Технология |
 |---|---|
-| Язык и UI | Kotlin `2.4.21`, Jetpack Compose, Material 3 Expressive |
+| Язык и UI | Kotlin `2.5.0`, Jetpack Compose, Material 3 Expressive |
 | Навигация | Navigation 3 (`ZifraBottomNavigation` / `ZifraNavigationRail`) |
 | Архитектура | MVVM + Repository + UDF, `StateFlow`, Coroutines, ручной `AppContainer` |
 | Сеть и кэш | Retrofit 3, OkHttp 5, `kotlinx.serialization`, Room `2.8.5` (TTL 30 дней) |
@@ -106,7 +106,7 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 ### Проверка подписанного APK
 
 ```powershell
-Get-FileHash .\zifra42-v0.8.1-arm64-v8a.apk -Algorithm SHA256
+Get-FileHash .\zifra42-v0.9.0-arm64-v8a.apk -Algorithm SHA256
 ```
 
 Сравните значение с файлом `SHA256SUMS.txt` из соответствующего [GitHub Release](https://github.com/meponqq/zifra42-android/releases).
