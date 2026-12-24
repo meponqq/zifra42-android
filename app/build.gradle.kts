@@ -104,14 +104,14 @@ val telegramBotUsername = resolveConfig("ZIFRA_TELEGRAM_BOT_USERNAME", "zifra.te
 val githubRepo = resolveConfig("ZIFRA_GITHUB_REPO", "zifra.githubRepo", "example/zifra42-android")
 val deepLinkScheme = resolveConfig("ZIFRA_DEEP_LINK_SCHEME", "zifra.deepLinkScheme", "zifra42").lowercase()
 
-val resolvedVersionName = (project.findProperty("overrideVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.9.0"
+val resolvedVersionName = (project.findProperty("overrideVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.9.1"
 val gitCommitHash = gitOutput("rev-parse", "--short=12", "HEAD").ifBlank { "unknown" }
 val originUrl = sanitizeRemoteUrl(gitOutput("config", "--get", "remote.origin.url"))
 
 val originalProjectName = "Цифра 42"
 val originalProjectUrl = "https://github.com/meponqq/zifra42-android"
 val originalAuthor = "meponqq & Zifra 42 Contributors"
-val upstreamVersion = resolveConfig("ZIFRA_UPSTREAM_VERSION", "zifra.upstreamVersion", "0.9.0")
+val upstreamVersion = resolveConfig("ZIFRA_UPSTREAM_VERSION", "zifra.upstreamVersion", "0.9.1")
 val detectedUpstreamCommit = gitOutput("merge-base", "HEAD", "upstream/main").take(12)
 val upstreamCommit = resolveConfig(
     "ZIFRA_UPSTREAM_COMMIT",

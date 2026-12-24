@@ -29,7 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -340,16 +342,21 @@ private fun currentCollegeSeconds(): Int {
     return (now.hour * 3600 + now.minute * 60 + now.second).coerceIn(0, 86_399)
 }
 
+internal fun shouldTickFast(snapshot: ChronographSnapshot): Boolean =
+    snapshot.phase != ChronographPhase.AFTER_DAY && snapshot.remainingSeconds in 1 until 3_600
+
 /**
  * Lifecycle-gated college clock ticker returning seconds since midnight.
- * Pauses completely on ON_STOP and adapts cadence on LOW_POWER devices.
+ * Pauses completely on ON_STOP and adapts cadence on LOW_POWER devices or
+ * when seconds are not visibly displayed ([fastTick] = false).
  */
 @Composable
-fun rememberCollegeSeconds(enabled: Boolean): State<Int> {
+fun rememberCollegeSeconds(enabled: Boolean, fastTick: Boolean = true): State<Int> {
     val inspection = LocalInspectionMode.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val perfProfile = LocalZifraPerformanceProfile.current
-    val tickMs = if (perfProfile.tier == PerformanceTier.LOW_POWER) 15_000L else 1_000L
+    val latestFastTick by rememberUpdatedState(fastTick)
+    val latestPerfProfile by rememberUpdatedState(perfProfile)
     return produceState(
         initialValue = currentCollegeSeconds(),
         key1 = enabled,
@@ -361,6 +368,11 @@ fun rememberCollegeSeconds(enabled: Boolean): State<Int> {
             while (true) {
                 value = currentCollegeSeconds()
                 val now = CollegeTime.now()
+                val tickMs = when {
+                    latestPerfProfile.tier == PerformanceTier.LOW_POWER -> if (latestFastTick) 15_000L else 30_000L
+                    !latestFastTick -> 30_000L
+                    else -> 1_000L
+                }
                 val delayMs = if (tickMs == 1_000L) {
                     (1_000L - (now.nano / 1_000_000L)).coerceAtLeast(100L)
                 } else {
@@ -374,12 +386,13 @@ fun rememberCollegeSeconds(enabled: Boolean): State<Int> {
 
 /**
  * Compact 3D-tilt live status radar card shown above today's lesson list on Home.
- * Keeps total height compact so the first lesson card stays immediately visible.
+ * Owns its own lifecycle-gated clock ticker so parent schedule lists never recompose every second,
+ * and reads hardware tilt solely in the draw/layer phase.
  */
 @Composable
 fun ScheduleLiveHeroCard(
     lessons: List<Lesson>,
-    nowSeconds: Int,
+    nowSecondsOverride: Int? = null,
     onOpenBells: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -388,13 +401,24 @@ fun ScheduleLiveHeroCard(
     val perfProfile = LocalZifraPerformanceProfile.current
     val inspection = LocalInspectionMode.current
     val haptics = rememberZifraHaptics()
+    val fastTickState = remember { mutableStateOf(true) }
+    val liveSecondsState = rememberCollegeSeconds(
+        enabled = nowSecondsOverride == null,
+        fastTick = fastTickState.value,
+    )
+    val nowSeconds = nowSecondsOverride ?: liveSecondsState.value
     val snapshot = remember(lessons, nowSeconds) {
         computeChronographSnapshot(lessons = lessons, nowSeconds = nowSeconds, isToday = true)
+    }
+    val nextFastTick = shouldTickFast(snapshot)
+    SideEffect {
+        if (fastTickState.value != nextFastTick) {
+            fastTickState.value = nextFastTick
+        }
     }
     if (snapshot.totalPairs == 0) return
 
     val tiltState = rememberDeviceTilt(enabled = animationsEnabled && perfProfile.allowTiltSensor && !inspection)
-    val tilt = tiltState.value
     val density = LocalDensity.current.density
     val interactionSource = remember { MutableInteractionSource() }
 
@@ -456,6 +480,7 @@ fun ScheduleLiveHeroCard(
             .graphicsLayer {
                 cameraDistance = 14f * density
                 if (animationsEnabled) {
+                    val tilt = tiltState.value
                     rotationX = (tilt.x * 26f).coerceIn(-4.5f, 4.5f)
                     rotationY = (tilt.y * 26f).coerceIn(-4.5f, 4.5f)
                 } else {
@@ -1033,9 +1058,8 @@ fun BellsOrbitalHero(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Precision chronometer 6-segment orbital dial (circular face with specular depth parallax)
-                val lightBiasX = if (animationsEnabled) ((dragRotY.value / 18f) + tiltState.value.y * 2.2f).coerceIn(-1f, 1f) else 0f
-                val lightBiasY = if (animationsEnabled) ((-dragRotX.value / 18f) + tiltState.value.x * 2.2f).coerceIn(-1f, 1f) else 0f
+                // Precision chronometer 6-segment orbital dial (circular face with specular depth parallax).
+                // Tilt and drag values are read solely inside Canvas draw / graphicsLayer phases.
                 val parallaxPx = 3f * density
                 val hasAnyClass = remember(snapshot.slots) { snapshot.slots.any { it.hasClass } }
 
@@ -1096,6 +1120,8 @@ fun BellsOrbitalHero(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val center = Offset(size.width / 2f, size.height / 2f)
                         val outerR = size.minDimension / 2f
+                        val lightBiasX = if (animationsEnabled) ((dragRotY.value / 18f) + tiltState.value.y * 2.2f).coerceIn(-1f, 1f) else 0f
+                        val lightBiasY = if (animationsEnabled) ((-dragRotX.value / 18f) + tiltState.value.x * 2.2f).coerceIn(-1f, 1f) else 0f
                         drawCircle(
                             color = bezelBg,
                             radius = outerR - 1.dp.toPx(),
@@ -1210,6 +1236,8 @@ fun BellsOrbitalHero(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.graphicsLayer {
+                            val lightBiasX = if (animationsEnabled) ((dragRotY.value / 18f) + tiltState.value.y * 2.2f).coerceIn(-1f, 1f) else 0f
+                            val lightBiasY = if (animationsEnabled) ((-dragRotX.value / 18f) + tiltState.value.x * 2.2f).coerceIn(-1f, 1f) else 0f
                             translationX = lightBiasX * parallaxPx
                             translationY = lightBiasY * parallaxPx
                         },

@@ -581,8 +581,6 @@ fun ScheduleScreenContent(
     val scope = rememberCoroutineScope()
     val nowMinuteState = rememberCollegeMinute(enabled = nowMinutesOverride == null)
     val nowMinutes = nowMinutesOverride ?: nowMinuteState.value
-    val liveSecondsState = rememberCollegeSeconds(enabled = nowMinutesOverride == null)
-    val nowSeconds = if (nowMinutesOverride != null) nowMinutesOverride * 60 else liveSecondsState.value
     val refreshing = if (state.viewMode == ScheduleViewMode.DAY) state.dayRefreshing else state.weekRefreshing
     val listState = rememberLazyListState()
     val swipeOffsetX = remember { Animatable(0f) }
@@ -732,7 +730,7 @@ fun ScheduleScreenContent(
                                 state = state,
                                 today = if (nowMinutesOverride != null) state.selectedDate else CollegeTime.now().toLocalDate(),
                                 nowMinutes = nowMinutes,
-                                nowSeconds = nowSeconds,
+                                nowSecondsOverride = nowMinutesOverride?.times(60),
                                 density = density,
                                 notesByKey = notesByKey,
                                 swipeOffsetProvider = { swipeOffsetX.value },
@@ -1245,7 +1243,7 @@ private fun LazyListScope.dayContent(
     today: LocalDate,
     state: ScheduleUiState,
     nowMinutes: Int,
-    nowSeconds: Int,
+    nowSecondsOverride: Int?,
     density: CardDensity,
     notesByKey: Map<String, String>,
     swipeOffsetProvider: () -> Float,
@@ -1351,7 +1349,7 @@ private fun LazyListScope.dayContent(
                 if (targetDay.date == today && targetDay.lessons.any { !it.isCancelled && it.startMinutes > 0 }) {
                     ScheduleLiveHeroCard(
                         lessons = targetDay.lessons,
-                        nowSeconds = nowSeconds,
+                        nowSecondsOverride = nowSecondsOverride,
                         onOpenBells = callbacks.onBellsClick,
                     )
                 }

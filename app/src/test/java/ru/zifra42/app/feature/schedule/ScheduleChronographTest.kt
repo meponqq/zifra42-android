@@ -128,7 +128,28 @@ class ScheduleChronographTest {
         assertEquals("00:00", formatCountdownClock(-12))
         assertEquals("00:45", formatCountdownClock(45))
         assertEquals("05:09", formatCountdownClock(5 * 60 + 9))
+        assertEquals("59:59", formatCountdownClock(3_599))
+        assertEquals("1 ч 00 м", formatCountdownClock(3_600))
         assertEquals("1 ч 05 м", formatCountdownClock(3600 + 5 * 60 + 12))
         assertEquals("2 ч 00 м", formatCountdownClock(7200))
+    }
+
+    @Test
+    fun shouldTickFastMatchesVisibleSecondsThreshold() {
+        val lessons = listOf(sampleLesson(2, "Математический анализ"))
+        // Pair 2 starts at 09:55 (35700s). 3600s before = 32100s -> no seconds shown (slow tick).
+        val oneHourBefore = computeChronographSnapshot(lessons, nowSeconds = 35_700 - 3_600, isToday = true)
+        assertEquals(3_600, oneHourBefore.remainingSeconds)
+        assertEquals(false, shouldTickFast(oneHourBefore))
+
+        // 3599s before -> MM:SS shown (fast 1s tick).
+        val underOneHour = computeChronographSnapshot(lessons, nowSeconds = 35_700 - 3_599, isToday = true)
+        assertEquals(3_599, underOneHour.remainingSeconds)
+        assertEquals(true, shouldTickFast(underOneHour))
+
+        // After day ends -> no countdown ticking needed.
+        val afterDay = computeChronographSnapshot(lessons, nowSeconds = 20 * 3_600, isToday = true)
+        assertEquals(ChronographPhase.AFTER_DAY, afterDay.phase)
+        assertEquals(false, shouldTickFast(afterDay))
     }
 }

@@ -392,7 +392,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
                         ),
                     intervalMinutes = when {
-                        fcmActive -> 60L
+                        fcmActive -> 180L
                         settings.instantPushEnabled -> 30L
                         else -> 15L
                     },
