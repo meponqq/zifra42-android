@@ -106,7 +106,7 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 ### Проверка подписанного APK
 
 ```powershell
-Get-FileHash .\zifra42-v0.8.1-arm64-v8a.apk -Algorithm SHA256
+Get-FileHash .\zifra42-v0.9.0-arm64-v8a.apk -Algorithm SHA256
 ```
 
 Сравните значение с файлом `SHA256SUMS.txt` из соответствующего [GitHub Release](https://github.com/meponqq/zifra42-android/releases).
