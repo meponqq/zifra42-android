@@ -686,17 +686,18 @@ private fun LiveOrbitalDial(
                 style = Stroke(width = 1.2.dp.toPx()),
             )
 
-            val tickOuter = radius - 4.5.dp.toPx()
-            val tickInner = tickOuter - 2.6.dp.toPx()
-            for (i in 0 until 24) {
-                val angle = (i * 15.0 - 90.0) * PI / 180.0
+            val tickOuter = radius - 3.5.dp.toPx()
+            for (i in 0 until 60) {
+                val isMajor = i % 5 == 0
+                val tickInner = tickOuter - if (isMajor) 3.dp.toPx() else 1.8.dp.toPx()
+                val angle = (i * 6.0 - 90.0) * PI / 180.0
                 val ca = cos(angle).toFloat()
                 val sa = sin(angle).toFloat()
                 drawLine(
-                    color = if (i % 6 == 0) tickColor.copy(alpha = 0.6f) else tickColor,
+                    color = if (isMajor) tickColor.copy(alpha = 0.72f) else tickColor.copy(alpha = 0.36f),
                     start = Offset(center.x + ca * tickInner, center.y + sa * tickInner),
                     end = Offset(center.x + ca * tickOuter, center.y + sa * tickOuter),
-                    strokeWidth = if (i % 6 == 0) 1.4.dp.toPx() else 0.8.dp.toPx(),
+                    strokeWidth = if (isMajor) 1.2.dp.toPx() else 0.7.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
             }
@@ -788,26 +789,28 @@ fun DayTimelineRail(
     val startSec = dayStartMinutes * 60
     val endSec = dayEndMinutes * 60
     val spanSec = (endSec - startSec).coerceAtLeast(1)
-    val railBg = if (colors.isLight) Color(0xFFE4E6EC) else Color(0xFF101114)
-    val inactiveColor = colors.surfaceSelected
-    val classIdleColor = if (colors.isLight) Color(0xFFC8CCD6) else Color(0xFF2B2E36)
-    val pastColor = colors.textSecondary.copy(alpha = 0.28f)
+    val railBg = if (colors.isLight) Color(0xFFE4E6EC) else Color(0xFF0E0F12)
+    val railBorder = if (colors.isLight) colors.border else Color.White.copy(alpha = 0.08f)
+    val inactiveColor = if (colors.isLight) Color(0xFFD7DBE4) else Color(0xFF23262E)
+    val classIdleColor = if (colors.isLight) Color(0xFFA7AEBC) else Color(0xFF4C5260)
+    val pastColor = colors.textSecondary.copy(alpha = 0.30f)
     val accent = colors.scheduleAccent
-    val bigBreakColor = colors.warning.copy(alpha = 0.55f)
+    val bigBreakColor = colors.warning.copy(alpha = 0.72f)
     val playheadColor = if (colors.isLight) Color(0xFF18181B) else Color(0xFFF4F4F7)
     val sortedSlots = remember(slots) { slots.sortedBy { it.startMinutes } }
+    val hasAnyPersonalClass = remember(sortedSlots) { sortedSlots.any { it.hasClass } }
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(10.dp),
+                .height(12.dp),
         ) {
             val h = size.height
-            val trackH = 6.dp.toPx().coerceAtMost(h)
+            val trackH = 7.dp.toPx().coerceAtMost(h)
             val trackY = (h - trackH) / 2f
             val trackCorner = CornerRadius(trackH / 2f, trackH / 2f)
 
@@ -817,18 +820,26 @@ fun DayTimelineRail(
                 size = Size(size.width, trackH),
                 cornerRadius = trackCorner,
             )
+            drawRoundRect(
+                color = railBorder,
+                topLeft = Offset(0f, trackY),
+                size = Size(size.width, trackH),
+                cornerRadius = trackCorner,
+                style = Stroke(width = 0.75.dp.toPx()),
+            )
 
             sortedSlots.forEachIndexed { idx, slot ->
                 val x0 = ((slot.startMinutes - dayStartMinutes).toFloat() / spanMinutes).coerceIn(0f, 1f) * size.width
                 val x1 = ((slot.endMinutes - dayStartMinutes).toFloat() / spanMinutes).coerceIn(0f, 1f) * size.width
                 val segW = (x1 - x0).coerceAtLeast(4.dp.toPx())
                 val segR = CornerRadius(trackH / 2f, trackH / 2f)
+                val showAsHighlighted = slot.hasClass || !hasAnyPersonalClass
 
                 val baseColor = when {
-                    !slot.hasClass -> inactiveColor.copy(alpha = 0.45f)
-                    slot.isPast -> pastColor
-                    slot.isActive -> classIdleColor
-                    else -> classIdleColor
+                    slot.isPast && showAsHighlighted -> pastColor
+                    slot.isPast -> pastColor.copy(alpha = 0.16f)
+                    showAsHighlighted -> classIdleColor
+                    else -> inactiveColor
                 }
                 drawRoundRect(
                     color = baseColor,
@@ -836,10 +847,10 @@ fun DayTimelineRail(
                     size = Size(segW, trackH),
                     cornerRadius = segR,
                 )
-                if (slot.hasClass && !slot.isPast && !slot.isActive) {
+                if (showAsHighlighted && !slot.isPast && !slot.isActive) {
                     drawRoundRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                            colors = listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
                             startY = trackY,
                             endY = trackY + trackH,
                         ),
@@ -852,7 +863,7 @@ fun DayTimelineRail(
                     val fillW = (segW * slot.progress.coerceIn(0.06f, 1f)).coerceAtLeast(trackH)
                     drawRoundRect(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(accent.copy(alpha = 0.72f), accent),
+                            colors = listOf(accent.copy(alpha = 0.76f), accent),
                             startX = x0,
                             endX = x0 + fillW,
                         ),
@@ -869,7 +880,7 @@ fun DayTimelineRail(
                         val gapCenter = ((slot.endMinutes + gapMin / 2f - dayStartMinutes) / spanMinutes) * size.width
                         drawCircle(
                             color = bigBreakColor,
-                            radius = 1.6.dp.toPx(),
+                            radius = 1.8.dp.toPx(),
                             center = Offset(gapCenter, h / 2f),
                         )
                     }
@@ -880,7 +891,7 @@ fun DayTimelineRail(
                 val px = ((nowSeconds - startSec).toFloat() / spanSec).coerceIn(0f, 1f) * size.width
                 drawCircle(
                     color = accent.copy(alpha = 0.35f),
-                    radius = 5.dp.toPx(),
+                    radius = 5.5.dp.toPx(),
                     center = Offset(px, h / 2f),
                 )
                 drawLine(
@@ -910,7 +921,7 @@ fun DayTimelineRail(
                     sortedSlots.forEach { slot ->
                         val activeTone = when {
                             slot.isActive -> colors.scheduleAccent
-                            slot.hasClass && !slot.isPast -> colors.textPrimary
+                            (slot.hasClass || !hasAnyPersonalClass) && !slot.isPast -> colors.textPrimary.copy(alpha = if (hasAnyPersonalClass) 1f else 0.78f)
                             else -> colors.textSecondary.copy(alpha = 0.55f)
                         }
                         Text(
@@ -1022,7 +1033,12 @@ fun BellsOrbitalHero(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Interactive 3D 6-segment orbital dial
+                // Precision chronometer 6-segment orbital dial (circular face with specular depth parallax)
+                val lightBiasX = if (animationsEnabled) ((dragRotY.value / 18f) + tiltState.value.y * 2.2f).coerceIn(-1f, 1f) else 0f
+                val lightBiasY = if (animationsEnabled) ((-dragRotX.value / 18f) + tiltState.value.x * 2.2f).coerceIn(-1f, 1f) else 0f
+                val parallaxPx = 3f * density
+                val hasAnyClass = remember(snapshot.slots) { snapshot.slots.any { it.hasClass } }
+
                 Box(
                     modifier = Modifier
                         .size(124.dp)
@@ -1061,26 +1077,17 @@ fun BellsOrbitalHero(
                                 },
                             )
                         }
-                        .graphicsLayer {
-                            cameraDistance = 12f * density
-                            val t = tiltState.value
-                            if (animationsEnabled) {
-                                rotationX = (dragRotX.value + t.x * 38f).coerceIn(-18f, 18f)
-                                rotationY = (dragRotY.value + t.y * 38f).coerceIn(-18f, 18f)
-                            } else {
-                                rotationX = 0f
-                                rotationY = 0f
-                            }
-                        }
                         .semantics { contentDescription = "3D-хронограф звонков. Потяните, чтобы повернуть." },
                     contentAlignment = Alignment.Center,
                 ) {
                     val bezelBg = if (colors.isLight) Color(0xFFECEEF2) else Color(0xFF0D0E11)
-                    val rimTop = if (colors.isLight) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.18f)
+                    val rimTop = if (colors.isLight) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.20f)
                     val rimBottom = Color.Black.copy(alpha = if (colors.isLight) 0.16f else 0.58f)
-                    val idleSegColor = if (colors.isLight) Color(0xFFD0D4DC) else Color(0xFF282B33)
-                    val classSegColor = if (colors.isLight) Color(0xFF9EA5B2) else Color(0xFF424752)
-                    val pastSegColor = colors.textSecondary.copy(alpha = 0.24f)
+                    val sheenTint = if (colors.isLight) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f)
+                    val idleSegColor = if (colors.isLight) Color(0xFFD5D9E2) else Color(0xFF23262E)
+                    val classSegColor = if (colors.isLight) Color(0xFFA7AEBC) else Color(0xFF4C5260)
+                    val pastSegColor = colors.textSecondary.copy(alpha = 0.26f)
+                    val tickColor = colors.textSecondary.copy(alpha = 0.36f)
                     val accent = colors.scheduleAccent
                     val totalSpan = (officialEnd - officialStart).coerceAtLeast(1)
                     val startSweepAngle = 120f
@@ -1094,32 +1101,72 @@ fun BellsOrbitalHero(
                             radius = outerR - 1.dp.toPx(),
                             center = center,
                         )
+                        // Moving internal radial specular spotlight for physical watch-face depth
+                        val spotCenter = Offset(
+                            center.x + (lightBiasX - 0.28f) * outerR * 0.65f,
+                            center.y + (lightBiasY - 0.32f) * outerR * 0.65f,
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(sheenTint, Color.Transparent),
+                                center = spotCenter,
+                                radius = outerR * 1.15f,
+                            ),
+                            radius = outerR - 1.dp.toPx(),
+                            center = center,
+                        )
                         drawCircle(
                             brush = Brush.linearGradient(
                                 colors = listOf(rimTop, rimBottom),
-                                start = Offset.Zero,
-                                end = Offset(size.width, size.height),
+                                start = Offset(
+                                    size.width * (0.25f - lightBiasX * 0.25f),
+                                    size.height * (0.25f - lightBiasY * 0.25f),
+                                ),
+                                end = Offset(
+                                    size.width * (0.75f + lightBiasX * 0.25f),
+                                    size.height * (0.75f + lightBiasY * 0.25f),
+                                ),
                             ),
                             radius = outerR - 1.dp.toPx(),
                             center = center,
                             style = Stroke(width = 1.4.dp.toPx()),
                         )
 
-                        val segR = outerR - 10.dp.toPx()
-                        val segStroke = 7.dp.toPx()
+                        // 60 precision chronometer tick marks around outer bezel
+                        val tickOuter = outerR - 3.5.dp.toPx()
+                        for (i in 0 until 60) {
+                            val isMajor = i % 5 == 0
+                            val tickInner = tickOuter - if (isMajor) 3.dp.toPx() else 1.7.dp.toPx()
+                            val angle = (i * 6.0 - 90.0) * PI / 180.0
+                            val ca = cos(angle).toFloat()
+                            val sa = sin(angle).toFloat()
+                            drawLine(
+                                color = if (isMajor) tickColor.copy(alpha = 0.72f) else tickColor.copy(alpha = 0.35f),
+                                start = Offset(center.x + ca * tickInner, center.y + sa * tickInner),
+                                end = Offset(center.x + ca * tickOuter, center.y + sa * tickOuter),
+                                strokeWidth = if (isMajor) 1.2.dp.toPx() else 0.7.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+
+                        val segR = outerR - 13.dp.toPx()
+                        val segStroke = 6.dp.toPx()
                         val segSize = Size(segR * 2f, segR * 2f)
                         val segTopLeft = Offset(center.x - segR, center.y - segR)
+                        val capInsetDeg = 3.2f
 
                         snapshot.slots.forEach { slot ->
                             val segStartFrac = (slot.startMinutes - officialStart).toFloat() / totalSpan
                             val segEndFrac = (slot.endMinutes - officialStart).toFloat() / totalSpan
-                            val a0 = startSweepAngle + segStartFrac * totalSweepAngle
-                            val sweep = ((segEndFrac - segStartFrac) * totalSweepAngle).coerceAtLeast(6f)
+                            val rawStart = startSweepAngle + segStartFrac * totalSweepAngle
+                            val rawSweep = (segEndFrac - segStartFrac) * totalSweepAngle
+                            val a0 = rawStart + capInsetDeg
+                            val sweep = (rawSweep - capInsetDeg * 2f).coerceAtLeast(4f)
+                            val emphasized = slot.hasClass || !hasAnyClass
                             val baseColor = when {
-                                slot.isPast && slot.hasClass -> pastSegColor
+                                slot.isPast && emphasized -> pastSegColor
                                 slot.isPast -> pastSegColor.copy(alpha = 0.14f)
-                                slot.isActive -> classSegColor
-                                slot.hasClass -> classSegColor
+                                emphasized -> classSegColor
                                 else -> idleSegColor
                             }
                             drawArc(
@@ -1129,10 +1176,10 @@ fun BellsOrbitalHero(
                                 useCenter = false,
                                 topLeft = segTopLeft,
                                 size = segSize,
-                                style = Stroke(width = segStroke, cap = StrokeCap.Butt),
+                                style = Stroke(width = segStroke, cap = StrokeCap.Round),
                             )
                             if (slot.isActive) {
-                                val filledSweep = (sweep * slot.progress.coerceIn(0.06f, 1f)).coerceAtLeast(4f)
+                                val filledSweep = (sweep * slot.progress.coerceIn(0.06f, 1f)).coerceAtLeast(3f)
                                 drawArc(
                                     color = accent,
                                     startAngle = a0,
@@ -1140,7 +1187,7 @@ fun BellsOrbitalHero(
                                     useCenter = false,
                                     topLeft = segTopLeft,
                                     size = segSize,
-                                    style = Stroke(width = segStroke, cap = StrokeCap.Butt),
+                                    style = Stroke(width = segStroke, cap = StrokeCap.Round),
                                 )
                                 val tipRad = (a0 + filledSweep) * PI / 180.0
                                 val tipPos = Offset(
@@ -1152,20 +1199,26 @@ fun BellsOrbitalHero(
                             }
                         }
 
-                        // Subtle inner hairline ring for depth
+                        // Subtle inner recessed hairline ring for depth
                         drawCircle(
-                            color = colors.border.copy(alpha = 0.5f),
+                            color = colors.border.copy(alpha = 0.6f),
                             radius = segR - 9.dp.toPx(),
                             center = center,
                             style = Stroke(width = 0.8.dp.toPx()),
                         )
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.graphicsLayer {
+                            translationX = lightBiasX * parallaxPx
+                            translationY = lightBiasY * parallaxPx
+                        },
+                    ) {
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
                                 text = clockHHMM,
                                 style = ZifraTypography.tabular(MaterialTheme.typography.titleLarge).copy(
-                                    fontSize = 18.sp,
+                                    fontSize = 19.sp,
                                     fontWeight = FontWeight.Bold,
                                 ),
                                 color = colors.textPrimary,
@@ -1174,7 +1227,7 @@ fun BellsOrbitalHero(
                             Text(
                                 text = clockSS,
                                 style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
                                 ),
                                 color = colors.textSecondary,

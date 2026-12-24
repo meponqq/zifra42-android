@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -62,8 +63,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -996,22 +995,79 @@ fun ZifraSwitch(
     enabled: Boolean = true,
 ) {
     val colors = LocalZifraColors.current
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        enabled = enabled,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = colors.onAccent,
-            checkedTrackColor = colors.accent,
-            uncheckedThumbColor = colors.textSecondary,
-            uncheckedTrackColor = colors.surfaceElevated,
-            uncheckedBorderColor = colors.border,
-            checkedBorderColor = colors.accent,
-            disabledCheckedTrackColor = colors.surfaceSelected,
-            disabledUncheckedTrackColor = colors.surface,
-        ),
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val targetTrack = when {
+        !enabled && checked -> colors.surfaceSelected
+        !enabled -> colors.surface
+        checked -> colors.accent
+        else -> colors.surfaceElevated
+    }
+    val targetBorder = when {
+        !enabled -> colors.border.copy(alpha = 0.5f)
+        checked -> colors.accent
+        else -> colors.border
+    }
+    val targetThumb = when {
+        !enabled -> colors.textSecondary.copy(alpha = 0.5f)
+        checked -> colors.onAccent
+        else -> colors.textSecondary
+    }
+    val trackColor by animateColorAsState(
+        targetValue = targetTrack,
+        animationSpec = if (animationsEnabled) tween(durationMillis = 160, easing = ZifraMotion.standardEase) else snap(),
+        label = "zifraSwitchTrack",
     )
+    val borderColor by animateColorAsState(
+        targetValue = targetBorder,
+        animationSpec = if (animationsEnabled) tween(durationMillis = 160, easing = ZifraMotion.standardEase) else snap(),
+        label = "zifraSwitchBorder",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = targetThumb,
+        animationSpec = if (animationsEnabled) tween(durationMillis = 160, easing = ZifraMotion.standardEase) else snap(),
+        label = "zifraSwitchThumb",
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 23.dp else 3.dp,
+        animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
+        label = "zifraSwitchThumbOffset",
+    )
+    val interactionModifier = if (onCheckedChange != null) {
+        val interactionSource = remember { MutableInteractionSource() }
+        Modifier.toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            interactionSource = interactionSource,
+            indication = null,
+            onValueChange = onCheckedChange,
+        )
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier
+            .size(width = 48.dp, height = 36.dp)
+            .then(interactionModifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 46.dp, height = 26.dp)
+                .clip(CircleShape)
+                .background(trackColor)
+                .border(1.dp, borderColor, CircleShape),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(x = thumbOffset.roundToPx(), y = 0) }
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(thumbColor),
+            )
+        }
+    }
 }
 
 @Composable

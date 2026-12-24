@@ -1094,55 +1094,101 @@ fun BellsSheet(
                                         }
                                     }
                                 } else {
+                                    val isPastSlot = isToday && effectiveNowMinutes >= row.endMinutes
+                                    val isNextSlot = isToday && !isLive && !isPastSlot &&
+                                        currentRows.firstOrNull { effectiveNowMinutes < it.startMinutes }?.pair == row.pair
+                                    val statusSubtitle = when {
+                                        isLive -> "Идёт сейчас"
+                                        isNextSlot -> "Ближайшая"
+                                        isPastSlot -> "Завершена"
+                                        else -> "1 ч 15 мин"
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (isLive) colors.scheduleAccent else colors.surfaceSelected)
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                .size(30.dp)
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(
+                                                    when {
+                                                        isLive -> colors.scheduleAccent
+                                                        isNextSlot -> colors.scheduleAccent.copy(alpha = 0.16f)
+                                                        else -> colors.surfaceSelected
+                                                    },
+                                                ),
+                                            contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
-                                                text = "${row.pair}-я пара",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 12.sp,
+                                                text = "${row.pair}",
+                                                style = ZifraTypography.tabular(MaterialTheme.typography.titleSmall).copy(
+                                                    fontSize = 14.sp,
                                                     fontWeight = FontWeight.Bold,
                                                 ),
-                                                color = if (isLive) colors.onAccent else colors.textPrimary,
+                                                color = when {
+                                                    isLive -> colors.onAccent
+                                                    isNextSlot -> colors.scheduleAccent
+                                                    isPastSlot -> colors.textSecondary
+                                                    else -> colors.textPrimary
+                                                },
                                             )
                                         }
-                                        if (isLive) {
-                                            LiveBreathingDot(color = colors.scheduleAccent, size = 5.5.dp)
-                                        }
-                                        Text(
-                                            text = "75 мин",
+                                        Column(
                                             modifier = Modifier.weight(1f),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.textSecondary,
-                                        )
+                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${row.pair}-я пара",
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    ),
+                                                    color = if (isPastSlot) colors.textSecondary else colors.textPrimary,
+                                                )
+                                                if (isLive) {
+                                                    LiveBreathingDot(color = colors.scheduleAccent, size = 5.dp)
+                                                }
+                                            }
+                                            Text(
+                                                text = statusSubtitle,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                                color = if (isLive || isNextSlot) colors.scheduleAccent else colors.textSecondary,
+                                            )
+                                        }
                                         Box(
                                             modifier = Modifier
-                                                .clip(ZifraShapes.tiny)
-                                                .background(if (isLive) colors.scheduleAccent.copy(alpha = 0.14f) else colors.surfaceElevated)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    if (isLive) colors.scheduleAccent.copy(alpha = 0.14f)
+                                                    else colors.surfaceElevated,
+                                                )
                                                 .border(
                                                     1.dp,
-                                                    if (isLive) colors.scheduleAccent.copy(alpha = 0.30f) else colors.border.copy(alpha = 0.7f),
-                                                    ZifraShapes.tiny,
+                                                    if (isLive) colors.scheduleAccent.copy(alpha = 0.34f)
+                                                    else colors.border.copy(alpha = 0.8f),
+                                                    RoundedCornerShape(8.dp),
                                                 )
-                                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
                                         ) {
                                             Text(
                                                 text = "${formatClock(row.startMinutes)} - ${formatClock(row.endMinutes)}",
-                                                style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall).copy(
-                                                    fontSize = 13.sp,
+                                                style = ZifraTypography.tabular(MaterialTheme.typography.titleSmall).copy(
+                                                    fontSize = 14.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                 ),
-                                                color = if (isLive) colors.scheduleAccent else colors.textPrimary,
+                                                color = when {
+                                                    isLive -> colors.scheduleAccent
+                                                    isPastSlot -> colors.textSecondary
+                                                    else -> colors.textPrimary
+                                                },
                                             )
                                         }
                                     }
