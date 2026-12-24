@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_refresh_desc">Обновить виджет</string>
-    <string name="widget_refresh_symbol">↻</string>
+    <string name="widget_schedule_description">Текущая пара, кабинет и следующие занятия. Измените размер, чтобы увидеть больше пар.</string>
+    <string name="widget_preview_header">Цифра 42   ·   Расписание</string>
+    <string name="widget_preview_title">Текущая пара</string>
+    <string name="widget_preview_room">Кабинет</string>
+    <string name="widget_preview_detail">Время окончания</string>
+    <string name="widget_preview_next">Далее  ·  Следующая пара</string>
+    <string name="widget_refresh_desc">Обновить расписание</string>
     <string name="shortcut_today">Сегодня</string>
     <string name="shortcut_week">Неделя</string>
     <string name="shortcut_bells">Звонки</string>

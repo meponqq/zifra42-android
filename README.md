@@ -1,8 +1,8 @@
 <div align="center">
 
-# Цифра 42 (Zifra 42 Android)
+<img src="docs/media/hero-banner.png" width="100%" alt="Цифра 42 (Zifra 42 Android) — Graphite, 3D, Adaptive Widgets, Android 16 Live Updates" />
 
-**Нативный Android-клиент учебного сервиса с чистым дизайном Graphite, 3D-онбордингом, аналитикой ЭИОС и мгновенными уведомлениями**
+<br />
 
 [![Release](https://img.shields.io/github/v/release/meponqq/zifra42-android?style=for-the-badge&color=18181B)](https://github.com/meponqq/zifra42-android/releases)
 [![Android CI](https://img.shields.io/github/actions/workflow/status/meponqq/zifra42-android/android-ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/meponqq/zifra42-android/actions/workflows/android-ci.yml)
@@ -11,9 +11,23 @@
 [![Min SDK](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](app/build.gradle.kts)
 [![License](https://img.shields.io/badge/Client-GPL--3.0--only-blue?style=for-the-badge)](LICENSE)
 
-[Скачать APK](https://github.com/meponqq/zifra42-android/releases/latest) · [Условия API](API_TERMS_OF_SERVICE.md) · [Конфиденциальность](PRIVACY.md) · [Как помочь](CONTRIBUTING.md) · [API Docs](https://github.com/meponqq/zifra42-api-docs)
+[**Скачать v0.10.0**](https://github.com/meponqq/zifra42-android/releases/latest) · [**Видео 1080p60 MP4**](https://github.com/meponqq/zifra42-android/releases/download/v0.10.0/zifra42-promo-1080p60.mp4) · [**Презентация**](docs/presentation/index.html) · [Условия API](API_TERMS_OF_SERVICE.md) · [Конфиденциальность](PRIVACY.md) · [Как помочь](CONTRIBUTING.md) · [API Docs](https://github.com/meponqq/zifra42-api-docs)
 
 </div>
+
+---
+
+## В действии
+
+<p align="center">
+  <a href="https://github.com/meponqq/zifra42-android/releases/download/v0.10.0/zifra42-promo-1080p60.mp4">
+    <img src="docs/media/zifra42-showcase.gif" width="860" alt="Цифра 42 v0.10.0 — 3D-онбординг, Graphite UI, адаптивные виджеты и Android 16 Live Updates" />
+  </a>
+</p>
+
+<p align="center">
+  <sub><a href="https://github.com/meponqq/zifra42-android/releases/download/v0.10.0/zifra42-promo-1080p60.mp4">Смотреть полную версию со звуком (1080p60 MP4)</a> · <a href="docs/presentation/index.html">Интерактивная презентация</a></sub>
+</p>
 
 ---
 
@@ -24,21 +38,38 @@
     <th align="center">3D-онбординг</th>
     <th align="center">Главная (Graphite)</th>
     <th align="center">Расписание звонков</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/onboarding-intro.png" width="240" alt="3D-онбординг Цифра 42" /></td>
-    <td align="center"><img src="docs/screenshots/home-dark.png" width="240" alt="Главная Graphite без стрелок дней" /></td>
-    <td align="center"><img src="docs/screenshots/bells-sheet.png" width="240" alt="Расписание звонков" /></td>
-  </tr>
-  <tr>
     <th align="center">ЭИОС и аналитика</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/onboarding-intro.png" width="210" alt="3D-онбординг Цифра 42" /></td>
+    <td align="center"><img src="docs/screenshots/home-dark.png" width="210" alt="Главная Graphite без стрелок дней" /></td>
+    <td align="center"><img src="docs/screenshots/bells-sheet.png" width="210" alt="Расписание звонков" /></td>
+    <td align="center"><img src="docs/screenshots/eios-dark.png" width="210" alt="ЭИОС оценки и посещаемость" /></td>
+  </tr>
+  <tr>
+    <th align="center">Уведомления и Graphite UI</th>
     <th align="center">Профиль</th>
     <th align="center">О приложении (BuildIdentity)</th>
+    <th align="center">Просмотрщик PDF</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/eios-dark.png" width="240" alt="ЭИОС оценки и посещаемость" /></td>
-    <td align="center"><img src="docs/screenshots/profile-dark.png" width="240" alt="Профиль и настройки" /></td>
-    <td align="center"><img src="docs/screenshots/profile-about.png" width="240" alt="О приложении и метаданные сборки" /></td>
+    <td align="center"><img src="docs/screenshots/settings-notifications.png" width="210" alt="Настройки уведомлений и переключатели 44x26" /></td>
+    <td align="center"><img src="docs/screenshots/profile-dark.png" width="210" alt="Профиль и настройки" /></td>
+    <td align="center"><img src="docs/screenshots/profile-about.png" width="210" alt="О приложении и метаданные сборки" /></td>
+    <td align="center"><img src="docs/screenshots/material-viewer-page1.png" width="210" alt="Просмотрщик PDF" /></td>
+  </tr>
+</table>
+
+<h3 align="center">Новое в v0.10.0: Адаптивные виджеты и Android 16 Live Updates</h3>
+
+<table align="center">
+  <tr>
+    <th align="center">4 адаптивных виджета Graphite (4×1 · 4×2 · 4×3 · 2×2)</th>
+    <th align="center">Android 16 ProgressStyle Live Update (API 36)</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/widgets-graphite.png" width="380" alt="Адаптивные виджеты Graphite 4 размеров" /></td>
+    <td align="center"><img src="docs/screenshots/live-update.png" width="380" alt="Android 16 ProgressStyle Live Update уведомление" /></td>
   </tr>
 </table>
 
@@ -48,20 +79,19 @@
   <a href="docs/screenshots/onboarding-eios.png">ЭИОС в 3D</a> ·
   <a href="docs/screenshots/onboarding-appearance.png">Палитры в 3D</a> ·
   <a href="docs/screenshots/auth-screen.png">Экран входа</a> ·
-  <a href="docs/screenshots/reminder-notification.png">Уведомление</a> ·
-  <a href="docs/screenshots/material-viewer-page1.png">Просмотрщик PDF</a> ·
+  <a href="docs/screenshots/reminder-notification.png">Напоминание</a> ·
   <a href="docs/screenshots/tour-spotlight.png">Экскурсия</a>
 </p>
 
 ## Основные возможности
 
-- **Дизайн-система Graphite:** строгий монохром (`#F2F2F5` / `#18181B`), 6 палитр, 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), статические TTF `Onest` / `Manrope` / `Inter` / `Montserrat`, адаптивные экраны (телефон и планшет `>= 840dp`).
-- **3D-онбординг на Filament:** 4 интерактивных шага (`cockpit.glb`, Apache-2.0), поворот корпуса, обзор 360°, синхронные звонки и адаптивный энергосберегающий режим (`ZifraMotionPolicy`).
-- **Расписание:** день и неделя, свайпы без лишних стрелок, минималистичный статус-блок `ScheduleLiveHeroCard` с пропорциональной шкалой дня, цифровые часы с выровненной 6-парной матрицей в `BellsSheet`, 6-дневная полоса `DayStrip`, календарь на `HorizontalPager`, поиск, избранные группы, заметки, экспорт `.ics`, импорт в календарь Android, привязка не-администраторов к своей группе из ЭИОС.
-- **ЭИОС и аналитика (`v0.8.1`):** мгновенное открытие из кэша и поэтапная дозагрузка вкладок, графики на Jetpack Compose `Canvas` (средний балл по предметам, динамика оценок, распределение `5/4/3/2`), поиск/сортировка предметов, калькулятор «сколько пятёрок до 4,50», каталог преподавателей и студентов с запуском диалога прямо из карточки предмета, комнаты, задания с multipart-загрузкой файлов (до 5 файлов / 20 МБ), онлайн-курсы и просмотр PDF/изображений.
-- **Мгновенные уведомления (App-First + optional FCM):** data-only FCM строго в `official` flavor (`community`/`dev` на 100% без Google-зависимостей; при активном FCM фоновая плашка отключается), прямой SSE-канал доставки (`<1 сек`) как FOSS-fallback, скрываемая системная плашка, in-process режим без плашки, утренние (`07:40`) и воскресные (`18:00`) сводки, выбор режима (`Приложение` / `Приложение + TG` / `Только Telegram`), напоминания о парах (`5/10/15/30 мин`), виджет и 4 app shortcuts.
-- **Новости и обновления:** лента новостей и релизов с комментариями и реакциями, встроенный `AppUpdater` с каналами `Релиз`/`Бета`, защитой от перезаписи форков официальными APK, лимитом загрузки 120 МБ и потоковой проверкой SHA-256.
-- **Производительность и безопасность:** ленивый `AppContainer` + `prewarmAsync()`, ART `baseline-prof.txt` (HSP) + `R8 Full Mode`, Android Keystore AES-256-GCM для refresh-токена, короткоживущий access JWT (2ч) только в памяти (с single-flight ротацией), `BiometricGate` (`CryptoObject`), `FLAG_SECURE`, `ConnectionSpec.MODERN_TLS`, строгая валидация `isSafeExternalUrl()` / `ALLOWED_LAUNCH_TARGETS` / deep-link `code`+`state`, `autoVerify` App Links, SLSA Build Provenance.
+- **Дизайн-система Graphite:** строгий монохром (`#F2F2F5` / `#18181B`), 6 палитр, 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), статические TTF `Onest` / `Manrope` / `Inter` / `Montserrat`, переработанные переключатели `44×26 dp` с плавным перетаскиванием, адаптивные экраны (телефон и планшет `>= 840dp`).
+- **3D-онбординг на Filament:** 4 интерактивных шага (`cockpit.glb`, Apache-2.0), поворот корпуса, обзор 360°, синхронные звонки и энергосберегающий режим (`ZifraMotionPolicy`).
+- **Расписание и единый кэш Room (`v0.10.0`):** день и неделя, свайпы без лишних стрелок, компактный `ScheduleLiveHeroCard` (скрывается после учебного дня), выровненная 6-парная матрица в `BellsSheet`, расшифровка корпусов/кабинетов (`1418` -> 1 корпус, 4 этаж, 18 каб.), общий `ScheduleCache.freshestDay()` для приложения и виджета, поиск, заметки, экспорт `.ics` и импорт в календарь Android.
+- **Адаптивные виджеты Graphite (`v0.10.0`):** 4 макета (`4×1`, `4×2`, `4×3`, `2×2`), тёмные пилюли аудиторий `#23252D`, честное сетевое обновление через `WidgetRefreshWorker` с соблюдением `retry_after`, автообновление при смене группы и выходе, кнопка закрепления из профиля.
+- **Android 16 Live Updates & App-First доставка (`v0.10.0`):** promoted ongoing уведомление с чистой адаптивной шкалой Graphite `ProgressStyle` (подстраивается под светлую и тёмную тему Android 16, живой хронометр и компактный статус-чип), data-only FCM строго в `official` flavor (`community`/`dev` полностью без Google-зависимостей), прямой SSE-канал (`<1 сек`) как FOSS-fallback, скрываемые чипы дней сводок, утренние (`07:40`) и воскресные (`18:00`) дайджесты.
+- **ЭИОС и аналитика:** мгновенное открытие из кэша и поэтапная дозагрузка вкладок, графики на Jetpack Compose `Canvas` (средний балл по предметам, динамика оценок, распределение `5/4/3/2`), поиск/сортировка, калькулятор «до 4,50», каталог преподавателей и студентов с запуском диалога прямо из карточки предмета, задания с multipart-загрузкой файлов (до 5 файлов / 20 МБ), онлайн-курсы и встроенный просмотрщик PDF.
+- **Безопасность и релизы (`v0.10.0`):** ленивый `AppContainer` + `prewarmAsync()`, ART `baseline-prof.txt` + `R8 Full Mode`, Android Keystore AES-256-GCM для refresh-токена, короткоживущий access JWT (2ч) только в памяти, `BiometricGate` (`CryptoObject`), `FLAG_SECURE`, `ConnectionSpec.MODERN_TLS`, строгий `release.yml` без fallback на debug APK, обязательная проверка `apksigner` и SLSA Build Provenance.
 
 ## Стек
 
@@ -71,9 +101,10 @@
 | Навигация | Navigation 3 (`ZifraBottomNavigation` / `ZifraNavigationRail`) |
 | Архитектура | MVVM + Repository + UDF, `StateFlow`, Coroutines, ручной `AppContainer` |
 | Сеть и кэш | Retrofit 3, OkHttp 5, `kotlinx.serialization`, Room `2.8.5` (TTL 30 дней) |
+| Виджеты и пуши | RemoteViews (`4×1/4×2/4×3/2×2`), WorkManager, Android 16 `ProgressStyle`, FCM / SSE |
 | Хранилища и защита | DataStore Preferences, Android Keystore AES-256-GCM, BiometricPrompt |
 | 3D и медиа | Google Filament `1.82.0` (`cockpit.glb`), `PdfRenderer` + `LruCache(5)` |
-| Релизы и CI | GitHub Actions (`Android CI`, `Dependency Review`, `CodeQL`, `Release` + SLSA) |
+| Релизы и CI | GitHub Actions (`Android CI`, `Dependency Review`, `CodeQL`, `Release` + `apksigner` + SLSA) |
 
 ## Licensing & Architecture
 
@@ -98,21 +129,23 @@ Copy-Item .env.example .env
 $env:JAVA_HOME = "$env:LOCALAPPDATA\Programs\Eclipse Adoptium\jdk-21.0.13.9-hotspot"
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
-.\gradlew.bat --no-daemon :app:assembleCommunityDebug :app:testOfficialDebugUnitTest :app:lintOfficialDebug
+.\gradlew.bat --no-daemon --max-workers=2 :app:assembleCommunityDebug :app:testOfficialDebugUnitTest :app:lintOfficialDebug
 ```
 
-Локально проверено на `main`: **132/132 JVM-тестов** (`28` suites), **13/13 instrumented-тестов** (`ZifraAndroidQA`, API 35), `lintOfficialDebug`: **`0 errors`**, `FIREBASE_LEAK_COMMUNITY=0`, гигиена `DASH_HITS=0`, `HARDCODED_HITS=0`.
+Локально проверено для `v0.10.0`: **146/146 JVM-тестов** (`29` suites), `lintOfficialDebug`: **`0 errors`**, **`0 code warnings`**, `FIREBASE_LEAK_COMMUNITY=0`, гигиена `DASH_HITS=0`, `HARDCODED_HITS=0`.
 
 ### Проверка подписанного APK
 
 ```powershell
-Get-FileHash .\zifra42-v0.9.0-arm64-v8a.apk -Algorithm SHA256
+Get-FileHash .\zifra42-v0.10.0-arm64-v8a.apk -Algorithm SHA256
 ```
 
 Сравните значение с файлом `SHA256SUMS.txt` из соответствующего [GitHub Release](https://github.com/meponqq/zifra42-android/releases).
 
 ## Сообщество и документация
 
+- [`docs/presentation/index.html`](docs/presentation/index.html) - интерактивная веб-презентация (9 слайдов в стиле Graphite, клавиатурная навигация и свайпы).
+- [`docs/WIDGET.md`](docs/WIDGET.md) - архитектура адаптивных виджетов и правила кэширования.
 - [`BUILDING.md`](BUILDING.md) - самостоятельная сборка, flavor-варианты (`official` / `community` / `dev`), кастомная подпись и 12 полей метаданных сборки.
 - [`FORKING.md`](FORKING.md) - создание форков, смена `applicationId` / имени / иконки, атрибуция и правила API.
 - [`NOTICE`](NOTICE) - уведомление об авторстве (GPL-3.0 Section 7(b)).

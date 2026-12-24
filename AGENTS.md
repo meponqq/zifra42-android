@@ -20,8 +20,11 @@
 `main`). Закрытый Rust-бэкенд, Telegram-бот и секреты остаются в приватном
 `meponqq/zifra42bot`. Публичный API: `https://zifra42.dpdns.org/`.
 
-Текущая версия по умолчанию: `0.1.0-beta.1` (`versionCode 1`); CI-сборки
+Текущая версия по умолчанию: `0.9.2` (`versionCode 1`); CI-сборки
 передают `-PoverrideVersionName` и `-PoverrideVersionCode`.
+
+Варианты сборки: `official`, `community`, `dev`. Для тестов и lint указывайте
+вариант явно. Актуальная проверка виджетов и ограничения в `docs/WIDGET.md`.
 
 ## Что работает
 
@@ -52,10 +55,10 @@
   Graphite (`ZifraScheduleWidgetProvider`), 4 app shortcuts,
   `profileinstaller:1.4.1`, opt-in `-PreleaseAbiSplits=true`.
 - **Двухканальные авторелизы и обновления:** `.github/workflows/release.yml`
-  (авто-Beta `v0.1.0-beta.<run_number>` на `push` в `main` + Stable по
+  (авто-Beta `v<next-minor>.0-beta.<run_number>` на `push` в `main` + Stable по
   чистому тегу `v*` или `workflow_dispatch`), переключатель `Релиз` / `Бета`
   в профиле и `AppUpdater` с обязательной потоковой проверкой SHA-256.
-- **Тесты и качество:** **71/71 JVM-тест** (`17` suites), **12/12
+- **Архив тестов 23.12.2026:** **71/71 JVM-тест** (`17` suites), **12/12
   instrumented-тестов** на `emulator-5582`, lint `0 errors, 3 warnings,
   0 hints` (только уведомления о новых версиях Gradle/Kotlin).
 - **Телеметрия и Open-Source безопасность:** `core/telemetry/AppTelemetry.kt`
@@ -80,7 +83,7 @@
 
 | Компонент | Версия |
 |---|---|
-| AGP / Gradle / Kotlin | `9.5.3` / `9.6.0` / `2.4.21` |
+| AGP / Gradle / Kotlin | `9.5.3` / `9.9.4` / `2.4.21` |
 | Compose BOM / Material 3 | `2026.12.00` / `1.5.0` |
 | Navigation 3 / Room / KSP | `1.2.2` / `2.8.5` / `2.3.16` |
 | Retrofit / OkHttp / Coroutines | `3.0.0` / `5.5.1` / `1.11.0` |
@@ -92,12 +95,12 @@
 $env:JAVA_HOME = "$env:LOCALAPPDATA\Programs\Eclipse Adoptium\jdk-21.0.13.9-hotspot"
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
-.\gradlew.bat --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+.\gradlew.bat --no-daemon :app:assembleOfficialDebug :app:testOfficialDebugUnitTest :app:lintOfficialDebug
 ```
 
 PNG с AVD снимать в `/sdcard` и забирать через `adb pull` (не PowerShell `>`).
 
-## Проверено 23.12.2026
+## Архив проверок 23.12.2026
 
 - APK (debug, universal): `52 229 950` байт, SHA-256
   `ccdd1a2acbd6fd985fa54ed622d3f26d26069b7a35e4fdacf57da5c67fa2bdd7`.

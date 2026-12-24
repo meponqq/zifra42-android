@@ -57,11 +57,12 @@ jobs:
 
       - name: Resolve release metadata
         id: meta
+        env:
+          INPUT_VER: ${{ github.event.inputs.version }}
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             CHANNEL="${{ github.event.inputs.channel }}"
-            INPUT_VER="${{ github.event.inputs.version }}"
             if [ "$CHANNEL" = "stable" ]; then
               if [ -z "$INPUT_VER" ]; then
                 echo "Error: version input is required for stable release." >&2
@@ -113,6 +114,10 @@ jobs:
             PRERELEASE="true"
             MAKE_LATEST="false"
           fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release version" >&2
+            exit 1
+          fi
           VERSION_NAME="${TAG#v}"
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -132,7 +137,7 @@ jobs:
             -PoverrideVersionName="${{ steps.meta.outputs.version_name }}" \
             -PoverrideVersionCode="${{ github.run_number }}"
 
-      - name: Build APKs (signed release when keystore secrets exist, else debug universal)
+      - name: Build and verify signed APKs
         id: build
         shell: bash
         env:
@@ -155,33 +160,33 @@ jobs:
             mkdir -p app/src/official
             echo "$FIREBASE_GS_B64" | base64 -d > app/src/official/google-services.json
           fi
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > /tmp/upload.jks
-            ./gradlew --no-daemon :app:assembleOfficialRelease -PreleaseAbiSplits=true \
-              -PoverrideVersionName="$VER" \
-              -PoverrideVersionCode="$CODE" \
-              -Pandroid.injected.signing.store.file=/tmp/upload.jks \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="${KEY_PASS:-$KEYSTORE_PASS}"
-            rm -f /tmp/upload.jks
-            for apk in app/build/outputs/apk/official/release/*.apk; do
-              base="$(basename "$apk")"
-              case "$base" in
-                *arm64-v8a*) cp "$apk" "release-assets/zifra42-${TAG}-arm64-v8a.apk" ;;
-                *armeabi-v7a*) cp "$apk" "release-assets/zifra42-${TAG}-armeabi-v7a.apk" ;;
-                *universal*) cp "$apk" "release-assets/zifra42-${TAG}-universal.apk" ;;
-                *) cp "$apk" "release-assets/zifra42-${TAG}.apk" ;;
-              esac
-            done
-            echo "artifact_mode=release" >> "$GITHUB_OUTPUT"
-          else
-            ./gradlew --no-daemon :app:assembleOfficialDebug \
-              -PoverrideVersionName="$VER" \
-              -PoverrideVersionCode="$CODE"
-            cp app/build/outputs/apk/official/debug/app-official-debug.apk "release-assets/zifra42-${TAG}-universal-debug.apk"
-            echo "artifact_mode=debug-unsigned" >> "$GITHUB_OUTPUT"
-          fi
+          : "${KEYSTORE_B64:?Missing signing keystore}" "${KEYSTORE_PASS:?Missing signing password}" "${KEY_ALIAS:?Missing signing alias}"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          test -x "$APKSIGNER"
+          echo "$KEYSTORE_B64" | base64 -d > /tmp/upload.jks
+          ./gradlew --no-daemon :app:assembleOfficialRelease -PreleaseAbiSplits=true \
+            -PoverrideVersionName="$VER" \
+            -PoverrideVersionCode="$CODE" \
+            -Pandroid.injected.signing.store.file=/tmp/upload.jks \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="${KEY_PASS:-$KEYSTORE_PASS}"
+          EXPECTED="$(keytool -exportcert -alias "$KEY_ALIAS" -keystore /tmp/upload.jks -storepass:env KEYSTORE_PASS | sha256sum | cut -d' ' -f1)"
+          rm -f /tmp/upload.jks
+          for apk in app/build/outputs/apk/official/release/*.apk; do
+            CERTS="$("$APKSIGNER" verify --print-certs "$apk")"
+            grep -Fxq "Signer #1 certificate SHA-256 digest: $EXPECTED" <<< "$CERTS"
+            base="$(basename "$apk")"
+            case "$base" in
+              *arm64-v8a*) cp "$apk" "release-assets/zifra42-${TAG}-arm64-v8a.apk" ;;
+              *armeabi-v7a*) cp "$apk" "release-assets/zifra42-${TAG}-armeabi-v7a.apk" ;;
+              *universal*) cp "$apk" "release-assets/zifra42-${TAG}-universal.apk" ;;
+              *) echo "Unexpected ABI"; exit 1 ;;
+            esac
+          done
+          for abi in arm64-v8a armeabi-v7a universal; do
+            test -s "release-assets/zifra42-${TAG}-$abi.apk"
+          done
           (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
           cat release-assets/SHA256SUMS.txt
 
@@ -205,10 +210,6 @@ jobs:
           {
             echo "## Zifra 42 Android ${TAG} (${CHANNEL_BADGE})"
             echo ""
-            if [ "${{ steps.build.outputs.artifact_mode }}" = "debug-unsigned" ]; then
-              echo "> Сборка опубликована как debug APK (релизный upload keystore пока не настроен в GitHub Secrets)."
-              echo ""
-            fi
             echo "### Новое"
             git log $RANGE --pretty=format:"- %s (\`%h\`)" | grep -E '^- (feat|add)' || echo "- Нет новых функций"
             echo ""

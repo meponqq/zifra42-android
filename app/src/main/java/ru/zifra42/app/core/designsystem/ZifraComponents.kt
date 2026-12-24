@@ -46,6 +46,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -993,78 +1000,74 @@ fun ZifraSwitch(
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    onDragChange: ((Boolean) -> Unit)? = onCheckedChange,
 ) {
     val colors = LocalZifraColors.current
-    val animationsEnabled = LocalZifraAnimationsEnabled.current
-    val targetTrack = when {
-        !enabled && checked -> colors.surfaceSelected
-        !enabled -> colors.surface
-        checked -> colors.accent
-        else -> colors.surfaceElevated
-    }
-    val targetBorder = when {
-        !enabled -> colors.border.copy(alpha = 0.5f)
-        checked -> colors.accent
-        else -> colors.border
-    }
-    val targetThumb = when {
-        !enabled -> colors.textSecondary.copy(alpha = 0.5f)
-        checked -> colors.onAccent
-        else -> colors.textSecondary
-    }
-    val trackColor by animateColorAsState(
-        targetValue = targetTrack,
-        animationSpec = if (animationsEnabled) tween(durationMillis = 160, easing = ZifraMotion.standardEase) else snap(),
-        label = "zifraSwitchTrack",
+    val motion = LocalZifraAnimationsEnabled.current
+    val pressed by interactionSource.collectIsPressedAsState()
+    val onDrag by rememberUpdatedState(onDragChange)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var drag by remember(checked) { mutableFloatStateOf(Float.NaN) }
+    val resting by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = if (motion) tween(190, easing = ZifraMotion.standardEase) else snap(),
+        label = "switchPosition",
     )
-    val borderColor by animateColorAsState(
-        targetValue = targetBorder,
-        animationSpec = if (animationsEnabled) tween(durationMillis = 160, easing = ZifraMotion.standardEase) else snap(),
-        label = "zifraSwitchBorder",
+    val position = if (drag.isNaN()) resting else drag
+    val held = pressed || !drag.isNaN()
+    val width by animateDpAsState(
+        targetValue = if (held) 24.dp else 20.dp,
+        animationSpec = if (motion) tween(110) else snap(),
+        label = "switchPress",
     )
-    val thumbColor by animateColorAsState(
-        targetValue = targetThumb,
-        animationSpec = if (animationsEnabled) tween(durationMillis = 160, easing = ZifraMotion.standardEase) else snap(),
-        label = "zifraSwitchThumb",
+    val track = androidx.compose.ui.graphics.lerp(
+        colors.surfaceElevated,
+        colors.accent.copy(alpha = 0.92f),
+        position,
     )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 23.dp else 3.dp,
-        animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
-        label = "zifraSwitchThumbOffset",
+    val trackBorder = androidx.compose.ui.graphics.lerp(
+        colors.border,
+        Color.Transparent,
+        position,
     )
-    val interactionModifier = if (onCheckedChange != null) {
-        val interactionSource = remember { MutableInteractionSource() }
-        Modifier.toggleable(
-            value = checked,
-            enabled = enabled,
-            role = Role.Switch,
-            interactionSource = interactionSource,
-            indication = null,
-            onValueChange = onCheckedChange,
-        )
-    } else {
-        Modifier
+    val thumb = androidx.compose.ui.graphics.lerp(colors.textSecondary, colors.onAccent, position)
+    val tap = if (onCheckedChange == null) Modifier else Modifier.toggleable(
+        value = checked, enabled = enabled, role = Role.Switch,
+        interactionSource = interactionSource, indication = null, onValueChange = onCheckedChange,
+    )
+    val gesture = if (!enabled || onDragChange == null) Modifier else Modifier.pointerInput(checked, rtl) {
+        val travel = 18.dp.toPx() * if (rtl) -1 else 1
+        detectHorizontalDragGestures(
+            onDragStart = { drag = if (checked) 1f else 0f },
+            onDragCancel = { drag = Float.NaN },
+            onDragEnd = {
+                val value = drag >= 0.5f
+                drag = Float.NaN
+                if (checked != value) onDrag?.invoke(value)
+            },
+        ) { change, dx ->
+            change.consume()
+            drag = (drag + dx / travel).coerceIn(0f, 1f)
+        }
     }
     Box(
-        modifier = modifier
-            .size(width = 48.dp, height = 36.dp)
-            .then(interactionModifier),
+        modifier = modifier.size(48.dp, 48.dp).then(tap).then(gesture),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(width = 46.dp, height = 26.dp)
+                .size(44.dp, 26.dp)
                 .clip(CircleShape)
-                .background(trackColor)
-                .border(1.dp, borderColor, CircleShape),
+                .background(if (enabled) track else colors.surfaceSelected)
+                .border(1.dp, if (enabled) trackBorder else colors.border, CircleShape),
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(
-                modifier = Modifier
-                    .offset { IntOffset(x = thumbOffset.roundToPx(), y = 0) }
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(thumbColor),
+                modifier = Modifier.offset {
+                    IntOffset((3.dp + (38.dp - width) * position).roundToPx(), 0)
+                }.size(width, 20.dp).clip(CircleShape)
+                    .background(if (enabled) thumb else colors.textSecondary.copy(alpha = 0.5f)),
             )
         }
     }

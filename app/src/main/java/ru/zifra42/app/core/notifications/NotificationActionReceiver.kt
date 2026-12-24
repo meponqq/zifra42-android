@@ -1,6 +1,11 @@
 package ru.zifra42.app.core.notifications
 
 import android.content.BroadcastReceiver
+import androidx.core.content.edit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
@@ -43,8 +48,23 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     request,
                 )
             }
+            LessonProgress.UPDATE -> {
+                val pending = goAsync()
+                val app = context.applicationContext
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        withTimeout(8000) { LessonProgress.sync(app) }
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
             ACTION_DISMISS_ONGOING -> {
-                OngoingLessonNotifier.cancel(context)
+                val end = intent.getLongExtra("until", 0)
+                if (end > System.currentTimeMillis()) {
+                    context.getSharedPreferences("ongoing", Context.MODE_PRIVATE).edit { putLong("hiddenEnd", end) }
+                    OngoingLessonNotifier.cancel(context)
+                }
             }
         }
     }

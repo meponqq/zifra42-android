@@ -448,7 +448,6 @@ fun ZifraApp(
                                         notificationsEnabled = settings.notifyClasses,
                                         reminderLeadMinutes = settings.reminderLeadMinutes,
                                         autoDayReminders = settings.autoDayReminders,
-                                        liveLessonNotification = settings.liveLessonNotification,
                                         favoriteGroups = settings.favoriteGroups,
                                         onToggleFavoriteGroup = { group ->
                                             scope.launch { container.settingsStore.toggleFavoriteGroup(group) }

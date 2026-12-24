@@ -35,3 +35,5 @@ Thumbs.db
 # Local AI agent skills (excluded due to mixed upstream licenses)
 .agents/
 
+# Local source index
+/graphify-out/

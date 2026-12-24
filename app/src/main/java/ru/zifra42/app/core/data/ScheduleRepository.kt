@@ -38,7 +38,7 @@ sealed interface LoadResult<out T> {
     ) : LoadResult<Nothing>
 }
 
-private const val MAX_CACHE_AGE_MILLIS = 30L * 24 * 60 * 60 * 1000
+internal const val MAX_CACHE_AGE_MILLIS = 30L * 24 * 60 * 60 * 1000
 private val CACHE_FALLBACK_KINDS = setOf(
     LoadFailureKind.NETWORK,
     LoadFailureKind.TIMEOUT,
@@ -53,7 +53,7 @@ private fun cacheClock(savedAtMillis: Long): String =
 
 fun LoadFailureKind.userMessage(): String = when (this) {
     LoadFailureKind.NOT_AUTHENTICATED ->
-        "Нужен вход в профиль Zifra. Нативный вход ещё не подключён к серверу."
+        "Войдите в профиль, чтобы загрузить расписание."
     LoadFailureKind.EIOS_REQUIRED ->
         "Чтобы видеть расписание своей группы, войдите в ЭИОС."
     LoadFailureKind.GROUP_FORBIDDEN ->
@@ -101,6 +101,16 @@ class RemoteScheduleRepository(
 ) : ScheduleRepository {
     @Volatile
     private var bells: List<ScheduleBell> = CollegeBells.official
+
+    @Volatile
+    internal var refreshAfterMillis: Long = 0
+        private set
+
+    private fun recordDelay(seconds: Int?) {
+        if (seconds != null && seconds > 0) {
+            refreshAfterMillis = maxOf(refreshAfterMillis, nowMillis() + seconds * 1000L)
+        }
+    }
 
     override suspend fun availableGroups(): List<String> {
         val token = tokenProvider() ?: return emptyList()
@@ -180,6 +190,8 @@ class RemoteScheduleRepository(
                 force = if (force) "1" else "0",
             )
             if (!response.isSuccessful) {
+                val retry = response.headers()["Retry-After"]?.toIntOrNull()
+                recordDelay(retry ?: if (response.code() == 429) 60 else null)
                 val failure = if (response.code() == 403) {
                     val rawErr = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
                     if (rawErr.contains("group_forbidden")) LoadFailureKind.GROUP_FORBIDDEN else LoadFailureKind.EIOS_REQUIRED
@@ -189,6 +201,10 @@ class RemoteScheduleRepository(
                 return dayFailure(failure, group, date, subgroup)
             }
             val body = response.body() ?: return LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
+            recordDelay(maxOf(body.retry_after ?: 0, body.cooldown_seconds ?: 0))
+            if ((body.rate_limited || body.eios_restricted) && !body.data_available) {
+                return dayFailure(LoadFailureKind.RATE_LIMITED, group, date, subgroup)
+            }
             val day = body.toDomain(date, bells)
             when {
                 day.eiosRequired -> LoadResult.Failure(LoadFailureKind.EIOS_REQUIRED)

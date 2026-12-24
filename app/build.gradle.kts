@@ -104,7 +104,7 @@ val telegramBotUsername = resolveConfig("ZIFRA_TELEGRAM_BOT_USERNAME", "zifra.te
 val githubRepo = resolveConfig("ZIFRA_GITHUB_REPO", "zifra.githubRepo", "example/zifra42-android")
 val deepLinkScheme = resolveConfig("ZIFRA_DEEP_LINK_SCHEME", "zifra.deepLinkScheme", "zifra42").lowercase()
 
-val resolvedVersionName = (project.findProperty("overrideVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.9.2"
+val resolvedVersionName = (project.findProperty("overrideVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.10.0"
 val gitCommitHash = gitOutput("rev-parse", "--short=12", "HEAD").ifBlank { "unknown" }
 val originUrl = sanitizeRemoteUrl(gitOutput("config", "--get", "remote.origin.url"))
 

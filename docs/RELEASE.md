@@ -7,7 +7,7 @@ Workflow `.github/workflows/release.yml` обслуживает два кана�
 - **Beta (`prerelease: true`, `make_latest: false`):** автоматически
   собирается и публикуется на каждый `push` в `main`, затрагивающий код
   (`docs/**`, `**.md` и `.gitignore` игнорируются). Версия:
-  `v0.1.0-beta.<run_number>`.
+  `v<major>.<next-minor>.0-beta.<run_number>`.
 - **Stable (`prerelease: false`, `make_latest: true`):** публикуется при
   `push` тега без суффикса (например `v0.2.0`), либо вручную через
   `workflow_dispatch` (`channel=stable`, `version=0.2.0`).
@@ -24,9 +24,9 @@ Workflow `.github/workflows/release.yml` обслуживает два кана�
 2. Добавьте в GitHub Secrets: `ANDROID_KEYSTORE_BASE64`,
    `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `KEY_PASSWORD`
    (`ANDROID_KEY_PASSWORD`).
-3. С секретами собирается подписанный `assembleRelease -PreleaseAbiSplits=true`
-   (`arm64-v8a`, `armeabi-v7a`, `universal`). Без секретов публикуется
-   universal debug APK.
+3. Для обоих каналов обязательна подпись `assembleOfficialRelease -PreleaseAbiSplits=true`.
+   Workflow проверяет три APK через `apksigner` и сравнивает сертификат с выбранным alias.
+   При отсутствии ключа, подписи или ABI публикация прерывается.
 4. Ключи, пароли и `local.properties` никогда не попадают в Git.
 
 ## Контрольные суммы и встроенное обновление

@@ -1,6 +1,9 @@
 package ru.zifra42.app
 
 import android.content.Context
+import kotlinx.coroutines.flow.distinctUntilChanged
+import ru.zifra42.app.core.notifications.LessonProgress
+import ru.zifra42.app.feature.widget.WidgetUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -94,7 +97,10 @@ class AppContainer(context: Context) {
     }
 
     val scheduleCache: RoomScheduleCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        RoomScheduleCache(appContext)
+        RoomScheduleCache(appContext, onChanged = {
+            WidgetUpdates.notify(appContext)
+            LessonProgress.request(appContext)
+        })
     }
     val lessonNotesStore: LessonNotesStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         LessonNotesStore(appContext)
@@ -153,7 +159,24 @@ class AppContainer(context: Context) {
         DemoScheduleRepository()
     }
 
+    internal suspend fun hasScheduleSession(): Boolean = sessionStore.restore().let {
+        it.isAuthenticated && it.method != ru.zifra42.app.core.security.AuthMethod.DEMO
+    }
+
     fun prewarmAsync() {
+        startupScope.launch {
+            var initial = true
+            settingsStore.settings.distinctUntilChanged { old, new ->
+                old.group == new.group && old.subgroup == new.subgroup && old.demoMode == new.demoMode &&
+                    old.biometricLockEnabled == new.biometricLockEnabled &&
+                    old.privacyScreenEnabled == new.privacyScreenEnabled &&
+                    old.liveLessonNotification == new.liveLessonNotification && old.deliveryMode == new.deliveryMode
+            }.collect { settings ->
+                WidgetUpdates.notify(appContext)
+                if (!initial || settings.liveLessonNotification) LessonProgress.request(appContext)
+                initial = false
+            }
+        }
         startupScope.launch {
             runCatching { scheduleCache }
             runCatching { authRepository }

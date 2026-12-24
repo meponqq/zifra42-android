@@ -1,5 +1,12 @@
 # Состояние сессии
 
+Релизная подготовка `v0.10.0` от 24.12.2026 поверх `76a4daf`.
+OBSERVED: адаптивные виджеты Graphite (`4×1`, `4×2`, `4×3`, `2×2`), чистый монохромный Android 16 Live Update
+(`promoted=true`, `promotionAllowed=true` на `ZifraLiveQA361` API 36.1 в тёмной теме), переключатели `44×26`,
+единый `ScheduleCache.freshestDay()`, строгая проверка подписи `apksigner` в `release.yml`,
+обновлённый `README.md`, медиа-обложка, видеообзор и интерактивная презентация `docs/presentation/index.html`.
+Ниже сохранена история предыдущих сборок. [Виджет и уведомления](WIDGET.md).
+
 Дата: 23.12.2026. Актуальная сборка `meponqq/zifra42-android` (ветка `main`).
 
 ## Что сделано

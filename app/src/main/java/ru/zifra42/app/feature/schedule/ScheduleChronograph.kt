@@ -389,48 +389,22 @@ fun ScheduleLiveHeroCard(
             fastTickState.value = nextFastTick
         }
     }
-    if (snapshot.totalPairs == 0) return
+    if (snapshot.totalPairs == 0 || snapshot.phase == ChronographPhase.AFTER_DAY) return
 
     val interactionSource = remember { MutableInteractionSource() }
     val focusLesson = snapshot.activeLesson ?: snapshot.nextLesson
     val isLive = snapshot.phase == ChronographPhase.IN_LESSON || snapshot.phase == ChronographPhase.IN_BREAK
     val phaseLabel = when (snapshot.phase) {
-        ChronographPhase.IN_LESSON -> "Идёт ${snapshot.activeLesson?.pairNumber ?: 1}-я пара"
+        ChronographPhase.IN_LESSON -> "${snapshot.activeLesson?.pairNumber ?: 1} пара"
         ChronographPhase.IN_BREAK -> {
             val nextPair = snapshot.nextLesson?.pairNumber
-            if (nextPair != null) "Перемена · до $nextPair-й пары" else "Перемена"
+            if (nextPair != null) "Перемена до $nextPair" else "Перемена"
         }
-        ChronographPhase.BEFORE_DAY -> {
-            val firstPair = snapshot.nextLesson?.pairNumber ?: 1
-            "До $firstPair-й пары"
-        }
-        ChronographPhase.AFTER_DAY -> "День завершён"
+        ChronographPhase.BEFORE_DAY -> "До ${snapshot.nextLesson?.pairNumber ?: 1} пары"
+        ChronographPhase.AFTER_DAY -> ""
     }
-    val countdownText = when (snapshot.phase) {
-        ChronographPhase.AFTER_DAY -> "Готово"
-        else -> formatCountdownClock(snapshot.remainingSeconds)
-    }
-    val titleText = when (snapshot.phase) {
-        ChronographPhase.AFTER_DAY -> "Пар больше нет"
-        else -> focusLesson?.discipline.orEmpty().ifBlank { "Расписание дня" }
-    }
-    val decodedRoomHint = focusLesson?.takeIf { !it.isOnline && it.room.isNotBlank() }?.let { decodeCollegeRoom(it.room) }
-    val rightMeta = when {
-        snapshot.phase == ChronographPhase.AFTER_DAY -> "${snapshot.completedPairs} из ${snapshot.totalPairs} пар"
-        focusLesson == null -> ""
-        else -> buildList {
-            when {
-                snapshot.phase == ChronographPhase.IN_LESSON && focusLesson.startMinutes > 0 ->
-                    add("${formatClock(focusLesson.startMinutes)}-${formatClock(focusLesson.endMinutes)}")
-                snapshot.nextBellMinutes != null ->
-                    add(formatClock(snapshot.nextBellMinutes))
-            }
-            val room = focusLesson.room.trim()
-            if (room.isNotBlank()) {
-                add(decodedRoomHint?.substringBefore(" · ")?.let { "$room ($it)" } ?: room)
-            }
-        }.joinToString(" · ")
-    }
+    val countdownText = formatCountdownClock(snapshot.remainingSeconds)
+    val titleText = focusLesson?.discipline.orEmpty().ifBlank { "Расписание дня" }
 
     val cardBg = if (snapshot.phase == ChronographPhase.IN_LESSON) {
         lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.04f else 0.06f)
@@ -457,7 +431,7 @@ fun ScheduleLiveHeroCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -474,60 +448,34 @@ fun ScheduleLiveHeroCard(
                         LiveBreathingDot(color = colors.scheduleAccent, size = 6.dp)
                     }
                     Text(
-                        text = phaseLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 12.sp,
+                        text = "$phaseLabel · $titleText",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                         ),
-                        color = if (isLive) colors.scheduleAccent else colors.textSecondary,
+                        color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
                         text = countdownText,
-                        style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium).copy(
-                            fontSize = 16.sp,
+                        style = ZifraTypography.tabular(MaterialTheme.typography.titleSmall).copy(
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                         ),
-                        color = colors.textPrimary,
+                        color = if (isLive) colors.scheduleAccent else colors.textPrimary,
                         maxLines = 1,
                     )
                     Icon(
                         imageVector = ZifraIcons.ChevronRight,
                         contentDescription = "Расписание звонков",
                         tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = titleText,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (rightMeta.isNotBlank()) {
-                    Text(
-                        text = rightMeta,
-                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 11.sp),
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
@@ -536,8 +484,7 @@ fun ScheduleLiveHeroCard(
                 nowSeconds = nowSeconds,
                 dayStartMinutes = snapshot.dayStartMinutes,
                 dayEndMinutes = snapshot.dayEndMinutes,
-                completedPairs = snapshot.completedPairs,
-                totalPairs = snapshot.totalPairs,
+                showEndpoints = false,
             )
         }
     }

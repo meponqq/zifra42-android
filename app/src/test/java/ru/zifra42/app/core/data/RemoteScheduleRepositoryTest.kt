@@ -159,6 +159,17 @@ class RemoteScheduleRepositoryTest {
     }
 
     @Test
+    fun `restricted day preserves retry delay without reporting a free day`() = runTest {
+        val api = FakeApi(dayResponse = {
+            Response.success(ScheduleDayDto(eios_restricted = true, retry_after = 120, cooldown_seconds = 10))
+        })
+        val repository = RemoteScheduleRepository(api, nowMillis = { 1000L }) { "test-only" }
+        val result = repository.loadDay("ИС-251", date, 0, true)
+        assertTrue(result is LoadResult.Failure && result.kind == LoadFailureKind.RATE_LIMITED)
+        assertEquals(121000L, repository.refreshAfterMillis)
+    }
+
+    @Test
     fun `successful response maps real field names`() = runTest {
         val api = FakeApi(dayResponse = {
             Response.success(

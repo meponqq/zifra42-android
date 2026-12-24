@@ -96,6 +96,7 @@ class AuthRepository(
             when {
                 response.code() == 401 || response.code() == 403 -> {
                     sessionStore.clear()
+                    runCatching { onClearCache() }
                     _session.value = AuthSession()
                     null
                 }
@@ -152,6 +153,7 @@ class AuthRepository(
                     when {
                         response.code() == 401 || response.code() == 403 -> {
                             sessionStore.clear()
+                            runCatching { onClearCache() }
                             _session.value = AuthSession()
                             return@withLock
                         }

@@ -90,6 +90,7 @@ class RoomScheduleCache(
         ignoreUnknownKeys = true
         encodeDefaults = true
     },
+    private val onChanged: () -> Unit = {},
 ) : ScheduleCache {
     private val dao = Room.databaseBuilder(
         context.applicationContext,
@@ -98,9 +99,11 @@ class RoomScheduleCache(
     ).build().scheduleCacheDao()
 
     override suspend fun getDay(group: String, date: LocalDate, subgroup: Int): CachedScheduleDay? {
-        val stored = dao.getDay(dayKey(group, date, subgroup)) ?: return null
-        val day = decodeCachedDay(stored.payload, json) ?: return null
-        return CachedScheduleDay(day, stored.savedAtMillis)
+        val direct = dao.getDay(dayKey(group, date, subgroup))?.let { stored ->
+            decodeCachedDay(stored.payload, json)?.let { CachedScheduleDay(it, stored.savedAtMillis) }
+        }
+        val week = getWeek(group, ru.zifra42.app.core.model.CollegeTime.weekStart(date), subgroup)
+        return freshestDay(date, direct, week, System.currentTimeMillis())
     }
 
     override suspend fun putDay(
@@ -117,6 +120,7 @@ class RoomScheduleCache(
                 savedAtMillis = savedAtMillis,
             ),
         )
+        onChanged()
     }
 
     override suspend fun getWeek(group: String, monday: LocalDate, subgroup: Int): CachedScheduleWeek? {
@@ -139,12 +143,28 @@ class RoomScheduleCache(
                 savedAtMillis = savedAtMillis,
             ),
         )
+        onChanged()
     }
 
     override suspend fun clear() {
         dao.clearDays()
         dao.clearWeeks()
+        onChanged()
     }
+}
+
+internal fun freshestDay(
+    date: LocalDate,
+    direct: CachedScheduleDay?,
+    week: CachedScheduleWeek?,
+    now: Long,
+): CachedScheduleDay? {
+    val fromWeek = week?.week?.days?.firstOrNull {
+        it.date == date && it.dataAvailable && !it.eiosRequired
+    }?.let { CachedScheduleDay(it, week.savedAtMillis) }
+    return listOfNotNull(direct, fromWeek)
+        .filter { it.day.date == date && now - it.savedAtMillis in 0..MAX_CACHE_AGE_MILLIS }
+        .maxByOrNull { it.savedAtMillis }
 }
 
 internal fun dayCacheKey(group: String, date: LocalDate, subgroup: Int): String =

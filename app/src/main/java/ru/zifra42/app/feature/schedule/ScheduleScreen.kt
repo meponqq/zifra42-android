@@ -158,7 +158,6 @@ import ru.zifra42.app.core.model.formatClock
 import ru.zifra42.app.core.model.formatDayMonthWeekday
 import ru.zifra42.app.core.model.parseClock
 import ru.zifra42.app.core.notifications.LessonReminderScheduler
-import ru.zifra42.app.core.notifications.OngoingLessonNotifier
 import ru.zifra42.app.core.notifications.ReminderResult
 import java.time.LocalDate
 import java.io.File
@@ -194,7 +193,6 @@ fun ScheduleRoute(
     notificationsEnabled: Boolean = true,
     reminderLeadMinutes: Int = 10,
     autoDayReminders: Boolean = false,
-    liveLessonNotification: Boolean = false,
     favoriteGroups: List<String> = emptyList(),
     onToggleFavoriteGroup: ((String) -> Unit)? = null,
     allowGroupSelection: Boolean = true,
@@ -303,44 +301,13 @@ fun ScheduleRoute(
         )
     }
 
-    // Автонапоминания на весь загруженный день и живое уведомление текущей пары с минутным тиком.
+    // Schedule reminders for the loaded day.
     LaunchedEffect(state.day, autoDayReminders, notificationsEnabled, reminderLeadMinutes) {
         val loadedDay = state.day ?: return@LaunchedEffect
         if (notificationsEnabled && autoDayReminders && loadedDay.date == CollegeTime.now().toLocalDate()) {
             reminderScheduler.scheduleDay(loadedDay, reminderLeadMinutes)
         }
     }
-    LaunchedEffect(state.day, state.group, liveLessonNotification) {
-        if (!liveLessonNotification) {
-            OngoingLessonNotifier.cancel(context)
-            return@LaunchedEffect
-        }
-        val today = CollegeTime.now().toLocalDate()
-        val todaySchedule = state.day?.takeIf { it.date == today } ?: return@LaunchedEffect
-        while (true) {
-            val minute = currentCollegeMinute()
-            val activeLesson = todaySchedule.lessons.firstOrNull {
-                !it.isCancelled && it.startMinutes > 0 && minute in it.startMinutes until it.endMinutes
-            }
-            if (activeLesson != null) {
-                val total = (activeLesson.endMinutes - activeLesson.startMinutes).coerceAtLeast(1)
-                val pct = ((minute - activeLesson.startMinutes) * 100 / total).coerceIn(0, 100)
-                OngoingLessonNotifier.show(
-                    context = context,
-                    group = state.group,
-                    lesson = activeLesson,
-                    progressPercent = pct,
-                    minutesLeft = (activeLesson.endMinutes - minute).coerceAtLeast(0),
-                )
-                val secs = CollegeTime.now().second
-                delay(((60 - secs).coerceAtLeast(1)) * 1000L)
-            } else {
-                OngoingLessonNotifier.cancel(context)
-                break
-            }
-        }
-    }
-
     fun canRemindFor(lesson: Lesson, date: LocalDate): Boolean {
         val now = CollegeTime.now()
         val nowMinutes = now.hour * 60 + now.minute
@@ -1552,14 +1519,14 @@ private fun ScheduleChangesBanner(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(tone.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1567,7 +1534,7 @@ private fun ScheduleChangesBanner(
                         imageVector = icon,
                         contentDescription = null,
                         tint = tone,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(14.dp),
                     )
                 }
                 Column(

@@ -131,6 +131,9 @@ import ru.zifra42.app.core.model.ZifraPalette
 import ru.zifra42.app.core.model.reminderLeadOptions
 import ru.zifra42.app.core.notifications.LessonReminderScheduler
 import ru.zifra42.app.core.notifications.OngoingLessonNotifier
+import ru.zifra42.app.core.notifications.LessonProgress
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.core.app.NotificationManagerCompat
 import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.AuthSession
 import ru.zifra42.app.core.security.BiometricGate
@@ -210,10 +213,20 @@ fun ProfileRoute(
                 PackageManager.PERMISSION_GRANTED,
         )
     }
+    var enableLiveAfterPermission by rememberSaveable { mutableStateOf(false) }
+    LifecycleResumeEffect(context) {
+        notificationsGranted = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        LessonProgress.request(context)
+        onPauseOrDispose { }
+    }
     val requestNotificationsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         notificationsGranted = granted
+        if (granted && enableLiveAfterPermission) {
+            scope.launch { settingsStore.setLiveLessonNotification(true) }
+        }
+        enableLiveAfterPermission = false
         if (!granted) {
             Toast.makeText(context, "Разрешите уведомления в настройках системы", Toast.LENGTH_SHORT).show()
         }
@@ -256,9 +269,16 @@ fun ProfileRoute(
         onNotifyDeadlinesChange = { value -> scope.launch { settingsStore.setNotifyDeadlines(value) } },
         onAutoDayRemindersChange = { value -> scope.launch { settingsStore.setAutoDayReminders(value) } },
         onLiveLessonNotificationChange = { value ->
-            scope.launch {
-                settingsStore.setLiveLessonNotification(value)
-                if (!value) OngoingLessonNotifier.cancel(context)
+            if (value && !notificationsGranted) {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    enableLiveAfterPermission = true
+                    requestNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else openNotificationSettings(context)
+            } else {
+                scope.launch {
+                    settingsStore.setLiveLessonNotification(value)
+                    if (!value) OngoingLessonNotifier.cancel(context)
+                }
             }
         },
         onReminderLeadMinutesChange = { value ->
@@ -472,6 +492,7 @@ fun ProfileScreen(
     onOpenUrl: (String) -> Unit = {},
 ) {
     val colors = LocalZifraColors.current
+    val widgetContext = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
@@ -654,6 +675,22 @@ fun ProfileScreen(
                                     onClick = { section = ProfileSection.NOTIFICATIONS },
                                 )
                                 HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                val widgetManager = android.appwidget.AppWidgetManager.getInstance(widgetContext)
+                                if (widgetManager.isRequestPinAppWidgetSupported) {
+                                    ZifraListItem(
+                                        title = "Виджет расписания",
+                                        subtitle = "Добавить на главный экран",
+                                        leadingIcon = ZifraIcons.School,
+                                        onClick = {
+                                            val provider = android.content.ComponentName(widgetContext,
+                                                ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider::class.java)
+                                            if (!widgetManager.requestPinAppWidget(provider, null, null)) {
+                                                Toast.makeText(widgetContext, "Добавьте виджет через меню рабочего стола", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                }
                                 ZifraListItem(
                                     title = "Новости и обновления",
                                     subtitle = if (unreadNewsCount > 0) "Непрочитанных: $unreadNewsCount" else "Журнал изменений и новости",
@@ -1469,20 +1506,22 @@ internal fun ToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = LocalZifraColors.current
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
+            .heightIn(min = 68.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange,
+                interactionSource = interaction, indication = null)
+            .padding(horizontal = ZifraSpacing.lg, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         }
-        ZifraSwitch(checked = checked, onCheckedChange = null)
+        ZifraSwitch(checked = checked, onCheckedChange = null, interactionSource = interaction, onDragChange = onCheckedChange)
     }
 }
 

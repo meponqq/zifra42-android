@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -341,37 +342,66 @@ internal fun NotificationsSubScreen(
 
         item(key = "delivery-mode") {
             Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                SectionLabel("Куда доставлять")
+                SectionLabel("Куда присылать")
                 ZifraCard {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                    ) {
-                        ZifraSegmentedControl(
-                            options = NotificationDeliveryMode.entries,
-                            selected = settings.deliveryMode,
-                            label = { it.label },
-                            onSelect = ::selectDeliveryMode,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            text = when (settings.deliveryMode) {
-                                NotificationDeliveryMode.APP_ONLY -> "Уведомления приходят мгновенно в приложение без дублей в Telegram."
-                                NotificationDeliveryMode.APP_AND_TELEGRAM -> "Дублирование: уведомления приходят и в приложение, и в Telegram."
-                                NotificationDeliveryMode.TELEGRAM_ONLY -> "Уведомления приходят только в Telegram-бот."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textSecondary,
-                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                        ) {
+                            ZifraSegmentedControl(
+                                options = NotificationDeliveryMode.entries,
+                                selected = settings.deliveryMode,
+                                label = { mode ->
+                                    when (mode) {
+                                        NotificationDeliveryMode.APP_ONLY -> "Телефон"
+                                        NotificationDeliveryMode.APP_AND_TELEGRAM -> "Оба"
+                                        NotificationDeliveryMode.TELEGRAM_ONLY -> "Telegram"
+                                    }
+                                },
+                                onSelect = ::selectDeliveryMode,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = when (settings.deliveryMode) {
+                                    NotificationDeliveryMode.APP_ONLY -> "Только на этом телефоне"
+                                    NotificationDeliveryMode.APP_AND_TELEGRAM -> "На телефоне и в чате с ботом"
+                                    NotificationDeliveryMode.TELEGRAM_ONLY -> "Только в чате с ботом. Ход пары на телефоне отключён."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        if (!canSyncServer) {
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(role = Role.Button, onClick = onOpenAuth)
+                                    .padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                            ) {
+                                Text(
+                                    text = "Синхронизация с ботом доступна после входа",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "Войти",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.scheduleAccent,
+                                )
+                                Icon(
+                                    imageVector = ZifraIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = colors.scheduleAccent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
-                }
-                if (!canSyncServer) {
-                    ZifraButton(
-                        text = "Войти, чтобы синхронизировать с сервером",
-                        onClick = onOpenAuth,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = ZifraButtonStyle.SECONDARY,
-                    )
                 }
             }
         }
@@ -401,12 +431,198 @@ internal fun NotificationsSubScreen(
             }
         }
 
+        if (appActive) {
+            item(key = "live-lesson") {
+                LiveLessonCard(settings, notificationsGranted, onLiveLessonNotificationChange, onOpenNotificationSettings)
+            }
+        }
+
         item(key = "schedule-section") {
             Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
                 SectionLabel("Расписание и сводки")
                 ZifraCard {
                     Column {
-                        if (appActive) {
+                        ToggleRow(
+                            title = "Утренняя сводка",
+                            subtitle = "Пары и кабинеты на день в 07:40",
+                            checked = settings.notifyMorningDigest,
+                            onCheckedChange = { v ->
+                                onNotifyMorningDigestChange(v)
+                                val s = serverSettings
+                                if (s != null && s.notifyMorning != v) toggleServer("notify_morning") { it.copy(notifyMorning = v) }
+                            },
+                        )
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                        ToggleRow(
+                            title = "План на неделю",
+                            subtitle = "Каждое воскресенье в 18:00",
+                            checked = settings.notifyWeeklyDigest,
+                            onCheckedChange = { v ->
+                                onNotifyWeeklyDigestChange(v)
+                                val s = serverSettings
+                                if (s != null && s.notifyWeekly != v) toggleServer("notify_weekly") { it.copy(notifyWeekly = v) }
+                            },
+                        )
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                        ToggleRow(
+                            title = "Замены и изменения",
+                            subtitle = "Отмены пар и смена кабинета",
+                            checked = settings.notifyChanges,
+                            onCheckedChange = { v ->
+                                onNotifyChangesChange(v)
+                                val s = serverSettings
+                                if (s != null && s.notifyChanges != v) toggleServer("notify_changes") { it.copy(notifyChanges = v) }
+                            },
+                        )
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                        ToggleRow(
+                            title = "Перед парой",
+                            subtitle = "Напоминать за ${settings.reminderLeadMinutes} мин",
+                            checked = settings.notifyClasses,
+                            onCheckedChange = { v ->
+                                onNotifyClassesChange(v)
+                                val s = serverSettings
+                                if (s != null && s.notifyBeforePair != v) toggleServer("notify_before_pair") { it.copy(notifyBeforePair = v) }
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = settings.notifyClasses && appActive,
+                            enter = if (animationsEnabled) fadeIn() + expandVertically() else EnterTransition.None,
+                            exit = if (animationsEnabled) fadeOut() + shrinkVertically() else ExitTransition.None,
+                        ) {
+                            Column {
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                Column(
+                                    modifier = Modifier.padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                                ) {
+                                    ZifraSegmentedControl(
+                                        options = reminderLeadOptions,
+                                        selected = settings.reminderLeadMinutes,
+                                        label = { "$it мин" },
+                                        onSelect = onReminderLeadMinutesChange,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                ToggleRow(
+                                    title = "Автонапоминания на день",
+                                    subtitle = "Ставить на будущие пары автоматически",
+                                    checked = settings.autoDayReminders,
+                                    onCheckedChange = onAutoDayRemindersChange,
+                                )
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = settings.notifyMorningDigest || settings.notifyWeeklyDigest,
+                            enter = if (animationsEnabled) fadeIn() + expandVertically() else EnterTransition.None,
+                            exit = if (animationsEnabled) fadeOut() + shrinkVertically() else ExitTransition.None,
+                        ) {
+                            Column {
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                                ) {
+                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        SettingLabel("Дни сводок")
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            "${settings.morningDigestDays.size} из 6",
+                                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        studyDays.forEach { (num, short) ->
+                                            val selected = settings.morningDigestDays.contains(num)
+                                            Surface(
+                                                onClick = { changeDays(day = num) },
+                                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 36.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (selected) colors.accent else colors.surfaceElevated,
+                                                contentColor = if (selected) colors.onAccent else colors.textSecondary,
+                                                border = if (selected) null else BorderStroke(1.dp, colors.border),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = short,
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                        ),
+                                                        color = if (selected) colors.onAccent else colors.textSecondary,
+                                                        textAlign = TextAlign.Center,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                                        val isWeekdays = settings.morningDigestDays == setOf(1, 2, 3, 4, 5)
+                                        val isAll = settings.morningDigestDays == setOf(1, 2, 3, 4, 5, 6)
+                                        PresetChip("Пн-Пт", selected = isWeekdays) { if (!isWeekdays) changeDays(action = "weekdays") }
+                                        PresetChip("Пн-Сб", selected = isAll) { if (!isAll) changeDays(action = "all") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "eios-section") {
+            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                SectionLabel("ЭИОС")
+                ZifraCard {
+                    Column {
+                        ToggleRow(
+                            title = "Оценки и пропуски",
+                            subtitle = "Новые баллы и отметки в журнале",
+                            checked = settings.notifyMarks,
+                            onCheckedChange = { v ->
+                                onNotifyMarksChange(v)
+                                val s = serverSettings
+                                if (session.eiosLinked && s != null && s.notifyMarks != v) {
+                                    toggleServer("notify_marks") { it.copy(notifyMarks = v) }
+                                }
+                            },
+                        )
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                        ToggleRow(
+                            title = "Задания и дедлайны",
+                            subtitle = "Новые публикации и файлы преподавателей",
+                            checked = settings.notifyDeadlines,
+                            onCheckedChange = { v ->
+                                onNotifyDeadlinesChange(v)
+                                val s = serverSettings
+                                if (session.eiosLinked && s != null && s.notifyAssignments != v) {
+                                    toggleServer("notify_assignments") { it.copy(notifyAssignments = v) }
+                                }
+                            },
+                        )
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                        ToggleRow(
+                            title = "Сообщения в чате ЭИОС",
+                            subtitle = "Новые ответы преподавателей и куратора",
+                            checked = settings.notifyChat,
+                            onCheckedChange = onNotifyChatChange,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (appActive) {
+            item(key = "background-delivery") {
+                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                    SectionLabel("Фоновая доставка")
+                    ZifraCard {
+                        Column {
+
                             val context = LocalContext.current
                             val fcmActive = remember(context) { PushTransportBridge.isFcmActive(context) }
                             if (fcmActive) {
@@ -462,220 +678,26 @@ internal fun NotificationsSubScreen(
                                 }
                                 ToggleRow(
                                     title = "Мгновенная доставка",
-                                    subtitle = "Прямой канал с сервером, уведомления за <1 сек",
+                                    subtitle = "Поддерживать связь с сервером в фоне",
                                     checked = settings.instantPushEnabled,
                                     onCheckedChange = onInstantPushChange,
                                 )
                                 if (settings.instantPushEnabled) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = ZifraSpacing.lg, end = ZifraSpacing.lg, bottom = ZifraSpacing.md),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = if (shadeCardHidden) {
-                                                "Постоянная плашка в шторке скрыта. Оценки и замены продолжают приходить мгновенно."
-                                            } else {
-                                                "Отключите только «Фоновый канал доставки»: плашка пропадёт, а оценки и изменения продолжат приходить."
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (shadeCardHidden) colors.success else colors.textSecondary,
-                                        )
-                                        ZifraButton(
-                                            text = if (shadeCardHidden) "Открыть настройки канала" else "Скрыть плашку в шторке",
-                                            onClick = {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        ZifraNotificationChannels.openPushServiceChannelSettingsIntent(context),
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            style = ZifraButtonStyle.SECONDARY,
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = "Без плашки в шторке: мгновенно, пока приложение открыто, и фоновая проверка каждые 15 мин.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary,
-                                        modifier = Modifier.padding(start = ZifraSpacing.lg, end = ZifraSpacing.lg, bottom = ZifraSpacing.md),
+                                    ZifraListItem(
+                                        title = "Фоновый канал",
+                                        subtitle = if (shadeCardHidden) "Значок службы скрыт" else "Настроить значок службы в шторке",
+                                        leadingIcon = ZifraIcons.Settings,
+                                        onClick = {
+                                            try {
+                                                context.startActivity(ZifraNotificationChannels.openPushServiceChannelSettingsIntent(context))
+                                            } catch (_: android.content.ActivityNotFoundException) {
+                                                onOpenNotificationSettings()
+                                            }
+                                        },
                                     )
                                 }
                             }
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                         }
-                        ToggleRow(
-                            title = "Сводка утром в 07:40",
-                            subtitle = "Список пар и кабинетов по времени колледжа",
-                            checked = settings.notifyMorningDigest,
-                            onCheckedChange = { v ->
-                                onNotifyMorningDigestChange(v)
-                                val s = serverSettings
-                                if (s != null && s.notifyMorning != v) toggleServer("notify_morning") { it.copy(notifyMorning = v) }
-                            },
-                        )
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                        ToggleRow(
-                            title = "Сводка на неделю (Вс в 18:00)",
-                            subtitle = "Краткий план и нагрузка на следующую неделю",
-                            checked = settings.notifyWeeklyDigest,
-                            onCheckedChange = { v ->
-                                onNotifyWeeklyDigestChange(v)
-                                val s = serverSettings
-                                if (s != null && s.notifyWeekly != v) toggleServer("notify_weekly") { it.copy(notifyWeekly = v) }
-                            },
-                        )
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                        ToggleRow(
-                            title = "Замены и изменения",
-                            subtitle = "Оповещать при отмене или переносе кабинета",
-                            checked = settings.notifyChanges,
-                            onCheckedChange = { v ->
-                                onNotifyChangesChange(v)
-                                val s = serverSettings
-                                if (s != null && s.notifyChanges != v) toggleServer("notify_changes") { it.copy(notifyChanges = v) }
-                            },
-                        )
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                        ToggleRow(
-                            title = "Напоминание до пары",
-                            subtitle = "Предупреждать за ${settings.reminderLeadMinutes} мин до начала",
-                            checked = settings.notifyClasses,
-                            onCheckedChange = { v ->
-                                onNotifyClassesChange(v)
-                                val s = serverSettings
-                                if (s != null && s.notifyBeforePair != v) toggleServer("notify_before_pair") { it.copy(notifyBeforePair = v) }
-                            },
-                        )
-                        AnimatedVisibility(
-                            visible = settings.notifyClasses && appActive,
-                            enter = if (animationsEnabled) fadeIn() + expandVertically() else EnterTransition.None,
-                            exit = if (animationsEnabled) fadeOut() + shrinkVertically() else ExitTransition.None,
-                        ) {
-                            Column {
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                Column(
-                                    modifier = Modifier.padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
-                                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                                ) {
-                                    SettingLabel("За сколько напоминать")
-                                    ZifraSegmentedControl(
-                                        options = reminderLeadOptions,
-                                        selected = settings.reminderLeadMinutes,
-                                        label = { "$it мин" },
-                                        onSelect = onReminderLeadMinutesChange,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                ToggleRow(
-                                    title = "Автонапоминания на день",
-                                    subtitle = "Ставить на будущие пары автоматически",
-                                    checked = settings.autoDayReminders,
-                                    onCheckedChange = onAutoDayRemindersChange,
-                                )
-                            }
-                        }
-                        if (appActive) {
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            ToggleRow(
-                                title = "Текущая пара в шторке",
-                                subtitle = "Прогресс и время до конца пары",
-                                checked = settings.liveLessonNotification,
-                                onCheckedChange = onLiveLessonNotificationChange,
-                            )
-                        }
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                        ) {
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                SettingLabel("Дни сводок")
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    "${settings.morningDigestDays.size} из 6",
-                                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                                    color = colors.textSecondary,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                studyDays.forEach { (num, short) ->
-                                    val selected = settings.morningDigestDays.contains(num)
-                                    Surface(
-                                        onClick = { changeDays(day = num) },
-                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 42.dp),
-                                        shape = ZifraShapes.control,
-                                        color = if (selected) colors.scheduleAccent.copy(alpha = 0.16f) else colors.surfaceElevated,
-                                        border = BorderStroke(1.dp, if (selected) colors.scheduleAccent else colors.border),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = short,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                ),
-                                                color = if (selected) colors.scheduleAccent else colors.textSecondary,
-                                                textAlign = TextAlign.Center,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                                val isWeekdays = settings.morningDigestDays == setOf(1, 2, 3, 4, 5)
-                                val isAll = settings.morningDigestDays == setOf(1, 2, 3, 4, 5, 6)
-                                PresetChip("Пн-Пт", selected = isWeekdays) { if (!isWeekdays) changeDays(action = "weekdays") }
-                                PresetChip("Пн-Сб", selected = isAll) { if (!isAll) changeDays(action = "all") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        item(key = "eios-section") {
-            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                SectionLabel("ЭИОС")
-                ZifraCard {
-                    Column {
-                        ToggleRow(
-                            title = "Оценки и пропуски",
-                            subtitle = "Новые баллы и отметки в журнале",
-                            checked = settings.notifyMarks,
-                            onCheckedChange = { v ->
-                                onNotifyMarksChange(v)
-                                val s = serverSettings
-                                if (session.eiosLinked && s != null && s.notifyMarks != v) {
-                                    toggleServer("notify_marks") { it.copy(notifyMarks = v) }
-                                }
-                            },
-                        )
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                        ToggleRow(
-                            title = "Задания и дедлайны",
-                            subtitle = "Новые публикации и файлы преподавателей",
-                            checked = settings.notifyDeadlines,
-                            onCheckedChange = { v ->
-                                onNotifyDeadlinesChange(v)
-                                val s = serverSettings
-                                if (session.eiosLinked && s != null && s.notifyAssignments != v) {
-                                    toggleServer("notify_assignments") { it.copy(notifyAssignments = v) }
-                                }
-                            },
-                        )
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                        ToggleRow(
-                            title = "Сообщения в чате ЭИОС",
-                            subtitle = "Новые ответы преподавателей и куратора",
-                            checked = settings.notifyChat,
-                            onCheckedChange = onNotifyChatChange,
-                        )
                     }
                 }
             }

@@ -184,6 +184,8 @@ data class ScheduleDayDto(
     val cache_time: String? = null,
     val rate_limited: Boolean = false,
     val cooldown_seconds: Int? = null,
+    val retry_after: Int? = null,
+    val eios_restricted: Boolean = false,
     val items: List<ScheduleLessonDto> = emptyList(),
     val pending_confirmation: Boolean = false,
     val academic_status: AcademicStatusDto? = null,
