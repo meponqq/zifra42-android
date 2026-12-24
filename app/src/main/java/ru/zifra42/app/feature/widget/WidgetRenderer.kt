@@ -8,6 +8,7 @@ import android.view.View
 import android.widget.RemoteViews
 import ru.zifra42.app.MainActivity
 import ru.zifra42.app.R
+import ru.zifra42.app.core.model.formatClock
 
 internal fun renderWidget(
     context: Context,
@@ -43,7 +44,7 @@ internal fun renderWidget(
     val status = when {
         picked == null && state.time.isNotEmpty() -> "Завтра в ${state.time} · ${state.detail}"
         picked == null -> state.detail
-        current -> "${picked.pairNumber} пара · до ${state.time}"
+        current -> "${picked.pairNumber} пара · ${formatClock(picked.startMinutes)}-${state.time}"
         else -> "${picked.pairNumber} пара · в ${state.time}"
     }
     views.setTextViewText(R.id.widget_title, state.title)
@@ -56,30 +57,54 @@ internal fun renderWidget(
     views.setTextViewText(R.id.widget_place, place)
     views.setTextColor(R.id.widget_place, 0xFFF4F4F8.toInt())
     show(R.id.widget_place, place.isNotEmpty() && !(compact && narrow))
-    if (square) return views
 
-    views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 18f)
+    val accentRes = when {
+        state.changed -> R.drawable.widget_accent_warn
+        current -> R.drawable.widget_accent_live
+        else -> R.drawable.widget_accent_idle
+    }
+    views.setImageViewResource(R.id.widget_accent, accentRes)
+
+    val showProgress = state.progress in 0..100 && !compact
+    show(R.id.widget_progress, showProgress)
+    if (showProgress) {
+        views.setProgressBar(R.id.widget_progress, 100, state.progress, false)
+    }
+
+    if (square) {
+        val subText = when {
+            picked != null -> "${picked.pairNumber} пара"
+            state.time.isNotEmpty() -> "Завтра"
+            else -> ""
+        }
+        views.setTextViewText(R.id.widget_square_sub, subText)
+        show(R.id.widget_square_sub, subText.isNotEmpty())
+        return views
+    }
+
+    views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, if (compact) 15f else 17f)
     views.setInt(R.id.widget_title, "setMaxLines", if (available >= 154) 2 else 1)
     show(R.id.widget_top, !compact)
-    val caption = when {
-        state.changed -> "Изменения"
-        current -> "Сейчас"
-        picked != null -> "Далее"
-        else -> "Сегодня"
+    val pillText = when {
+        state.changed -> "ЗАМЕНА"
+        current -> "СЕЙЧАС"
+        picked != null -> "ДАЛЕЕ"
+        else -> "СЕГОДНЯ"
     }
-    views.setTextViewText(R.id.widget_header, "$caption · $header")
-    views.setTextColor(R.id.widget_header, if (state.changed) 0xFFFFCC80.toInt() else 0xFFA1A1AA.toInt())
+    views.setTextViewText(R.id.widget_status_pill, pillText)
+    views.setTextColor(R.id.widget_status_pill, if (state.changed) 0xFFFCD34D.toInt() else 0xFFF4F4F8.toInt())
+    val cleanHeader = header.replace(Regex("\\s+·\\s+"), " · ").trim()
+    views.setTextViewText(R.id.widget_header, cleanHeader)
     val refresh = Intent(context, ZifraScheduleWidgetProvider::class.java).setAction(WidgetUpdates.REFRESH)
     views.setOnClickPendingIntent(R.id.widget_refresh, PendingIntent.getBroadcast(context, 1, refresh, flags))
     views.removeAllViews(R.id.widget_rows)
     val expanded = size == WidgetSize.DAY && !simple
-    val count = if (expanded) ((available - 134) / 26).coerceIn(1, 8) else 1
+    val count = if (expanded) ((available - 146) / 24).coerceIn(1, 7) else 1
     val following = if (expanded) {
         state.lessons.filter { picked != null && it.startMinutes >= picked.endMinutes && it != picked }.take(count)
     } else listOfNotNull(state.next)
     val showRows = !compact && (following.isNotEmpty() || picked != null)
-    show(R.id.widget_divider, showRows)
-    show(R.id.widget_rows, showRows)
+    show(R.id.widget_rows_card, showRows)
     if (!compact && following.isEmpty() && picked != null) {
         val row = RemoteViews(context.packageName, R.layout.widget_row)
         row.setTextViewText(R.id.widget_row, state.footer)
@@ -94,8 +119,8 @@ internal fun renderWidget(
             lesson.isOnline -> "Онлайн"
             else -> lesson.room.removePrefix("каб.").trim()
         })
-        row.setTextColor(R.id.widget_row, if (lesson.isCancelled) 0xFFFFCC80.toInt() else 0xFFD2D2DC.toInt())
-        row.setTextColor(R.id.widget_room, if (lesson.isCancelled) 0xFFFFCC80.toInt() else 0xFFF4F4F8.toInt())
+        row.setTextColor(R.id.widget_row, if (lesson.isCancelled) 0xFFFCD34D.toInt() else 0xFFD4D6E0.toInt())
+        row.setTextColor(R.id.widget_room, if (lesson.isCancelled) 0xFFFCD34D.toInt() else 0xFFF4F4F8.toInt())
         views.addView(R.id.widget_rows, row)
     }
     return views

@@ -1,19 +1,30 @@
 package ru.zifra42.app.feature.schedule
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import ru.zifra42.app.core.data.DemoData
+import ru.zifra42.app.core.designsystem.ZifraAdaptiveScaffold
+import ru.zifra42.app.core.designsystem.ZifraIcons
+import ru.zifra42.app.core.designsystem.ZifraNavItem
 import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.model.UserSettings
 import java.time.LocalDate
@@ -118,5 +129,52 @@ class ScheduleScreenUiTest {
         composeRule.waitForIdle()
 
         assertEquals(ScheduleViewMode.WEEK, mode)
+    }
+
+    @Test
+    fun captureCleanHomePreview() {
+        val previewDate = LocalDate.now()
+        val demoDay = DemoData.day("ИС-251", previewDate, 0)
+        val previewState = ScheduleUiState(
+            selectedDate = previewDate,
+            viewMode = ScheduleViewMode.DAY,
+            group = "ИС-251",
+            groups = DemoData.groups,
+            isDemo = true,
+            day = demoDay,
+            dayLoading = false,
+            dayUpdatedAt = "09:15",
+            week = DemoData.week("ИС-251", previewDate, 0),
+            weekLoading = false,
+            weekUpdatedAt = "09:15",
+        )
+        val navItems = listOf(
+            ZifraNavItem("home", "Главная", ZifraIcons.Home),
+            ZifraNavItem("eios", "ЭИОС", ZifraIcons.Eios),
+            ZifraNavItem("profile", "Профиль", ZifraIcons.Profile),
+        )
+        composeRule.setContent {
+            ZifraTheme(settings = UserSettings(demoMode = true, onboardingCompleted = true, group = "ИС-251")) {
+                CompositionLocalProvider(LocalInspectionMode provides true) {
+                    ZifraAdaptiveScaffold(
+                        items = navItems,
+                        selectedKey = "home",
+                        onSelect = {},
+                    ) { innerPadding ->
+                        ScheduleScreenContent(
+                            state = previewState,
+                            callbacks = ScheduleCallbacks(),
+                            modifier = Modifier.fillMaxSize().padding(innerPadding),
+                            nowMinutesOverride = 615,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val image = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        InstrumentationRegistry.getInstrumentation().targetContext.openFileOutput("home-preview.png", 0).use {
+            image.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
     }
 }

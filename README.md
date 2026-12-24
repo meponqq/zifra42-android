@@ -11,7 +11,7 @@
 [![Min SDK](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](app/build.gradle.kts)
 [![License](https://img.shields.io/badge/Client-GPL--3.0--only-blue?style=for-the-badge)](LICENSE)
 
-[**Скачать v0.10.0**](https://github.com/meponqq/zifra42-android/releases/latest) · [**Видео 1080p60 MP4**](https://github.com/meponqq/zifra42-android/releases/download/v0.10.0/zifra42-promo-1080p60.mp4) · [**Презентация**](docs/presentation/index.html) · [Условия API](API_TERMS_OF_SERVICE.md) · [Конфиденциальность](PRIVACY.md) · [Как помочь](CONTRIBUTING.md) · [API Docs](https://github.com/meponqq/zifra42-api-docs)
+[**Скачать v0.11.0**](https://github.com/meponqq/zifra42-android/releases/latest) · [**Видео 1080p60 MP4**](https://github.com/meponqq/zifra42-android/releases/download/v0.11.0/zifra42-promo-1080p60.mp4) · [**Презентация**](docs/presentation/index.html) · [Условия API](API_TERMS_OF_SERVICE.md) · [Конфиденциальность](PRIVACY.md) · [Как помочь](CONTRIBUTING.md) · [API Docs](https://github.com/meponqq/zifra42-api-docs)
 
 </div>
 
@@ -20,13 +20,13 @@
 ## В действии
 
 <p align="center">
-  <a href="https://github.com/meponqq/zifra42-android/releases/download/v0.10.0/zifra42-promo-1080p60.mp4">
-    <img src="docs/media/zifra42-showcase.gif" width="860" alt="Цифра 42 v0.10.0 — 3D-онбординг, Graphite UI, адаптивные виджеты и Android 16 Live Updates" />
+  <a href="https://github.com/meponqq/zifra42-android/releases/download/v0.11.0/zifra42-promo-1080p60.mp4">
+    <img src="docs/media/zifra42-showcase.gif" width="860" alt="Цифра 42 v0.11.0 — 3D-онбординг, Graphite UI, адаптивные виджеты и Android 16 Live Updates" />
   </a>
 </p>
 
 <p align="center">
-  <sub><a href="https://github.com/meponqq/zifra42-android/releases/download/v0.10.0/zifra42-promo-1080p60.mp4">Смотреть полную версию со звуком (1080p60 MP4)</a> · <a href="docs/presentation/index.html">Интерактивная презентация</a></sub>
+  <sub><a href="https://github.com/meponqq/zifra42-android/releases/download/v0.11.0/zifra42-promo-1080p60.mp4">Смотреть полную версию со звуком (1080p60 MP4)</a> · <a href="docs/presentation/index.html">Интерактивная презентация</a></sub>
 </p>
 
 ---
@@ -60,7 +60,7 @@
   </tr>
 </table>
 
-<h3 align="center">Новое в v0.10.0: Адаптивные виджеты и Android 16 Live Updates</h3>
+<h3 align="center">Новое в v0.11.0: Обновлённые виджеты Graphite и чистая главная</h3>
 
 <table align="center">
   <tr>
@@ -87,8 +87,8 @@
 
 - **Дизайн-система Graphite:** строгий монохром (`#F2F2F5` / `#18181B`), 6 палитр, 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), статические TTF `Onest` / `Manrope` / `Inter` / `Montserrat`, переработанные переключатели `44×26 dp` с плавным перетаскиванием, адаптивные экраны (телефон и планшет `>= 840dp`).
 - **3D-онбординг на Filament:** 4 интерактивных шага (`cockpit.glb`, Apache-2.0), поворот корпуса, обзор 360°, синхронные звонки и энергосберегающий режим (`ZifraMotionPolicy`).
-- **Расписание и единый кэш Room (`v0.10.0`):** день и неделя, свайпы без лишних стрелок, компактный `ScheduleLiveHeroCard` (скрывается после учебного дня), выровненная 6-парная матрица в `BellsSheet`, расшифровка корпусов/кабинетов (`1418` -> 1 корпус, 4 этаж, 18 каб.), общий `ScheduleCache.freshestDay()` для приложения и виджета, поиск, заметки, экспорт `.ics` и импорт в календарь Android.
-- **Адаптивные виджеты Graphite (`v0.10.0`):** 4 макета (`4×1`, `4×2`, `4×3`, `2×2`), тёмные пилюли аудиторий `#23252D`, честное сетевое обновление через `WidgetRefreshWorker` с соблюдением `retry_after`, автообновление при смене группы и выходе, кнопка закрепления из профиля.
+- **Расписание и единый кэш Room (`v0.11.0`):** день и неделя, свайпы без лишних стрелок, лаконичный `ScheduleLiveHeroCard` и однострочный индикатор замен без дублирования названий и времени, выровненная 6-парная матрица в `BellsSheet`, расшифровка корпусов/кабинетов (`1418` -> 1 корпус, 4 этаж, 18 каб.), общий `ScheduleCache.freshestDay()` для приложения и виджета, поиск, заметки, экспорт `.ics` и импорт в календарь Android.
+- **Адаптивные виджеты Graphite (`v0.11.0`):** 4 многослойных макета (`4×1`, `4×2`, `4×3`, `2×2`) с акцентной полосой, живым индикатором прогресса текущей пары, статус-бейджем, круглой кнопкой обновления, отдельной поверхностью для списка пар и контрастными пилюлями аудиторий, `WidgetRefreshWorker` с соблюдением `retry_after`.
 - **Android 16 Live Updates & App-First доставка (`v0.10.0`):** promoted ongoing уведомление с чистой адаптивной шкалой Graphite `ProgressStyle` (подстраивается под светлую и тёмную тему Android 16, живой хронометр и компактный статус-чип), data-only FCM строго в `official` flavor (`community`/`dev` полностью без Google-зависимостей), прямой SSE-канал (`<1 сек`) как FOSS-fallback, скрываемые чипы дней сводок, утренние (`07:40`) и воскресные (`18:00`) дайджесты.
 - **ЭИОС и аналитика:** мгновенное открытие из кэша и поэтапная дозагрузка вкладок, графики на Jetpack Compose `Canvas` (средний балл по предметам, динамика оценок, распределение `5/4/3/2`), поиск/сортировка, калькулятор «до 4,50», каталог преподавателей и студентов с запуском диалога прямо из карточки предмета, задания с multipart-загрузкой файлов (до 5 файлов / 20 МБ), онлайн-курсы и встроенный просмотрщик PDF.
 - **Безопасность и релизы (`v0.10.0`):** ленивый `AppContainer` + `prewarmAsync()`, ART `baseline-prof.txt` + `R8 Full Mode`, Android Keystore AES-256-GCM для refresh-токена, короткоживущий access JWT (2ч) только в памяти, `BiometricGate` (`CryptoObject`), `FLAG_SECURE`, `ConnectionSpec.MODERN_TLS`, строгий `release.yml` без fallback на debug APK, обязательная проверка `apksigner` и SLSA Build Provenance.
@@ -132,12 +132,12 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 .\gradlew.bat --no-daemon --max-workers=2 :app:assembleCommunityDebug :app:testOfficialDebugUnitTest :app:lintOfficialDebug
 ```
 
-Локально проверено для `v0.10.0`: **146/146 JVM-тестов** (`29` suites), `lintOfficialDebug`: **`0 errors`**, **`0 code warnings`**, `FIREBASE_LEAK_COMMUNITY=0`, гигиена `DASH_HITS=0`, `HARDCODED_HITS=0`.
+Локально проверено для `v0.11.0`: **146/146 JVM-тестов** (`29` suites), `lintOfficialDebug`: **`0 errors`**, **`0 code warnings`**, `FIREBASE_LEAK_COMMUNITY=0`, гигиена `DASH_HITS=0`, `HARDCODED_HITS=0`.
 
 ### Проверка подписанного APK
 
 ```powershell
-Get-FileHash .\zifra42-v0.10.0-arm64-v8a.apk -Algorithm SHA256
+Get-FileHash .\zifra42-v0.11.0-arm64-v8a.apk -Algorithm SHA256
 ```
 
 Сравните значение с файлом `SHA256SUMS.txt` из соответствующего [GitHub Release](https://github.com/meponqq/zifra42-android/releases).

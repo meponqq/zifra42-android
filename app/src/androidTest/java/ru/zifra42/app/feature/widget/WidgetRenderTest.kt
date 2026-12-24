@@ -25,13 +25,13 @@ class WidgetRenderTest {
         val density = context.resources.displayMetrics.density
         fun px(dp: Int) = (dp * density).toInt()
         fun exact(dp: Int) = View.MeasureSpec.makeMeasureSpec(px(dp), View.MeasureSpec.EXACTLY)
-        val sheet = Bitmap.createBitmap(px(368), px(652), Bitmap.Config.ARGB_8888)
+        val sheet = Bitmap.createBitmap(px(368), px(672), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(sheet)
-        canvas.drawColor(0xFF40434A.toInt())
+        canvas.drawColor(0xFF0A0B0E.toInt())
         instrumentation.runOnMainSync {
             var top = 12
-            for ((width, height) in listOf(344 to 64, 344 to 140, 344 to 244, 154 to 144)) {
-                val remote = renderWidget(context, state, "Демо   ·   ИС-251", width, height, true)
+            for ((width, height) in listOf(344 to 70, 344 to 156, 344 to 252, 154 to 146)) {
+                val remote = renderWidget(context, state, "Демо · ИС-251", width, height, true)
                 val view = remote.apply(context, FrameLayout(context))
                 view.measure(exact(width), exact(height))
                 view.layout(0, 0, px(width), px(height))
@@ -39,7 +39,7 @@ class WidgetRenderTest {
                 assertTrue(title.text.contains(state.title))
                 assertEquals(View.VISIBLE, title.visibility)
                 assertTrue(title.height > 0)
-                if (height == 244) {
+                if (height == 252) {
                     val room = view.findViewById<TextView>(R.id.widget_room)
                     assertTrue(room.text.isNotBlank())
                     assertEquals(0, room.layout.getEllipsisCount(0))

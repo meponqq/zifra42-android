@@ -395,16 +395,15 @@ fun ScheduleLiveHeroCard(
     val focusLesson = snapshot.activeLesson ?: snapshot.nextLesson
     val isLive = snapshot.phase == ChronographPhase.IN_LESSON || snapshot.phase == ChronographPhase.IN_BREAK
     val phaseLabel = when (snapshot.phase) {
-        ChronographPhase.IN_LESSON -> "${snapshot.activeLesson?.pairNumber ?: 1} пара"
+        ChronographPhase.IN_LESSON -> "Сейчас · ${snapshot.activeLesson?.pairNumber ?: 1} пара"
         ChronographPhase.IN_BREAK -> {
             val nextPair = snapshot.nextLesson?.pairNumber
-            if (nextPair != null) "Перемена до $nextPair" else "Перемена"
+            if (nextPair != null) "Перемена до $nextPair пары" else "Перемена"
         }
         ChronographPhase.BEFORE_DAY -> "До ${snapshot.nextLesson?.pairNumber ?: 1} пары"
         ChronographPhase.AFTER_DAY -> ""
     }
     val countdownText = formatCountdownClock(snapshot.remainingSeconds)
-    val titleText = focusLesson?.discipline.orEmpty().ifBlank { "Расписание дня" }
 
     val cardBg = if (snapshot.phase == ChronographPhase.IN_LESSON) {
         lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.04f else 0.06f)
@@ -431,7 +430,7 @@ fun ScheduleLiveHeroCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -448,7 +447,7 @@ fun ScheduleLiveHeroCard(
                         LiveBreathingDot(color = colors.scheduleAccent, size = 6.dp)
                     }
                     Text(
-                        text = "$phaseLabel · $titleText",
+                        text = phaseLabel,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,

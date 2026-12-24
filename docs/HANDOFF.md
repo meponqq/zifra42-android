@@ -1,9 +1,9 @@
 # HANDOFF: состояние Android-проекта
 
-Релиз `v0.10.0` от 24.12.2026: адаптивные виджеты Graphite (`4×1`, `4×2`, `4×3`, `2×2`),
+Релиз `v0.11.0` от 24.12.2026: разгруженная главная (без повторов заголовка и времени),
+многослойные адаптивные виджеты Graphite (`4×1`, `4×2`, `4×3`, `2×2`) с живым прогрессом пары,
 монохромный Android 16 Live Update (`promoted=true`, `API 36.1`), переключатели `44×26`,
-единый `ScheduleCache.freshestDay()`, строгая проверка подписи `apksigner` в `release.yml`,
-обновлённый `README.md` и интерактивная презентация `docs/presentation/index.html`.
+единый `ScheduleCache.freshestDay()`, проверка подписи `apksigner` в `release.yml` и обновлённая презентация.
 Старые отчёты ниже относятся к предыдущим сборкам. [Виджет и уведомления](WIDGET.md).
 
 Начни с [README.md](../README.md), [AGENTS.md](../AGENTS.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [ROADMAP.md](../ROADMAP.md) и [docs/DEVELOPMENT_API.md](DEVELOPMENT_API.md).

@@ -31,6 +31,9 @@ class WidgetStateTest {
     @Test fun inclusiveStart() {
         assertEquals(580, widgetState(day, null, 500).boundary)
         assertEquals("09:40", widgetState(day, null, 579).time)
+        assertEquals(50, widgetState(day, null, 540).progress)
+        assertEquals(-1, widgetState(day, null, 499).progress)
+        assertEquals(-1, widgetState(day, null, 680).progress)
     }
 
     @Test fun exclusiveEndAndRoom() {

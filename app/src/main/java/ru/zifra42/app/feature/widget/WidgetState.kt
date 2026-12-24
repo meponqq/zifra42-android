@@ -27,6 +27,7 @@ internal data class WidgetState(
     val boundary: Int = 1440,
     val changed: Boolean = false,
     val next: Lesson? = null,
+    val progress: Int = -1,
 )
 
 internal fun Lesson.summary(): String =
@@ -60,10 +61,14 @@ internal fun widgetState(day: ScheduleDay?, tomorrow: ScheduleDay?, minute: Int)
     val boundary = if (current != null) picked.endMinutes else picked.startMinutes
     val next = active.firstOrNull { it.startMinutes >= picked.endMinutes && it != picked }
     val footer = if (current == null) decodeCollegeRoom(picked.room) else null
+    val progress = if (current != null) {
+        val span = (picked.endMinutes - picked.startMinutes).coerceAtLeast(1)
+        ((minute - picked.startMinutes) * 100 / span).coerceIn(0, 100)
+    } else -1
     return WidgetState(
         picked.discipline, picked.room, formatClock(boundary),
         footer ?: next?.let { "Далее   ${it.summary()}" } ?: "Последняя пара",
         rows, picked, boundary, picked.isSubstitution || day.isChanged,
-        next,
+        next, progress,
     )
 }

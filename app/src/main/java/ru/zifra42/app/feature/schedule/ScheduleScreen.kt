@@ -1519,14 +1519,14 @@ private fun ScheduleChangesBanner(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(tone.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1534,88 +1534,38 @@ private fun ScheduleChangesBanner(
                         imageVector = icon,
                         contentDescription = null,
                         tint = tone,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(13.dp),
                     )
                 }
-                Column(
+                Row(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     when {
                         changed.size == 1 -> {
                             val lesson = changed.first()
                             val kind = if (lesson.isCancelled) "Отмена" else "Замена"
                             val timePart = if (lesson.startMinutes > 0) " · ${formatClock(lesson.startMinutes)}" else ""
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = kind,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = tone,
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    text = "· ${lesson.pairNumber}-я пара$timePart",
-                                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                                    color = colors.textSecondary,
-                                    maxLines = 1,
-                                )
-                            }
                             Text(
-                                text = lesson.discipline,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textPrimary,
+                                text = kind,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = tone,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "· ${lesson.pairNumber}-я пара$timePart",
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                color = colors.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val sub = when {
-                                !lesson.originalDiscipline.isNullOrBlank() -> "Вместо: ${lesson.originalDiscipline}"
-                                lesson.room.isNotBlank() -> lesson.room
-                                else -> ""
-                            }
-                            if (sub.isNotEmpty()) {
-                                Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                         }
                         changed.size > 1 -> {
-                            val pairNums = changed.map { it.pairNumber }.distinct().joinToString(", ")
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "Изменения в расписании",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = tone,
-                                    maxLines = 1,
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(ZifraShapes.full)
-                                        .background(tone.copy(alpha = 0.18f))
-                                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                                ) {
-                                    Text(
-                                        text = "${changed.size}",
-                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
-                                            fontWeight = FontWeight.Bold,
-                                        ),
-                                        color = tone,
-                                    )
-                                }
-                            }
                             Text(
-                                text = "Пары: $pairNums · подробнее",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
+                                text = "Изменений в расписании: ${changed.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = tone,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1623,15 +1573,10 @@ private fun ScheduleChangesBanner(
                         else -> {
                             Text(
                                 text = "Расписание обновлено",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = tone,
                                 maxLines = 1,
-                            )
-                            Text(
-                                text = "Есть изменения на этот день",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

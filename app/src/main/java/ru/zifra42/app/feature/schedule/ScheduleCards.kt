@@ -347,13 +347,6 @@ fun ZifraLessonCard(
                             color = colors.scheduleAccent,
                             fontWeight = FontWeight.Medium,
                         )
-                        if (startLabel.isNotBlank()) {
-                            Text(
-                                text = "в $startLabel",
-                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                                color = colors.textSecondary,
-                            )
-                        }
                     }
                     if (timeline.minutesLeft in 1..45) {
                         val waitFraction = ((45f - timeline.minutesLeft) / 45f).coerceIn(0.06f, 0.98f)
