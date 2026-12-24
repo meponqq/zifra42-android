@@ -155,7 +155,7 @@ jobs:
           VER="${{ steps.meta.outputs.version_name }}"
           CODE="${{ github.run_number }}"
           mkdir -p release-assets
-          trap 'rm -f /tmp/upload.jks app/src/official/google-services.json' EXIT
+          trap 'rm -f /tmp/upload.jks /tmp/upload.der app/src/official/google-services.json' EXIT
           if [ -n "$FIREBASE_GS_B64" ]; then
             mkdir -p app/src/official
             echo "$FIREBASE_GS_B64" | base64 -d > app/src/official/google-services.json
@@ -171,17 +171,25 @@ jobs:
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
             -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
             -Pandroid.injected.signing.key.password="${KEY_PASS:-$KEYSTORE_PASS}"
-          EXPECTED="$(keytool -exportcert -alias "$KEY_ALIAS" -keystore /tmp/upload.jks -storepass:env KEYSTORE_PASS | sha256sum | cut -d' ' -f1)"
-          rm -f /tmp/upload.jks
+          keytool -exportcert -alias "$KEY_ALIAS" -keystore /tmp/upload.jks -storepass:env KEYSTORE_PASS -file /tmp/upload.der
+          EXPECTED="$(sha256sum /tmp/upload.der | awk '{print tolower($1)}')"
+          rm -f /tmp/upload.jks /tmp/upload.der
+          test -n "$EXPECTED"
+          echo "Expected signer SHA-256: $EXPECTED"
           for apk in app/build/outputs/apk/official/release/*.apk; do
             CERTS="$("$APKSIGNER" verify --print-certs "$apk")"
-            grep -Fxq "Signer #1 certificate SHA-256 digest: $EXPECTED" <<< "$CERTS"
+            ACTUAL="$(printf '%s\n' "$CERTS" | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF); exit}')"
             base="$(basename "$apk")"
+            echo "Verified $base signer SHA-256: $ACTUAL"
+            if [ "$ACTUAL" != "$EXPECTED" ]; then
+              echo "Certificate mismatch for $base"
+              exit 1
+            fi
             case "$base" in
               *arm64-v8a*) cp "$apk" "release-assets/zifra42-${TAG}-arm64-v8a.apk" ;;
               *armeabi-v7a*) cp "$apk" "release-assets/zifra42-${TAG}-armeabi-v7a.apk" ;;
               *universal*) cp "$apk" "release-assets/zifra42-${TAG}-universal.apk" ;;
-              *) echo "Unexpected ABI"; exit 1 ;;
+              *) echo "Unexpected ABI: $base"; exit 1 ;;
             esac
           done
           for abi in arm64-v8a armeabi-v7a universal; do
