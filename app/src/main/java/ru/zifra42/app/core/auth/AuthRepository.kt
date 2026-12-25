@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +70,7 @@ class AuthRepository(
     private val onClearCache: suspend () -> Unit = {},
     private val turnstileProvider: (suspend () -> ClientTurnstileProof?)? = null,
     private val preloginTunnelStarter: (suspend () -> PreloginTunnelHandle?)? = null,
+    private val onSessionInstalled: (() -> Unit)? = null,
 ) {
     private val _session = MutableStateFlow(AuthSession())
     val session: StateFlow<AuthSession> = _session.asStateFlow()
@@ -385,8 +387,13 @@ class AuthRepository(
                 sessionStore.save(newSession, refreshToken = refreshToken)
                 replaceIdentityLocked()
                 signedOut = false
-                // The first collector of the authenticated state must already see its token.
+                // The first collector of the authenticated state must already see its token
+                // and have the foreground egress relay polling before UI fetches start.
                 identityTransition = false
+                if (newSession.isAuthenticated && newSession.method != AuthMethod.DEMO) {
+                    runCatching { onSessionInstalled?.invoke() }
+                    delay(400)
+                }
                 _session.value = newSession
                 AuthResult.Success(newSession)
             } catch (_: Exception) {

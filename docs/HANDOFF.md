@@ -6,6 +6,12 @@
 
 См. также: [REDESIGN_RESEARCH.md](REDESIGN_RESEARCH.md), [REDESIGN_AUDIT.md](REDESIGN_AUDIT.md), [REDESIGN_QA.md](REDESIGN_QA.md), [DESIGN.md](DESIGN.md), [WIDGET.md](WIDGET.md), [PROMO_VIDEO.md](PROMO_VIDEO.md).
 
+## Tunnel Dispatcher Deadlock & Prelogin Handoff Fix (26.12.2026)
+
+- **`DeviceTunnelService.kt` & `AppContainer.kt`:** `TunnelRelayEngine` переведён на выделенный OkHttp `Dispatcher(maxRequests = 64, maxRequestsPerHost = 32)` и `ConnectionPool(8, 5, TimeUnit.MINUTES)`, чтобы параллельные UI/EIOS-запросы на `zifra42.dpdns.org` не блокировали `/poll` и `/reply` внутри лимита `maxRequestsPerHost = 5`; общий клиент повышен до `maxRequestsPerHost = 16`.
+- **`AuthRepository.kt`:** `installSessionLocked` запускает `DeviceTunnelController.sync` (через `onSessionInstalled`) до публикации `_session.value`, давая `DeviceTunnelService` форой поднять `/poll` до старта экранов `MAIN`.
+- **Проверки:** `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:lintOfficialDebug` (`BUILD SUCCESSFUL in 3m 21s`).
+
 ## Full Optimization & 25-Test Instrumented Sweep (26.12.2026)
 
 - **`SecureSessionStore.kt` & `ZifraApp.kt`:** операции `AndroidKeystore` (`decrypt`/`encrypt`) и синхронизация планировщиков `EiosUpdateScheduler`/`MorningDigestScheduler` перенесены с `Dispatchers.Main` на `Dispatchers.IO` для исключения просадок кадров при запуске и разблокировке.

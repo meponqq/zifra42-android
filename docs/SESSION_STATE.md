@@ -1,5 +1,9 @@
 # Состояние сессии
 
+## Tunnel Dispatcher Deadlock & Prelogin Handoff Fix (26.12.2026)
+
+OBSERVED: выделен независимый `OkHttp Dispatcher(maxRequestsPerHost = 32)` для `TunnelRelayEngine` в `DeviceTunnelService.kt`, повышен лимит общего `OkHttpClient`, добавлен ранний запуск `DeviceTunnelController.sync` в `AuthRepository.installSessionLocked`. Проверки: `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:lintOfficialDebug` (`BUILD SUCCESSFUL in 3m 21s`).
+
 ## Full Optimization & 25-Test Instrumented Sweep (26.12.2026)
 
 OBSERVED: крипто-вызовы `AndroidKeystore` в `SecureSessionStore.kt` и `WorkManager`-планировщики в `ZifraApp.kt` перенесены на `Dispatchers.IO`, устранены 2 `ModifierParameter` (`OnboardingScreen.kt`) и warning компилятора (`EiosScreen.kt`). Итог: Gradle `43 suites / 241 tests / 0 failed`, `0` код-варнингов в `lintOfficialDebug`, R8 `officialRelease` ок, 8 instrumented-сьютов на `ZifraLiveQA36` (`OK (25 tests)` за `101.573s`), установлен на `00201353Y005691`.

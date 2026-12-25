@@ -26,6 +26,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -137,7 +139,14 @@ internal class TunnelRelayEngine(
     private val onRefreshUnauthorized: (suspend (String) -> Unit)? = null,
     private val onDisabled: () -> Unit = {},
 ) {
+    // Dedicated dispatcher + pool so UI/EIOS API calls waiting on the server
+    // can never starve `/poll` or `/reply` inside OkHttp's per-host limit.
     private val client: OkHttpClient = okHttpClient.newBuilder()
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 32
+        })
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()

@@ -80,6 +80,10 @@ class AppContainer(context: Context) {
 
     val okHttpClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            })
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -168,6 +172,7 @@ class AppContainer(context: Context) {
             },
             turnstileProvider = { TurnstileSolver.tryMint(appContext, okHttpClient) },
             preloginTunnelStarter = { DeviceTunnelController.startPreloginTunnel(okHttpClient) },
+            onSessionInstalled = { DeviceTunnelController.sync(appContext, enabled = true) },
         ).also { repo ->
             tokenRefresher = { stale -> repo.refreshAccessTokenSingleFlight(stale) }
         }
