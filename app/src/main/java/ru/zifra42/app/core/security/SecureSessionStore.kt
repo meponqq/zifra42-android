@@ -11,7 +11,9 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -173,7 +175,9 @@ class DataStoreSessionPersistence(
         }
         val methodRaw = prefs[methodKey] ?: return null
         val method = AuthMethod.entries.firstOrNull { it.name == methodRaw } ?: return null
-        val refresh = prefs[refreshKey]?.let(crypto::decrypt)
+        val refresh = prefs[refreshKey]?.let { cipher ->
+            withContext(Dispatchers.IO) { crypto.decrypt(cipher) }
+        }
         return PersistedSessionData(
             method = method,
             refreshToken = refresh,
@@ -190,10 +194,15 @@ class DataStoreSessionPersistence(
     }
 
     override suspend fun write(data: PersistedSessionData) {
+        val encryptedRefresh = if (!data.refreshToken.isNullOrBlank()) {
+            withContext(Dispatchers.IO) { crypto.encrypt(data.refreshToken) }
+        } else {
+            null
+        }
         store.edit { prefs ->
             prefs[methodKey] = data.method.name
-            if (!data.refreshToken.isNullOrBlank()) {
-                prefs[refreshKey] = crypto.encrypt(data.refreshToken)
+            if (encryptedRefresh != null) {
+                prefs[refreshKey] = encryptedRefresh
             } else {
                 prefs.remove(refreshKey)
             }

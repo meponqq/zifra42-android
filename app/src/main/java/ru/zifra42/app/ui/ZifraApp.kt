@@ -61,7 +61,9 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.zifra42.app.AppContainer
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
@@ -263,27 +265,30 @@ fun ZifraApp(
                 enabled = authed,
             )
             val appDelivery = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
-            val fcmActive = PushTransportBridge.isFcmActive(context)
-            EiosUpdateScheduler.sync(
-                context = context,
-                enabled = authed && appDelivery && (
-                    settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
-                    ),
-                intervalMinutes = when {
-                    fcmActive -> 180L
-                    settings.instantPushEnabled -> 30L
-                    else -> 15L
-                },
-            )
-            MorningDigestScheduler.syncMorning(
-                context = context,
-                enabled = settings.notifyMorningDigest && appDelivery && settings.group.isNotBlank(),
-                digestDays = settings.morningDigestDays,
-            )
-            MorningDigestScheduler.syncWeekly(
-                context = context,
-                enabled = settings.notifyWeeklyDigest && appDelivery && settings.group.isNotBlank(),
-            )
+            val fcmActive = withContext(Dispatchers.IO) {
+                val active = PushTransportBridge.isFcmActive(context)
+                EiosUpdateScheduler.sync(
+                    context = context,
+                    enabled = authed && appDelivery && (
+                        settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
+                        ),
+                    intervalMinutes = when {
+                        active -> 180L
+                        settings.instantPushEnabled -> 30L
+                        else -> 15L
+                    },
+                )
+                MorningDigestScheduler.syncMorning(
+                    context = context,
+                    enabled = settings.notifyMorningDigest && appDelivery && settings.group.isNotBlank(),
+                    digestDays = settings.morningDigestDays,
+                )
+                MorningDigestScheduler.syncWeekly(
+                    context = context,
+                    enabled = settings.notifyWeeklyDigest && appDelivery && settings.group.isNotBlank(),
+                )
+                active
+            }
             if (authed && appDelivery && fcmActive) {
                 // Zero-notification FCM mode: disable persistent foreground service shade card.
                 InstantPushController.sync(context = context, enabled = false)

@@ -518,7 +518,7 @@ fun EiosScreen(
                     ZifraEmptyState(
                         icon = ZifraIcons.Warning,
                         title = "Не удалось загрузить ЭИОС",
-                        message = realError ?: "Проверьте соединение и повторите.",
+                        message = realError,
                         actionLabel = "Повторить",
                         onAction = {
                             if (viewModel != null) viewModel.refreshAll() else realRefreshKey += 1

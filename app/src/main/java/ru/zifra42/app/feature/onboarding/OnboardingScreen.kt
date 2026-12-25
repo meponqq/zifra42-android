@@ -101,8 +101,8 @@ private val eiosTabDetails = listOf(
 fun OnboardingRoute(
     settings: UserSettings,
     settingsStore: SettingsStore,
-    groups: List<String> = emptyList(),
     modifier: Modifier = Modifier,
+    groups: List<String> = emptyList(),
 ) {
     val scope = rememberCoroutineScope()
     OnboardingScreen(
@@ -120,8 +120,8 @@ fun OnboardingRoute(
 @Composable
 fun OnboardingScreen(
     settings: UserSettings,
-    @Suppress("UNUSED_PARAMETER") groups: List<String> = emptyList(),
     modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER") groups: List<String> = emptyList(),
     @Suppress("UNUSED_PARAMETER") onGroupSelected: (String) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onSubgroupSelected: (Int) -> Unit = {},
     onPaletteSelected: (ZifraPalette) -> Unit = {},

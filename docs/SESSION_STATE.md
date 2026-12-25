@@ -1,5 +1,9 @@
 # Состояние сессии
 
+## Full Optimization & 25-Test Instrumented Sweep (26.12.2026)
+
+OBSERVED: крипто-вызовы `AndroidKeystore` в `SecureSessionStore.kt` и `WorkManager`-планировщики в `ZifraApp.kt` перенесены на `Dispatchers.IO`, устранены 2 `ModifierParameter` (`OnboardingScreen.kt`) и warning компилятора (`EiosScreen.kt`). Итог: Gradle `43 suites / 241 tests / 0 failed`, `0` код-варнингов в `lintOfficialDebug`, R8 `officialRelease` ок, 8 instrumented-сьютов на `ZifraLiveQA36` (`OK (25 tests)` за `101.573s`), установлен на `00201353Y005691`.
+
 ## R8 ProGuard + EIOS-only Notifications UI (26.12.2026)
 
 OBSERVED: добавлены `-keep` правила R8 для `@JavascriptInterface` (`TurnstileSolver`), скрыты недоступные Telegram-действия при `telegramLinked == false` в `ProfileSubScreens.kt`, добавлен `tunnel_ticket` в `TelegramExchangeRequest`. Проверено: `43 suites / 241 tests / 0 failed / 0 skipped`, `assembleOfficialDebug`, R8 `assembleOfficialRelease` (`30 842 921` Б), `lintOfficialDebug` (`BUILD SUCCESSFUL`), `install -r` на `00201353Y005691` с автозапуском обоих FGS, `graphify update` (`3709 nodes, 11074 edges`).

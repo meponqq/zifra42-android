@@ -6,6 +6,12 @@
 
 См. также: [REDESIGN_RESEARCH.md](REDESIGN_RESEARCH.md), [REDESIGN_AUDIT.md](REDESIGN_AUDIT.md), [REDESIGN_QA.md](REDESIGN_QA.md), [DESIGN.md](DESIGN.md), [WIDGET.md](WIDGET.md), [PROMO_VIDEO.md](PROMO_VIDEO.md).
 
+## Full Optimization & 25-Test Instrumented Sweep (26.12.2026)
+
+- **`SecureSessionStore.kt` & `ZifraApp.kt`:** операции `AndroidKeystore` (`decrypt`/`encrypt`) и синхронизация планировщиков `EiosUpdateScheduler`/`MorningDigestScheduler` перенесены с `Dispatchers.Main` на `Dispatchers.IO` для исключения просадок кадров при запуске и разблокировке.
+- **`OnboardingScreen.kt` & `EiosScreen.kt`:** порядок параметров `modifier: Modifier = Modifier` исправлен в `OnboardingRoute` и `OnboardingScreen` (устранены оба `ModifierParameter`), удалён избыточный Элвис-оператор в `EiosScreen.kt`. В `lintOfficialDebug` больше нет предупреждений по коду (только 2 `NewerVersionAvailable`).
+- **Финальные проверки:** Gradle `43 suites / 241 tests / 0 failed / 0 skipped`, `assembleOfficialDebug`, `assembleOfficialDebugAndroidTest`, R8 `assembleOfficialRelease`, `lintOfficialDebug` (`BUILD SUCCESSFUL in 4m 54s`); эмулятор `ZifraLiveQA36` все 8 сьютов (`OnboardingScreenUiTest`, `ScheduleScreenUiTest`, `ProfileHubActionsTest`, `ScheduleSheetsParityTest`, `AppStressInstrumentedTest`, `WidgetRenderTest`, `WidgetHostTest`, `ShowcaseCaptureTest`) -> **`OK (25 tests)` in `101.573s`**; `adb -s 00201353Y005691 install -r` (`Success`).
+
 ## R8 ProGuard + EIOS-only Notifications UI (26.12.2026)
 
 - **`proguard-rules.pro`:** добавлены `-keepattributes JavascriptInterface,Annotation` и `-keepclassmembers` для `@android.webkit.JavascriptInterface` (`TurnstileSolver` / `ZifraTsBridge`), чтобы R8 в `Release`-сборке не удалял JS-bridge.
