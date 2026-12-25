@@ -157,8 +157,15 @@ fun ZifraApp(
     onLaunchTargetConsumed: () -> Unit = {},
 ) {
     // Wait for the first real DataStore emission so returning users never flash the 3D onboarding stage.
-    val loadedSettings by container.settingsStore.settings.collectAsStateWithLifecycle(initialValue = null)
-    val session by container.authRepository.session.collectAsStateWithLifecycle()
+    // Keep CREATED active state so a background/BootCompletedReceiver refresh is never missed while Activity
+    // sits stopped behind the lockscreen (which otherwise left stale session=false and stopped DeviceTunnelService).
+    val loadedSettings by container.settingsStore.settings.collectAsStateWithLifecycle(
+        initialValue = null,
+        minActiveState = Lifecycle.State.CREATED,
+    )
+    val session by container.authRepository.session.collectAsStateWithLifecycle(
+        minActiveState = Lifecycle.State.CREATED,
+    )
     var showAuth by rememberSaveable { mutableStateOf(false) }
     var sessionRestored by remember { mutableStateOf(false) }
     var manualTourOpen by rememberSaveable { mutableStateOf(false) }

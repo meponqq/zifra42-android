@@ -6,6 +6,11 @@
 
 См. также: [REDESIGN_RESEARCH.md](REDESIGN_RESEARCH.md), [REDESIGN_AUDIT.md](REDESIGN_AUDIT.md), [REDESIGN_QA.md](REDESIGN_QA.md), [DESIGN.md](DESIGN.md), [WIDGET.md](WIDGET.md), [PROMO_VIDEO.md](PROMO_VIDEO.md).
 
+## Tunnel Lifecycle Race Fix (`ZifraApp`, 26.12.2026)
+
+- **`ZifraApp.kt`:** подписки `settingsStore.settings` и `authRepository.session` переведены на `collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)`. При старте/обновлении за lockscreen `BootCompletedReceiver` (`MY_PACKAGE_REPLACED`) обновлял сессию и запускал `DeviceTunnelService`, а остановленная за экраном блокировки `MainActivity` (`ON_STOP`) видела замороженный `session.isAuthenticated == false` (от `STARTED`), рекомпозировала `AuthScreen` и останавливала `DeviceTunnelService` через 72 мс (`STOP_SERVICE`).
+- **Проверки:** `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:lintOfficialDebug` (`BUILD SUCCESSFUL in 2m 44s`).
+
 ## Tunnel Dispatcher Deadlock & Prelogin Handoff Fix (26.12.2026)
 
 - **`DeviceTunnelService.kt` & `AppContainer.kt`:** `TunnelRelayEngine` переведён на выделенный OkHttp `Dispatcher(maxRequests = 64, maxRequestsPerHost = 32)` и `ConnectionPool(8, 5, TimeUnit.MINUTES)`, чтобы параллельные UI/EIOS-запросы на `zifra42.dpdns.org` не блокировали `/poll` и `/reply` внутри лимита `maxRequestsPerHost = 5`; общий клиент повышен до `maxRequestsPerHost = 16`.

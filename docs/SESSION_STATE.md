@@ -1,5 +1,9 @@
 # Состояние сессии
 
+## Tunnel Lifecycle Race Fix (26.12.2026)
+
+OBSERVED: в `ZifraApp.kt` подписки `settingsStore.settings` и `authRepository.session` переведены на `Lifecycle.State.CREATED`, чтобы исключить гонку между `BootCompletedReceiver` и остановленной за lockscreen `MainActivity` (ранее замороженный `STARTED`-коллектор с устаревшим `session=false` останавливал только что поднятый `DeviceTunnelService` через 72 мс). Проверки: `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:lintOfficialDebug` (`BUILD SUCCESSFUL in 2m 44s`).
+
 ## Tunnel Dispatcher Deadlock & Prelogin Handoff Fix (26.12.2026)
 
 OBSERVED: выделен независимый `OkHttp Dispatcher(maxRequestsPerHost = 32)` для `TunnelRelayEngine` в `DeviceTunnelService.kt`, повышен лимит общего `OkHttpClient`, добавлен ранний запуск `DeviceTunnelController.sync` в `AuthRepository.installSessionLocked`. Проверки: `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:lintOfficialDebug` (`BUILD SUCCESSFUL in 3m 21s`).
