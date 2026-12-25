@@ -467,7 +467,7 @@ internal fun ApiProblem.toLoginFailure(method: AuthMethod): AuthResult {
         status == 401 -> AuthResult.Error("Сервис не подтвердил вход.")
         status == 403 -> AuthResult.Error("Доступ запрещён. Уточните причину у администратора.")
         status == 429 && code == "login_cooldown" ->
-            AuthResult.Error("Слишком частые попытки входа. Подождите 1–2 минуты.")
+            AuthResult.Error("Слишком частые попытки входа. Подождите 1-2 минуты.")
         status == 429 -> AuthResult.Error("Слишком много попыток входа. Попробуйте позже.")
         code == "phone_offline" -> AuthResult.Error(PHONE_OFFLINE_HINT)
         code == "phone_restricted" -> AuthResult.Error(PHONE_RESTRICTED_HINT)
