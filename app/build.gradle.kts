@@ -20,7 +20,7 @@ if (hasGoogleServicesConfig) {
 fun loadKeyValueFile(file: File): Map<String, String> {
     if (!file.isFile) return emptyMap()
     return file.readLines(Charsets.UTF_8)
-        .map(String::trim)
+        .map { it.removePrefix("\uFEFF").trim() }
         .filter { it.isNotEmpty() && !it.startsWith("#") && '=' in it }
         .associate { line ->
             val idx = line.indexOf('=')
@@ -326,6 +326,7 @@ dependencies {
     implementation(libs.okhttp.logging)
 
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.work.runtime)
     implementation(libs.room.runtime)

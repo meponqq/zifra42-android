@@ -41,11 +41,17 @@ class ZifraColorsTest {
                 check("secondary/background", colors.textSecondary, colors.background, 4.5)
                 check("secondary/surface", colors.textSecondary, colors.surface, 4.5)
                 check("secondary/elevated", colors.textSecondary, colors.surfaceElevated, 4.5)
+                check("secondary/selected", colors.textSecondary, colors.surfaceSelected, 4.5)
                 check("accent/onAccent", colors.accent, colors.onAccent, 4.5)
-                val highlight = lerp(colors.surface, colors.scheduleAccent, 0.10f)
-                val badge = colors.scheduleAccent.copy(alpha = 0.14f).compositeOver(highlight)
+                val highlight = lerp(colors.surface, colors.scheduleAccent, if (colors.isLight) 0.06f else 0.07f)
+                val badge = colors.scheduleAccent.copy(alpha = 0.12f).compositeOver(highlight)
                 check("schedule/badge", colors.scheduleAccent, badge, 4.5)
                 check("secondary/highlight", colors.textSecondary, highlight, 4.5)
+                val worstPhoto = if (colors.isLight) Color.Black else Color.White
+                val dimmedBg = colors.background.copy(alpha = 0.70f).compositeOver(worstPhoto)
+                val cardOverPhoto = colors.surface.copy(alpha = if (colors.isLight) 0.90f else 0.88f).compositeOver(dimmedBg)
+                check("primary/customBgCard", colors.textPrimary, cardOverPhoto, 4.5)
+                check("secondary/customBgCard", colors.textSecondary, cardOverPhoto, 4.5)
                 check("accent/background", colors.accent, colors.background, 3.0)
                 check("accent/surface", colors.accent, colors.surface, 3.0)
                 check("success/surface", colors.success, colors.surface, 4.5)
@@ -60,11 +66,21 @@ class ZifraColorsTest {
     @Test
     fun `default graphite matches specification`() {
         val colors = ZifraColors.tokens(ZifraPalette.GRAPHITE, ThemeMode.DARK, false)
-        assertTrue(colors.background == Color(0xFF0A0A0D))
-        assertTrue(colors.surface == Color(0xFF141418))
-        assertTrue(colors.surfaceElevated == Color(0xFF1C1C21))
-        assertTrue(colors.accent == Color(0xFFF2F2F5))
-        assertTrue(colors.error == Color(0xFFFF788A))
+        assertTrue(colors.background == Color(0xFF09090B))
+        assertTrue(colors.surface == Color(0xFF131317))
+        assertTrue(colors.surfaceElevated == Color(0xFF1B1B21))
+        assertTrue(colors.accent == Color(0xFFF4F4F5))
+        assertTrue(colors.error == Color(0xFFFDA4AF))
+    }
+
+    @Test
+    fun `stone and sage palettes match specification`() {
+        val stone = ZifraColors.tokens(ZifraPalette.STONE, ThemeMode.DARK, false)
+        assertTrue(stone.background == Color(0xFF0C0B0A))
+        assertTrue(stone.accent == Color(0xFFE6D8C5))
+        val sage = ZifraColors.tokens(ZifraPalette.EMERALD, ThemeMode.DARK, false)
+        assertTrue(sage.background == Color(0xFF0A0D0B))
+        assertTrue(sage.accent == Color(0xFF86CFA9))
     }
 
     @Test
@@ -79,6 +95,20 @@ class ZifraColorsTest {
         }
         val graphite = ZifraColors.tokens(ZifraPalette.GRAPHITE, ThemeMode.DARK, false)
         assertEquals(graphite, ZifraColors.tokens(ZifraPalette.GRAPHITE, ThemeMode.SYSTEM, true))
+    }
+
+    @Test
+    fun `custom accent harmonizes extreme colors for readability`() {
+        val baseDark = ZifraColors.tokens(ZifraPalette.GRAPHITE, ThemeMode.DARK, false)
+        val baseLight = ZifraColors.tokens(ZifraPalette.GRAPHITE, ThemeMode.LIGHT, false)
+        for (hex in listOf("#000000", "#FFFFFF", "#FF00FF", "#00FF88", "#E07A5F", "#2E59B8")) {
+            val dark = ZifraColors.applyCustomAccent(baseDark, hex)
+            val light = ZifraColors.applyCustomAccent(baseLight, hex)
+            assertTrue("dark $hex accent/surface", contrast(dark.accent, dark.surface) >= 3.0)
+            assertTrue("dark $hex onAccent/accent", contrast(dark.onAccent, dark.accent) >= 4.5)
+            assertTrue("light $hex accent/surface", contrast(light.accent, light.surface) >= 3.0)
+            assertTrue("light $hex onAccent/accent", contrast(light.onAccent, light.accent) >= 4.5)
+        }
     }
 
 }

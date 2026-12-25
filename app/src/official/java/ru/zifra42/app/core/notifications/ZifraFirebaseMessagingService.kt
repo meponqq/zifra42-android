@@ -40,6 +40,9 @@ class ZifraFirebaseMessagingService : FirebaseMessagingService() {
                 runCatching {
                     app.container.authRepository.restoreSession()
                     PushTransportBridge.pullPendingOverTls(app)
+                    // A data-only FCM wake is also a chance to revive the relay
+                    // if the system stopped its foreground service in Doze.
+                    DeviceTunnelController.syncFromStoredAuth(app)
                 }
             }
         }

@@ -1,10 +1,12 @@
 package ru.zifra42.app.core.designsystem
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 import ru.zifra42.app.R
 import ru.zifra42.app.core.model.ZifraFont
@@ -46,29 +48,36 @@ fun ZifraFont.family(): FontFamily = when (this) {
 
 fun ZifraFont.previewFamily(): FontFamily = family()
 
+private val zifraPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
+private val zifraLineHeightStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+)
+
 /**
- * Типографическая шкала Zifra. Onest - шрифт оригинального Mini App; остальные
- * семьи сохранены как варианты персонализации. Никаких Thin/ExtraLight весов.
+ * Типографическая шкала Zifra. Onest - шрифт оригинального Mini App; все четыре
+ * семьи имеют полные статические начертания 400-700, кириллицу, `·`, `№` и `tnum`.
+ * `includeFontPadding = false` + `LineHeightStyle.Center` выравнивают бейджи и строки.
  */
 object ZifraTypography {
     fun build(font: ZifraFont): Typography = Typography().withFamily(font.family())
 
     private fun Typography.withFamily(family: FontFamily): Typography = Typography(
-        displayLarge = displayLarge.style(family, FontWeight.Bold, 28, 34, -0.5),
-        displayMedium = displayMedium.style(family, FontWeight.Bold, 26, 32, -0.4),
-        displaySmall = displaySmall.style(family, FontWeight.SemiBold, 24, 30, -0.3),
-        headlineLarge = headlineLarge.style(family, FontWeight.Bold, 24, 30, -0.35),
-        headlineMedium = headlineMedium.style(family, FontWeight.SemiBold, 22, 28, -0.25),
-        headlineSmall = headlineSmall.style(family, FontWeight.SemiBold, 20, 26, -0.2),
-        titleLarge = titleLarge.style(family, FontWeight.SemiBold, 18, 24, -0.25),
-        titleMedium = titleMedium.style(family, FontWeight.SemiBold, 16, 22, -0.15),
-        titleSmall = titleSmall.style(family, FontWeight.SemiBold, 15, 20, 0.0),
-        bodyLarge = bodyLarge.style(family, FontWeight.Normal, 16, 23, 0.0),
-        bodyMedium = bodyMedium.style(family, FontWeight.Normal, 14, 20, 0.0),
-        bodySmall = bodySmall.style(family, FontWeight.Normal, 12, 17, 0.05),
-        labelLarge = labelLarge.style(family, FontWeight.Medium, 14, 19, 0.0),
-        labelMedium = labelMedium.style(family, FontWeight.Medium, 12, 16, 0.05),
-        labelSmall = labelSmall.style(family, FontWeight.Medium, 11, 15, 0.15),
+        displayLarge = displayLarge.style(family, FontWeight.Bold, 32, 37, -0.55),
+        displayMedium = displayMedium.style(family, FontWeight.Bold, 28, 33, -0.45),
+        displaySmall = displaySmall.style(family, FontWeight.SemiBold, 22, 27, -0.3),
+        headlineLarge = headlineLarge.style(family, FontWeight.Bold, 24, 29, -0.35),
+        headlineMedium = headlineMedium.style(family, FontWeight.SemiBold, 20, 25, -0.25),
+        headlineSmall = headlineSmall.style(family, FontWeight.SemiBold, 19, 24, -0.2),
+        titleLarge = titleLarge.style(family, FontWeight.SemiBold, 17, 22, -0.15),
+        titleMedium = titleMedium.style(family, FontWeight.SemiBold, 15, 20, -0.1),
+        titleSmall = titleSmall.style(family, FontWeight.SemiBold, 14, 19, -0.05),
+        bodyLarge = bodyLarge.style(family, FontWeight.Normal, 15, 22, -0.05),
+        bodyMedium = bodyMedium.style(family, FontWeight.Normal, 14, 21, 0.0),
+        bodySmall = bodySmall.style(family, FontWeight.Normal, 13, 18, 0.0),
+        labelLarge = labelLarge.style(family, FontWeight.Medium, 14, 18, -0.05),
+        labelMedium = labelMedium.style(family, FontWeight.Medium, 12, 16, 0.0),
+        labelSmall = labelSmall.style(family, FontWeight.Medium, 11, 14, 0.1),
     )
 
     private fun TextStyle.style(
@@ -83,8 +92,10 @@ object ZifraTypography {
         fontSize = size.sp,
         lineHeight = lineHeight.sp,
         letterSpacing = tracking.sp,
+        platformStyle = zifraPlatformTextStyle,
+        lineHeightStyle = zifraLineHeightStyle,
     )
 
     /** Табличные цифры: время и таймеры не меняют ширину при обновлении. */
-    fun tabular(style: TextStyle): TextStyle = style.copy(fontFeatureSettings = "tnum")
+    fun tabular(style: TextStyle): TextStyle = style.copy(fontFeatureSettings = "tnum, lnum")
 }

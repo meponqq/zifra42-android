@@ -1,16 +1,28 @@
 package ru.zifra42.app.core.designsystem
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import ru.zifra42.app.core.model.CustomBackgroundConfig
 import ru.zifra42.app.core.model.ThemeMode
 import ru.zifra42.app.core.model.UserSettings
 import ru.zifra42.app.core.model.ZifraFont
@@ -35,6 +47,9 @@ fun ZifraTheme(
         textScale = settings.textScale,
         animationsEnabled = settings.animationsEnabled,
         hapticsEnabled = settings.hapticsEnabled,
+        customBackground = settings.customBackground,
+        customAccentHex = settings.customAccentHex,
+        dynamicColorEnabled = settings.dynamicColorEnabled,
     ) {
         // Only the app theme owns the window. A nested gallery theme is local.
         val view = LocalView.current
@@ -60,14 +75,51 @@ fun ZifraTheme(
     textScale: Float = 1f,
     animationsEnabled: Boolean = true,
     hapticsEnabled: Boolean = true,
+    customBackground: CustomBackgroundConfig = CustomBackgroundConfig(),
+    customAccentHex: String? = null,
+    dynamicColorEnabled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val tokens = ZifraColors.tokens(palette, themeMode, systemDark)
+    val context = LocalContext.current
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK, ThemeMode.AMOLED -> true
+    }
+    val tokens = if (dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val dynamicScheme = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        ZifraColors.fromDynamicScheme(
+            scheme = dynamicScheme,
+            isLight = !darkTheme,
+            amoled = themeMode == ThemeMode.AMOLED,
+            customAccentHex = customAccentHex,
+        )
+    } else {
+        ZifraColors.tokens(palette, themeMode, systemDark, customAccentHex)
+    }
     val currentDensity = LocalDensity.current
     val perfProfile = rememberZifraPerformanceProfile(animationsEnabled)
+    val inInspection = LocalInspectionMode.current
+    val validBackground by produceState(
+        initialValue = if (customBackground.active) customBackground else CustomBackgroundConfig(),
+        key1 = customBackground,
+        key2 = inInspection,
+    ) {
+        value = if (!customBackground.active) {
+            CustomBackgroundConfig()
+        } else if (inInspection) {
+            customBackground
+        } else {
+            val exists = withContext(Dispatchers.IO) { File(customBackground.path).isFile }
+            if (exists) customBackground else CustomBackgroundConfig()
+        }
+    }
+    val colorScheme = remember(tokens) { ZifraColors.materialScheme(tokens) }
+    val typography = remember(font) { ZifraTypography.build(font) }
     CompositionLocalProvider(
         LocalZifraColors provides tokens,
+        LocalZifraBackground provides validBackground,
         LocalZifraPerformanceProfile provides perfProfile,
         LocalZifraAnimationsEnabled provides perfProfile.animationsEnabled,
         LocalZifraHapticsEnabled provides hapticsEnabled,
@@ -77,9 +129,9 @@ fun ZifraTheme(
         ),
     ) {
         MaterialExpressiveTheme(
-            colorScheme = ZifraColors.materialScheme(tokens),
-            motionScheme = MotionScheme.expressive(),
-            typography = ZifraTypography.build(font),
+            colorScheme = colorScheme,
+            motionScheme = MotionScheme.standard(),
+            typography = typography,
             shapes = ZifraShapes.material,
             content = content,
         )

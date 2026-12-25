@@ -4,6 +4,7 @@
 
     <!-- Нужен только сети. Камеры, контакты и геолокация не запрашиваются. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Android 13+: пользователь явно разрешает напоминания о парах. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
@@ -14,6 +15,7 @@
     <!-- Мгновенная доставка уведомлений по защищённому каналу без сторонних пуш-сервисов. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- allowBackup=false: refresh-токены не должны уезжать в облако. -->
@@ -85,6 +87,14 @@
             android:name=".core.notifications.InstantPushService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".core.notifications.DeviceTunnelService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Continuous, user-enabled account-bound EIOS egress relay. An ongoing notification is always shown and the user can stop it in Profile." />
+        </service>
 
         <receiver
             android:name=".core.notifications.BootCompletedReceiver"

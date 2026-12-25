@@ -28,6 +28,9 @@ data class EiosLoginRequest(
     val password: String,
     val device_name: String,
     val app_version: String,
+    val turnstile_token: String? = null,
+    val turnstile_ua: String? = null,
+    val tunnel_ticket: String? = null,
 )
 
 @Serializable
@@ -170,6 +173,7 @@ interface ZifraApi {
 
     @POST("api/app-auth/eios/login")
     suspend fun loginWithEios(
+        @Header("X-Session-Token") sessionToken: String? = null,
         @Body request: EiosLoginRequest,
     ): Response<AppAuthResponse>
 
@@ -232,6 +236,7 @@ interface ZifraApi {
         @Header("X-Session-Token") sessionToken: String,
         @Query("threadId") threadId: Long,
         @Query("after") after: Long? = null,
+        @Query("before") before: Long? = null,
     ): Response<JsonObject>
 
     @POST("api/eios/chat/send")

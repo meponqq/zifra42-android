@@ -1,16 +1,25 @@
 package ru.zifra42.app.feature.profile
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.res.painterResource
+import ru.zifra42.app.R
+import ru.zifra42.app.core.model.decodeCollegeRoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -50,20 +61,29 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ru.zifra42.app.core.notifications.PushTransportBridge
 import ru.zifra42.app.core.notifications.ZifraNotificationChannels
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import ru.zifra42.app.core.data.AcademicCalendarInfo
 import ru.zifra42.app.core.data.BackendResult
+import ru.zifra42.app.core.data.DeviceTunnelRepository
+import ru.zifra42.app.core.data.DeviceTunnelResult
+import ru.zifra42.app.core.data.DeviceTunnelState
 import ru.zifra42.app.core.data.NewsCommentItem
 import ru.zifra42.app.core.data.NewsFeedResult
 import ru.zifra42.app.core.data.NewsItem
@@ -73,6 +93,7 @@ import ru.zifra42.app.core.designsystem.LiveBreathingDot
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
+import ru.zifra42.app.core.designsystem.ZifraBrandLogo
 import ru.zifra42.app.core.designsystem.ZifraButton
 import ru.zifra42.app.core.designsystem.ZifraButtonStyle
 import ru.zifra42.app.core.designsystem.ZifraCard
@@ -95,10 +116,13 @@ import java.util.UUID
 enum class ProfileSection {
     HUB,
     NOTIFICATIONS,
+    WIDGETS,
     NEWS,
     CALENDAR,
     APPEARANCE,
+    WALLPAPER_EDITOR,
     APP_SECURITY,
+    TUNNEL,
 }
 
 private enum class NewsTab(val label: String, val wire: String) {
@@ -114,6 +138,399 @@ private val studyDays = listOf(
     5 to "Пт",
     6 to "Сб",
 )
+
+private enum class NotifPreviewScenario(val label: String) {
+    LIVE("Ход пары"),
+    REMINDER("Перед парой"),
+    DIGEST("Сводка"),
+    CHANGE("Замена"),
+}
+
+@Composable
+private fun NotificationLivePreviewCard(
+    settings: UserSettings,
+    notificationsGranted: Boolean,
+    canSyncServer: Boolean,
+) {
+    val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val appActive = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
+    val tgActive = settings.deliveryMode != NotificationDeliveryMode.APP_ONLY
+    val hasLive = appActive && settings.liveLessonNotification
+    val isPrivate = settings.privacyScreenEnabled || settings.biometricLockEnabled
+
+    var scenario by rememberSaveable { mutableStateOf(NotifPreviewScenario.LIVE) }
+    var channelTg by rememberSaveable { mutableStateOf(false) }
+
+    val availableScenarios = remember(appActive, settings.notifyMorningDigest, settings.notifyWeeklyDigest, settings.notifyChanges) {
+        buildList {
+            if (appActive) add(NotifPreviewScenario.LIVE)
+            add(NotifPreviewScenario.REMINDER)
+            if (settings.notifyMorningDigest || settings.notifyWeeklyDigest) add(NotifPreviewScenario.DIGEST)
+            if (settings.notifyChanges) add(NotifPreviewScenario.CHANGE)
+        }
+    }
+    val effectiveScenario = if (scenario in availableScenarios) scenario else availableScenarios.first()
+    val showTelegram = when {
+        !appActive -> true
+        !tgActive -> false
+        effectiveScenario == NotifPreviewScenario.LIVE -> false
+        else -> channelTg
+    }
+
+    val decodedRoom = remember { decodeCollegeRoom("каб. 1418")?.substringBefore(" · ") ?: "1 корп." }
+    val daysSummary = remember(settings.morningDigestDays) {
+        when (settings.morningDigestDays) {
+            setOf(1, 2, 3, 4, 5) -> "Пн-Пт"
+            setOf(1, 2, 3, 4, 5, 6) -> "Пн-Сб"
+            else -> studyDays.filter { it.first in settings.morningDigestDays }.joinToString(", ") { it.second }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            SectionLabel("Предпросмотр")
+            if (tgActive && appActive && effectiveScenario != NotifPreviewScenario.LIVE) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(false to "Android", true to "TG").forEach { (isTg, label) ->
+                        val active = channelTg == isTg
+                        Surface(
+                            onClick = { channelTg = isTg },
+                            modifier = Modifier.heightIn(min = 36.dp),
+                            shape = ZifraShapes.control,
+                            color = if (active) colors.surfaceSelected else colors.surfaceElevated,
+                            border = if (active) BorderStroke(0.75.dp, colors.border) else null,
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = if (active) colors.textPrimary else colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            availableScenarios.forEach { item ->
+                val selected = item == effectiveScenario
+                Surface(
+                    onClick = { scenario = item },
+                    shape = ZifraShapes.full,
+                    color = if (selected) colors.accent.copy(alpha = 0.15f) else colors.surface,
+                    border = BorderStroke(
+                        if (selected) 0.9.dp else 0.5.dp,
+                        if (selected) colors.accent.copy(alpha = 0.55f) else colors.border,
+                    ),
+                ) {
+                    Text(
+                        text = if (item == NotifPreviewScenario.REMINDER) "За ${settings.reminderLeadMinutes} мин" else item.label,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (selected) colors.accent else colors.textSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        ZifraCard(
+            modifier = Modifier
+                .animateContentSize()
+                .graphicsLayer { alpha = if (!notificationsGranted && !showTelegram) 0.62f else 1f },
+        ) {
+            AnimatedContent(
+                targetState = Triple(effectiveScenario, showTelegram, isPrivate),
+                transitionSpec = {
+                    if (!animationsEnabled) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 10 }) togetherWith fadeOut(tween(100))
+                    }
+                },
+                label = "notifPreviewTransition",
+            ) { (activeScenario, isTg, lockedPrivacy) ->
+                if (isTg) {
+                    // Realistic Telegram bot bubble preview
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ZifraBrandLogo(size = 24.dp, cornerRadius = 7.dp)
+                            Text(
+                                text = "Zifra 42 Bot",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.accent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (activeScenario == NotifPreviewScenario.DIGEST) "07:40" else "сейчас",
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                color = colors.textSecondary,
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 14.dp),
+                            color = colors.surfaceElevated,
+                            border = BorderStroke(0.5.dp, colors.border),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                when (activeScenario) {
+                                    NotifPreviewScenario.DIGEST -> {
+                                        Text(
+                                            "Сегодня · 3 пары ($daysSummary)",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.textPrimary,
+                                        )
+                                        Text(
+                                            "1. 08:30 Компьютерные сети · 1418\n2. 09:55 Иностранный язык · 1204\n4. 13:15 Проектирование ИС · 1412",
+                                            style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                    NotifPreviewScenario.CHANGE -> {
+                                        Text(
+                                            "Замена · 4-я пара · 13:15",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.warning,
+                                        )
+                                        Text(
+                                            "Проектирование информационных систем\nБыло: Основы БД · Зайцев П.А., каб. 1412",
+                                            style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                    else -> {
+                                        Text(
+                                            "Через ${settings.reminderLeadMinutes} мин · Математический анализ",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.textPrimary,
+                                        )
+                                        Text(
+                                            "09:55 · каб. 1418 ($decodedRoom) · Волкова М.С.",
+                                            style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (!canSyncServer) {
+                            Text(
+                                text = "Пример · доставка из Telegram заработает после входа",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                } else {
+                    // Authentic Android 16 Notification / Live Update ProgressStyle preview
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceSelected),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_stat_zifra),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            Text(
+                                text = when (activeScenario) {
+                                    NotifPreviewScenario.LIVE -> "Zifra 42 · ИС-251 · 2 пара"
+                                    NotifPreviewScenario.DIGEST -> "Zifra 42 · $daysSummary · 07:40"
+                                    else -> "Zifra 42 · сейчас"
+                                },
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                color = colors.textSecondary,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                            )
+                            if (activeScenario == NotifPreviewScenario.LIVE && hasLive && !lockedPrivacy) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.accent.copy(alpha = 0.16f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = "55 мин",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontWeight = FontWeight.Bold),
+                                        color = colors.accent,
+                                    )
+                                }
+                            } else if (!notificationsGranted) {
+                                Text(
+                                    text = "Заблокировано",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.warning,
+                                )
+                            }
+                        }
+
+                        if (lockedPrivacy && activeScenario == NotifPreviewScenario.LIVE) {
+                            Text(
+                                text = "Содержимое скрыто",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = "Защита экрана или биометрия скрывают предмет и кабинет на экране блокировки",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                        } else {
+                            when (activeScenario) {
+                                NotifPreviewScenario.LIVE -> {
+                                    Text(
+                                        text = "Математический анализ",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = "1418 ($decodedRoom) · до 11:10",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                    )
+                                    if (hasLive) {
+                                        // Android 16 ProgressStyle tracker preview
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().height(12.dp),
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(4.dp)
+                                                    .clip(ZifraShapes.full)
+                                                    .background(colors.surfaceSelected),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.58f)
+                                                        .fillMaxHeight()
+                                                        .clip(ZifraShapes.full)
+                                                        .background(colors.accent),
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(0.58f),
+                                                contentAlignment = Alignment.CenterEnd,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(9.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.textPrimary)
+                                                        .border(1.5.dp, colors.accent, CircleShape),
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Скрыть до звонка",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = colors.accent,
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Включите «Ход пары» ниже для живой полоски до звонка",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                }
+                                NotifPreviewScenario.REMINDER -> {
+                                    Text(
+                                        text = "Через ${settings.reminderLeadMinutes} мин · Математический анализ",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textPrimary,
+                                    )
+                                    Text(
+                                        text = "каб. 1418 · Волкова М.С. · 09:55-11:10",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                                        color = colors.textSecondary,
+                                    )
+                                    Text(
+                                        text = "Отложить на 5 мин",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.accent,
+                                    )
+                                }
+                                NotifPreviewScenario.DIGEST -> {
+                                    Text(
+                                        text = "Сегодня · 3 пары",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textPrimary,
+                                    )
+                                    Text(
+                                        text = "08:30 Комп. сети (1418) · 09:55 Иностр. язык · 13:15 Проект. ИС",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                NotifPreviewScenario.CHANGE -> {
+                                    Text(
+                                        text = "Замена · 4-я пара · 13:15",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.warning,
+                                    )
+                                    Text(
+                                        text = "Проектирование ИС · Зайцев П.А. · каб. 1412",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun SubScreenHeader(
@@ -137,10 +554,198 @@ internal fun SubScreenHeader(
             text = title,
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
             color = colors.textPrimary,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).semantics { heading() },
         )
         trailing?.invoke()
     }
+}
+
+@Composable
+internal fun DeviceTunnelSubScreen(
+    session: AuthSession,
+    repository: DeviceTunnelRepository?,
+    onBack: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val authed = session.isAuthenticated && !session.accessToken.isNullOrBlank()
+    var state by remember { mutableStateOf<DeviceTunnelState?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(authed, reloadKey, lifecycleOwner) {
+        val repo = repository
+        if (!authed || repo == null) {
+            state = null
+            loadError = null
+            return@LaunchedEffect
+        }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                when (val result = repo.loadState()) {
+                    is DeviceTunnelResult.Success -> {
+                        state = result.state
+                        loadError = null
+                    }
+                    DeviceTunnelResult.NotAuthenticated -> {
+                        state = null
+                        loadError = "Сессия истекла. Войдите снова."
+                        break
+                    }
+                    is DeviceTunnelResult.Error -> {
+                        loadError = result.message
+                    }
+                }
+                delay(4_000L)
+            }
+        }
+    }
+
+    val current = state
+    val statusTone: Color
+    val statusTitle: String
+    val statusDetail: String
+    when {
+        !authed -> {
+            statusTone = colors.textSecondary
+            statusTitle = "Нужен вход"
+            statusDetail = "Связь через телефон работает для аккаунта ЭИОС и включается после входа."
+        }
+        current == null && loadError != null -> {
+            statusTone = colors.error
+            statusTitle = "Нет данных"
+            statusDetail = "Не удалось проверить состояние связи."
+        }
+        current == null -> {
+            statusTone = colors.warning
+            statusTitle = "Проверяем…"
+            statusDetail = "Запрашиваем состояние телефона на сервере."
+        }
+        current.online -> {
+            statusTone = colors.success
+            statusTitle = "Онлайн"
+            statusDetail = "Запросы к ЭИОС уходят с IP этого телефона."
+        }
+        current.direct -> {
+            statusTone = colors.warning
+            statusTitle = "Офлайн"
+            statusDetail = "Телефон не на связи. Запросы к ЭИОС ждут; общий выход не используется."
+        }
+        current.disabled -> {
+            statusTone = colors.error
+            statusTitle = "Не активна"
+            statusDetail = "Связь с телефоном сброшена. Войдите в аккаунт заново, чтобы включить её."
+        }
+        else -> {
+            statusTone = colors.warning
+            statusTitle = "Подключаем…"
+            statusDetail = "Сервис связи запускается и регистрирует телефон."
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = ZifraSpacing.screenHorizontal,
+            end = ZifraSpacing.screenHorizontal,
+            top = ZifraSpacing.md,
+            bottom = 104.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+    ) {
+        item(key = "tunnel-header") {
+            SubScreenHeader(title = "Связь через телефон", onBack = onBack)
+        }
+        item(key = "tunnel-status") {
+            ZifraCard {
+                Column(
+                    modifier = Modifier.padding(ZifraSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(statusTone),
+                        )
+                        Text(
+                            text = statusTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                        )
+                    }
+                    Text(
+                        text = statusDetail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    if (current?.lastSeenSeconds != null && current.online) {
+                        val seconds = current.lastSeenSeconds.coerceAtLeast(0)
+                        val age = formatTunnelAge(seconds)
+                        Text(
+                            text = if (age == "только что") "Последний контакт: только что" else "Последний контакт: $age назад",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    if (loadError != null && authed) {
+                        Text(
+                            text = loadError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                        )
+                    }
+                    ZifraButton(
+                        text = "Проверить состояние",
+                        onClick = { reloadKey++ },
+                        style = ZifraButtonStyle.SECONDARY,
+                        leadingIcon = ZifraIcons.Refresh,
+                        enabled = authed,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+        item(key = "tunnel-explainer") {
+            ZifraCard {
+                Column(
+                    modifier = Modifier.padding(ZifraSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    Text(
+                        text = "Как это работает",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = "Связь через телефон включается автоматически после входа в аккаунт ЭИОС и не отключается переключателем. Пока аккаунт активен на этом телефоне, расписание, чат, уведомления и повторный вход в ЭИОС идут через интернет телефона. Сервер не подменяет его общим пулом.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    Text(
+                        text = "Если телефон офлайн, запросы к ЭИОС останавливаются до восстановления связи. Уже загруженные расписание и оценки остаются на экране.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    Text(
+                        text = "Связь держит фоновый сервис с постоянным уведомлением. Выход из аккаунта останавливает сервис; следующий вход снова включает шлюз через этот телефон.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+private fun formatTunnelAge(seconds: Long): String = when {
+    seconds < 10L -> "только что"
+    seconds < 60L -> "$seconds с"
+    seconds < 3_600L -> "${seconds / 60L} мин"
+    else -> "${seconds / 3_600L} ч"
 }
 
 @Composable
@@ -181,25 +786,27 @@ internal fun NotificationsSubScreen(
     var testBusy by remember { mutableStateOf(false) }
     var instantTestBusy by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var previewExpanded by rememberSaveable { mutableStateOf(false) }
 
     val canSyncServer = repository != null && session.isAuthenticated && !session.accessToken.isNullOrBlank()
     val appActive = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
     val tgActive = settings.deliveryMode != NotificationDeliveryMode.APP_ONLY
 
     LaunchedEffect(canSyncServer, settings.group, reloadKey) {
-        if (!canSyncServer || repository == null) {
+        val repo = if (canSyncServer) repository else null
+        if (repo == null) {
             serverSettings = null
             serverError = null
             return@LaunchedEffect
         }
         serverLoading = true
         serverError = null
-        when (val res = repository.loadServerNotifications(settings.group)) {
+        when (val res = repo.loadServerNotifications(settings.group)) {
             is BackendResult.Success -> {
                 serverSettings = res.value
                 val modeLabel = when (settings.deliveryMode) {
                     NotificationDeliveryMode.APP_ONLY -> "В приложении"
-                    NotificationDeliveryMode.APP_AND_TELEGRAM -> "Приложение + TG"
+                    NotificationDeliveryMode.APP_AND_TELEGRAM -> "Телефон и TG"
                     NotificationDeliveryMode.TELEGRAM_ONLY -> "Только Telegram"
                 }
                 onServerSummaryChanged(modeLabel)
@@ -214,7 +821,7 @@ internal fun NotificationsSubScreen(
         onDeliveryModeChange(mode)
         val label = when (mode) {
             NotificationDeliveryMode.APP_ONLY -> "В приложении"
-            NotificationDeliveryMode.APP_AND_TELEGRAM -> "Приложение + TG"
+            NotificationDeliveryMode.APP_AND_TELEGRAM -> "Телефон и TG"
             NotificationDeliveryMode.TELEGRAM_ONLY -> "Только Telegram"
         }
         onServerSummaryChanged(label)
@@ -283,7 +890,7 @@ internal fun NotificationsSubScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+        modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding(),
         contentPadding = PaddingValues(
             start = ZifraSpacing.screenHorizontal,
             end = ZifraSpacing.screenHorizontal,
@@ -340,106 +947,18 @@ internal fun NotificationsSubScreen(
             }
         }
 
-        item(key = "delivery-mode") {
-            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                SectionLabel("Куда присылать")
-                ZifraCard {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                        ) {
-                            ZifraSegmentedControl(
-                                options = NotificationDeliveryMode.entries,
-                                selected = settings.deliveryMode,
-                                label = { mode ->
-                                    when (mode) {
-                                        NotificationDeliveryMode.APP_ONLY -> "Телефон"
-                                        NotificationDeliveryMode.APP_AND_TELEGRAM -> "Оба"
-                                        NotificationDeliveryMode.TELEGRAM_ONLY -> "Telegram"
-                                    }
-                                },
-                                onSelect = ::selectDeliveryMode,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text(
-                                text = when (settings.deliveryMode) {
-                                    NotificationDeliveryMode.APP_ONLY -> "Только на этом телефоне"
-                                    NotificationDeliveryMode.APP_AND_TELEGRAM -> "На телефоне и в чате с ботом"
-                                    NotificationDeliveryMode.TELEGRAM_ONLY -> "Только в чате с ботом. Ход пары на телефоне отключён."
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textSecondary,
-                            )
-                        }
-                        if (!canSyncServer) {
-                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(role = Role.Button, onClick = onOpenAuth)
-                                    .padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                            ) {
-                                Text(
-                                    text = "Синхронизация с ботом доступна после входа",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = "Войти",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.scheduleAccent,
-                                )
-                                Icon(
-                                    imageVector = ZifraIcons.ChevronRight,
-                                    contentDescription = null,
-                                    tint = colors.scheduleAccent,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        serverError?.let { err ->
-            item(key = "server-err") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = ZifraShapes.small,
-                    color = colors.error.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, colors.error.copy(alpha = 0.35f)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                    ) {
-                        Text(err, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.textPrimary)
-                        Text(
-                            "Повторить",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.scheduleAccent,
-                            modifier = Modifier.clickable { reloadKey += 1 },
-                        )
-                    }
-                }
-            }
-        }
-
         if (appActive) {
             item(key = "live-lesson") {
-                LiveLessonCard(settings, notificationsGranted, onLiveLessonNotificationChange, onOpenNotificationSettings)
+                Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                    SectionLabel("На телефоне")
+                    LiveLessonCard(settings, notificationsGranted, onLiveLessonNotificationChange, onOpenNotificationSettings)
+                }
             }
         }
 
         item(key = "schedule-section") {
             Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                SectionLabel("Расписание и сводки")
+                if (!appActive) SectionLabel("Расписание и сводки")
                 ZifraCard {
                     Column {
                         ToggleRow(
@@ -524,9 +1043,25 @@ internal fun NotificationsSubScreen(
                                     modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
                                     verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
                                 ) {
-                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    val isAllDays = settings.morningDigestDays == setOf(1, 2, 3, 4, 5, 6)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
                                         SettingLabel("Дни сводок")
                                         Spacer(Modifier.weight(1f))
+                                        Text(
+                                            text = if (isAllDays) "Только Пн-Пт" else "Включая Сб",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.scheduleAccent,
+                                            modifier = Modifier
+                                                .clip(ZifraShapes.tiny)
+                                                .clickable(role = Role.Button) {
+                                                    if (isAllDays) changeDays(action = "weekdays") else changeDays(action = "all")
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        )
                                         Text(
                                             "${settings.morningDigestDays.size} из 6",
                                             style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
@@ -541,11 +1076,15 @@ internal fun NotificationsSubScreen(
                                             val selected = settings.morningDigestDays.contains(num)
                                             Surface(
                                                 onClick = { changeDays(day = num) },
-                                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 36.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = if (selected) colors.accent else colors.surfaceElevated,
-                                                contentColor = if (selected) colors.onAccent else colors.textSecondary,
-                                                border = if (selected) null else BorderStroke(1.dp, colors.border),
+                                                color = if (selected) colors.surfaceSelected else colors.surface,
+                                                contentColor = if (selected) colors.textPrimary else colors.textSecondary,
+                                                border = if (selected) {
+                                                    BorderStroke(1.dp, colors.accent.copy(alpha = 0.75f))
+                                                } else {
+                                                    BorderStroke(0.5.dp, colors.border)
+                                                },
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Text(
@@ -553,18 +1092,12 @@ internal fun NotificationsSubScreen(
                                                         style = MaterialTheme.typography.labelMedium.copy(
                                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                                         ),
-                                                        color = if (selected) colors.onAccent else colors.textSecondary,
+                                                        color = if (selected) colors.textPrimary else colors.textSecondary,
                                                         textAlign = TextAlign.Center,
                                                     )
                                                 }
                                             }
                                         }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                                        val isWeekdays = settings.morningDigestDays == setOf(1, 2, 3, 4, 5)
-                                        val isAll = settings.morningDigestDays == setOf(1, 2, 3, 4, 5, 6)
-                                        PresetChip("Пн-Пт", selected = isWeekdays) { if (!isWeekdays) changeDays(action = "weekdays") }
-                                        PresetChip("Пн-Сб", selected = isAll) { if (!isAll) changeDays(action = "all") }
                                     }
                                 }
                             }
@@ -574,9 +1107,100 @@ internal fun NotificationsSubScreen(
             }
         }
 
+        item(key = "delivery-mode") {
+            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                SectionLabel("Telegram")
+                ZifraCard {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                        ) {
+                            ZifraSegmentedControl(
+                                options = NotificationDeliveryMode.entries,
+                                selected = settings.deliveryMode,
+                                label = { mode ->
+                                    when (mode) {
+                                        NotificationDeliveryMode.APP_ONLY -> "Телефон"
+                                        NotificationDeliveryMode.APP_AND_TELEGRAM -> "Оба"
+                                        NotificationDeliveryMode.TELEGRAM_ONLY -> "Telegram"
+                                    }
+                                },
+                                onSelect = ::selectDeliveryMode,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = when (settings.deliveryMode) {
+                                    NotificationDeliveryMode.APP_ONLY -> "Уведомления приходят только на этот телефон"
+                                    NotificationDeliveryMode.APP_AND_TELEGRAM -> "Дублировать в чат с ботом Zifra 42"
+                                    NotificationDeliveryMode.TELEGRAM_ONLY -> "Только в чате с ботом. Ход пары на телефоне выключен."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        if (!canSyncServer) {
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(role = Role.Button, onClick = onOpenAuth)
+                                    .padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                            ) {
+                                Text(
+                                    text = "Синхронизация с ботом доступна после входа",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "Войти",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.scheduleAccent,
+                                )
+                                Icon(
+                                    imageVector = ZifraIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = colors.scheduleAccent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        serverError?.let { err ->
+            item(key = "server-err") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ZifraShapes.small,
+                    color = colors.error.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, colors.error.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                    ) {
+                        Text(err, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.textPrimary)
+                        Text(
+                            "Повторить",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.scheduleAccent,
+                            modifier = Modifier.clickable { reloadKey += 1 },
+                        )
+                    }
+                }
+            }
+        }
+
         item(key = "eios-section") {
             Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                SectionLabel("ЭИОС")
+                SectionLabel("Дополнительно")
                 ZifraCard {
                     Column {
                         ToggleRow(
@@ -703,6 +1327,30 @@ internal fun NotificationsSubScreen(
             }
         }
 
+        item(key = "notif-preview-toggle") {
+            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                ZifraCard {
+                    ZifraListItem(
+                        title = "Предпросмотр уведомлений",
+                        subtitle = if (previewExpanded) "Скрыть примеры" else "Показать, как выглядят пуши и TG-сообщения",
+                        leadingIcon = ZifraIcons.Info,
+                        onClick = { previewExpanded = !previewExpanded },
+                    )
+                }
+                AnimatedVisibility(
+                    visible = previewExpanded,
+                    enter = if (animationsEnabled) fadeIn() + expandVertically() else EnterTransition.None,
+                    exit = if (animationsEnabled) fadeOut() + shrinkVertically() else ExitTransition.None,
+                ) {
+                    NotificationLivePreviewCard(
+                        settings = settings,
+                        notificationsGranted = notificationsGranted,
+                        canSyncServer = canSyncServer,
+                    )
+                }
+            }
+        }
+
         item(key = "test-section") {
             Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
                 SectionLabel("Проверка доставки")
@@ -715,7 +1363,7 @@ internal fun NotificationsSubScreen(
                             ZifraButton(
                                 text = if (instantTestBusy) "Отправляем…" else "Тест мгновенного пуша",
                                 onClick = {
-                                    val repo = repository ?: return@ZifraButton
+                                    val repo = repository
                                     if (instantTestBusy) return@ZifraButton
                                     instantTestBusy = true
                                     testStatus = null
@@ -750,7 +1398,7 @@ internal fun NotificationsSubScreen(
                             ZifraButton(
                                 text = if (testBusy) "Отправляем…" else "Тест в Telegram",
                                 onClick = {
-                                    val repo = repository ?: return@ZifraButton
+                                    val repo = repository
                                     if (testBusy) return@ZifraButton
                                     testBusy = true
                                     testStatus = null
@@ -806,8 +1454,342 @@ internal fun NotificationsSubScreen(
     }
 }
 
+private enum class WidgetPreviewSize(val label: String) {
+    SIZE_4X1("4x1"),
+    SIZE_2X2("2x2"),
+    SIZE_4X2("4x2"),
+    SIZE_4X3("4x3"),
+}
+
 @Composable
-private fun PresetChip(
+internal fun WidgetsSubScreen(
+    group: String,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = LocalZifraColors.current
+    var widgetTheme by remember { mutableStateOf(ru.zifra42.app.feature.widget.WidgetPrefs.readTheme(context)) }
+    var showGroup by remember { mutableStateOf(ru.zifra42.app.feature.widget.WidgetPrefs.readShowGroup(context)) }
+    var previewSize by rememberSaveable { mutableStateOf(WidgetPreviewSize.SIZE_4X2) }
+    val manager = remember(context) { android.appwidget.AppWidgetManager.getInstance(context) }
+
+    val widgetPalette = remember(context, widgetTheme, colors) {
+        ru.zifra42.app.feature.widget.resolveWidgetPalette(context, widgetTheme, colors)
+    }
+    val bgColor = when (widgetTheme) {
+        ru.zifra42.app.feature.widget.WidgetTheme.TRANSPARENT -> Color(0xAD0B0D12)
+        else -> Color(widgetPalette.backgroundTint ?: when (widgetTheme) {
+            ru.zifra42.app.feature.widget.WidgetTheme.LIGHT -> 0xFFFFFFFF.toInt()
+            ru.zifra42.app.feature.widget.WidgetTheme.MONO -> 0xFF000000.toInt()
+            ru.zifra42.app.feature.widget.WidgetTheme.SYSTEM -> if (colors.isLight) 0xFFFFFFFF.toInt() else 0xFF131317.toInt()
+            else -> 0xFF131317.toInt()
+        })
+    }
+    val fgPrimary = Color(widgetPalette.textPrimary)
+    val fgSecondary = Color(widgetPalette.textSecondary)
+    val accentColor = Color(widgetPalette.accent)
+    val dividerColor = Color(widgetPalette.divider)
+    val progressTrackColor = Color(widgetPalette.progressTrack)
+    val previewBorder = when (widgetTheme) {
+        ru.zifra42.app.feature.widget.WidgetTheme.TRANSPARENT -> BorderStroke(1.dp, Color(0x2EFFFFFF))
+        else -> BorderStroke(1.dp, dividerColor)
+    }
+
+    LazyColumn(
+        modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding(),
+        contentPadding = PaddingValues(
+            start = ZifraSpacing.screenHorizontal,
+            end = ZifraSpacing.screenHorizontal,
+            top = ZifraSpacing.md,
+            bottom = ZifraSpacing.xxl,
+        ),
+        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+    ) {
+        item(key = "header") {
+            SubScreenHeader(title = "Виджеты", onBack = onBack)
+        }
+        item(key = "preview") {
+            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                SectionLabel("Предпросмотр")
+                ZifraSegmentedControl(
+                    options = WidgetPreviewSize.entries,
+                    selected = previewSize,
+                    label = { it.label },
+                    onSelect = { previewSize = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val headerText = if (showGroup && group.isNotBlank()) "Сейчас · $group" else "Сейчас"
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        modifier = if (previewSize == WidgetPreviewSize.SIZE_2X2) Modifier.size(168.dp) else Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = bgColor,
+                        border = previewBorder,
+                    ) {
+                        when (previewSize) {
+                            WidgetPreviewSize.SIZE_4X1 -> Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Математический анализ",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = fgPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "09:55-11:10 · ещё 55 мин",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                        color = fgSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Text(
+                                    text = "1312",
+                                    style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.Bold),
+                                    color = fgPrimary,
+                                )
+                            }
+                            WidgetPreviewSize.SIZE_2X2 -> Column(
+                                modifier = Modifier.fillMaxSize().padding(14.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = headerText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = accentColor,
+                                    maxLines = 1,
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Математический анализ",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = fgPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "1312",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.headlineSmall).copy(fontWeight = FontWeight.Bold),
+                                        color = fgPrimary,
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "09:55-11:10 · ещё 55м",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                        color = fgSecondary,
+                                        maxLines = 1,
+                                    )
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(ZifraShapes.full).background(progressTrackColor),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth(0.38f).fillMaxHeight().clip(ZifraShapes.full).background(accentColor),
+                                        )
+                                    }
+                                }
+                            }
+                            WidgetPreviewSize.SIZE_4X2 -> Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Text(
+                                    text = headerText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = accentColor,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Математический анализ",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = fgPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "09:55-11:10 · ещё 55 мин",
+                                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                            color = fgSecondary,
+                                        )
+                                    }
+                                    Text(
+                                        text = "1312",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.titleLarge).copy(fontWeight = FontWeight.Bold),
+                                        color = fgPrimary,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(ZifraShapes.full).background(progressTrackColor),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(0.38f).fillMaxHeight().clip(ZifraShapes.full).background(accentColor),
+                                    )
+                                }
+                                HorizontalDivider(color = dividerColor, thickness = 1.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("11:50", style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall), color = fgSecondary)
+                                    Text("Разработка программных модулей", style = MaterialTheme.typography.labelSmall, color = fgSecondary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("2228", style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontWeight = FontWeight.SemiBold), color = fgPrimary)
+                                }
+                            }
+                            WidgetPreviewSize.SIZE_4X3 -> Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Text(
+                                    text = headerText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = accentColor,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Математический анализ",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = fgPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "09:55-11:10 · ещё 55 мин",
+                                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                                            color = fgSecondary,
+                                        )
+                                    }
+                                    Text(
+                                        text = "1312",
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.titleLarge).copy(fontWeight = FontWeight.Bold),
+                                        color = fgPrimary,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(ZifraShapes.full).background(progressTrackColor),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(0.38f).fillMaxHeight().clip(ZifraShapes.full).background(accentColor),
+                                    )
+                                }
+                                HorizontalDivider(color = dividerColor, thickness = 1.dp)
+                                listOf(
+                                    Triple("11:50", "Разработка программных модулей", "1 п/г · 2228"),
+                                    Triple("11:50", "Тестирование программных модулей", "2 п/г · 2305"),
+                                    Triple("13:15", "Проектирование инф. систем", "1412"),
+                                ).forEach { (time, title, place) ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(time, style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall), color = fgSecondary)
+                                        Text(title, style = MaterialTheme.typography.labelSmall, color = fgSecondary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(place, style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontWeight = FontWeight.SemiBold), color = fgPrimary, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "theme") {
+            Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                SectionLabel("Стиль виджета")
+                ZifraCard {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                    ) {
+                        ru.zifra42.app.core.designsystem.ZifraChoiceGrid(
+                            maxColumns = 3,
+                            gap = 8.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            ru.zifra42.app.feature.widget.WidgetTheme.entries.forEach { option ->
+                                WidgetThemeTile(
+                                    label = option.title,
+                                    selected = option == widgetTheme,
+                                    onClick = {
+                                        widgetTheme = option
+                                        ru.zifra42.app.feature.widget.WidgetPrefs.writeTheme(context, option)
+                                    },
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = colors.divider)
+                        ToggleRow(
+                            title = "Показывать группу",
+                            subtitle = "Отображать номер группы в заголовке",
+                            checked = showGroup,
+                            onCheckedChange = { checked ->
+                                showGroup = checked
+                                ru.zifra42.app.feature.widget.WidgetPrefs.writeShowGroup(context, checked)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "pin") {
+            ZifraButton(
+                text = "Добавить виджет на экран",
+                onClick = {
+                    if (manager.isRequestPinAppWidgetSupported) {
+                        val provider = android.content.ComponentName(
+                            context,
+                            ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider::class.java,
+                        )
+                        if (!manager.requestPinAppWidget(provider, null, null)) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Добавьте виджет через меню рабочего стола",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    } else {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Добавьте виджет через удержание на рабочем столе",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                leadingIcon = ZifraIcons.Widgets,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        item(key = "hint") {
+            Text(
+                text = "Доступны 4 размера: 4x1, 2x2, 4x2 и 4x3. Растягивайте виджет на рабочем столе - раскладка перестроится автоматически.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(horizontal = ZifraSpacing.xs),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WidgetThemeTile(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -815,16 +1797,29 @@ private fun PresetChip(
     val colors = LocalZifraColors.current
     Surface(
         onClick = onClick,
-        shape = ZifraShapes.full,
+        modifier = Modifier.heightIn(min = 48.dp),
+        shape = ZifraShapes.control,
         color = if (selected) colors.surfaceSelected else colors.surfaceElevated,
-        border = BorderStroke(1.dp, if (selected) colors.scheduleAccent else colors.border),
+        border = BorderStroke(
+            width = if (selected) 1.dp else 0.5.dp,
+            color = if (selected) colors.scheduleAccent else colors.border,
+        ),
     ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = if (selected) colors.textPrimary else colors.textSecondary,
-        )
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) colors.textPrimary else colors.textSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -858,7 +1853,7 @@ internal fun NewsSubScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+        modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding(),
         contentPadding = PaddingValues(
             start = ZifraSpacing.screenHorizontal,
             end = ZifraSpacing.screenHorizontal,
@@ -1269,14 +2264,15 @@ internal fun AcademicCalendarSubScreen(
 
     val canLoad = repository != null && session.isAuthenticated && !session.accessToken.isNullOrBlank()
     LaunchedEffect(canLoad, group, reloadKey) {
-        if (!canLoad || repository == null) {
+        val repo = if (canLoad) repository else null
+        if (repo == null) {
             info = null
             error = null
             return@LaunchedEffect
         }
         loading = true
         error = null
-        when (val res = repository.loadAcademicCalendar(group, today)) {
+        when (val res = repo.loadAcademicCalendar(group, today)) {
             is BackendResult.Success -> {
                 info = res.value
                 onCaptionLoaded(res.value.sessionCaption)
@@ -1288,7 +2284,7 @@ internal fun AcademicCalendarSubScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+        modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding(),
         contentPadding = PaddingValues(
             start = ZifraSpacing.screenHorizontal,
             end = ZifraSpacing.screenHorizontal,

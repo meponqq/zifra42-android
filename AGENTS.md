@@ -28,11 +28,7 @@
 
 ## Что работает
 
-- **Чистый монохромный Graphite (`#F2F2F5` / `#18181B`, без голубого
-  оттенка)** через `ZifraColors.scheduleAccent` (`OBSIDIAN` сохраняет
-  `#38BDF8` / `#0369A1`), 6 палитр, 4 темы (`DARK`, `LIGHT`, `AMOLED`,
-  `SYSTEM`), статические TrueType-шрифты `Onest`/`Manrope`/`Inter`/
-  `Montserrat`, реальный логотип `Ц42`.
+- **Чистый монохромный Graphite по умолчанию (`#09090B` / `#131317` / `#F4F4F5`, без синего градиента и без `ambientGlow`)**, 6 палитр (`Графит`, `Камень`, `Шалфей`, `Ember`, `Rosé Pine`, `Catppuccin`), 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), статические TrueType-шрифты `Onest`/`Manrope`/`Inter`/`Montserrat`, реальный логотип `Ц42`.
 - **3D-онбординг 1:1 с Mini App:** Google Filament `1.82.0`
   (`assets/intro/cockpit.glb`), фон `#0D0E11` на шагах 1..3 и цвет палитры
   на шаге 4, 3-slot direct `ByteBuffer` ring, on-demand `Choreographer`,
@@ -72,7 +68,7 @@
 1. Никаких секретов, токенов, паролей, keystore и `local.properties` в Git.
 2. Не подделывать Telegram `initData`. Авторизация только через серверный
    поток (`/api/app-auth/*` сейчас ожидает активации на бэкенде).
-3. Demo-данные строго под `BuildConfig.DEBUG` и явно помечены «демо».
+3. Demo-данные строго под `BuildConfig.DEBUG`; в release-сборке недоступны (рабочие экраны не замусорены метками «Демо»).
 4. Без длинных тире `U+2013` / `U+2014` в `.kt`, `.xml`, `.md`, `.yml`.
 5. Лицензия GPL-3.0-only; `.agents/` не коммитить; без JS/WebView/Three.js.
 6. Не заявлять непроверенные устройства/метрики.

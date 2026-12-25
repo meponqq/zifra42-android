@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -16,6 +17,7 @@ import org.junit.runner.RunWith
 import ru.zifra42.app.core.data.DemoData
 import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.model.UserSettings
+import ru.zifra42.app.core.model.ZifraPalette
 import ru.zifra42.app.feature.onboarding.OnboardingScreen
 import ru.zifra42.app.feature.schedule.ScheduleCallbacks
 import ru.zifra42.app.feature.schedule.ScheduleScreenContent
@@ -36,11 +38,17 @@ class AppStressInstrumentedTest {
     fun rapidOnboardingStepAndControlHammeringDoesNotCrash() {
         var paletteChanges = 0
         composeRule.setContent {
-            ZifraTheme(settings = UserSettings(demoMode = true, onboardingCompleted = false)) {
+            var settings by remember {
+                mutableStateOf(UserSettings(demoMode = true, onboardingCompleted = false, group = "ПИ-241"))
+            }
+            ZifraTheme(settings = settings) {
                 OnboardingScreen(
-                    settings = UserSettings(demoMode = true, onboardingCompleted = false, group = "ПИ-241"),
+                    settings = settings,
                     groups = DemoData.groups,
-                    onPaletteSelected = { paletteChanges += 1 },
+                    onPaletteSelected = {
+                        settings = settings.copy(palette = it)
+                        paletteChanges += 1
+                    },
                 )
             }
         }
@@ -49,13 +57,14 @@ class AppStressInstrumentedTest {
             composeRule.onNodeWithText("4").performClick()
             composeRule.onNodeWithText("2").performClick()
             composeRule.onNodeWithText("Далее").performClick()
-            composeRule.onNodeWithText("Посмотреть звонки").performClick()
-            composeRule.onNodeWithText("Скрыть звонки").performClick()
+            composeRule.onNodeWithText("Посмотреть звонки").performScrollTo().performClick()
+            composeRule.onNodeWithText("Скрыть звонки").performScrollTo().performClick()
             composeRule.onNodeWithText("Далее").performClick()
             composeRule.onNodeWithText("Задания").performClick()
             composeRule.onNodeWithText("Чат").performClick()
             composeRule.onNodeWithText("Далее").performClick()
-            composeRule.onNodeWithContentDescription("Палитра Сапфир").performClick()
+            val palette = if (it % 2 == 0) ZifraPalette.EMERALD else ZifraPalette.STONE
+            composeRule.onNodeWithContentDescription("Палитра ${palette.title}").performScrollTo().performClick()
             composeRule.onNodeWithContentDescription("Назад").performClick()
             composeRule.onNodeWithContentDescription("Назад").performClick()
             composeRule.onNodeWithContentDescription("Назад").performClick()

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -98,5 +99,6 @@ object ZifraIcons {
     val Star: ImageVector = Icons.Outlined.StarOutline
     val StarFilled: ImageVector = Icons.Filled.Star
     val Warning: ImageVector = Icons.Outlined.Warning
+    val Widgets: ImageVector = Icons.Outlined.Widgets
     val WifiOff: ImageVector = Icons.Outlined.WifiOff
 }

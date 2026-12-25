@@ -14,6 +14,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,7 +64,6 @@ import androidx.navigation3.ui.NavDisplay
 import kotlinx.coroutines.launch
 import ru.zifra42.app.AppContainer
 import ru.zifra42.app.BuildConfig
-import ru.zifra42.app.core.data.DemoData
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
@@ -78,6 +78,7 @@ import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.notifications.EiosUpdateScheduler
+import ru.zifra42.app.core.notifications.DeviceTunnelController
 import ru.zifra42.app.core.notifications.ForegroundPushMonitor
 import ru.zifra42.app.core.notifications.InstantPushController
 import ru.zifra42.app.core.notifications.PushTransportBridge
@@ -87,6 +88,7 @@ import ru.zifra42.app.core.security.BiometricGate
 import ru.zifra42.app.core.security.SyncWindowSecureFlag
 import ru.zifra42.app.feature.auth.AuthRoute
 import ru.zifra42.app.feature.eios.EiosScreen
+import ru.zifra42.app.feature.eios.EiosViewModel
 import ru.zifra42.app.feature.gallery.UIGalleryScreen
 import ru.zifra42.app.feature.onboarding.OnboardingRoute
 import ru.zifra42.app.feature.profile.ProfileRoute as ProfileDestination
@@ -114,12 +116,29 @@ private val navigationItems = listOf(
     ZifraNavItem("profile", "Профиль", ZifraIcons.Profile),
 )
 
-private fun Any?.tabOrdinal(): Int = when (this) {
-    HomeRoute -> 0
-    EiosRoute -> 1
-    ProfileRoute -> 2
-    GalleryRoute -> 3
-    else -> 0
+internal data class PostAuthSyncAction(
+    val disableDemoMode: Boolean = false,
+    val selectGroup: String? = null,
+)
+
+internal fun resolvePostAuthSync(
+    settings: ru.zifra42.app.core.model.UserSettings,
+    session: ru.zifra42.app.core.security.AuthSession,
+): PostAuthSyncAction {
+    if (!session.isAuthenticated || session.method == AuthMethod.DEMO) {
+        return PostAuthSyncAction()
+    }
+    val wasDemo = settings.demoMode
+    val syncedGroup = session.group?.takeIf(String::isNotBlank)
+    val nextGroup = if (syncedGroup != null && (settings.group != syncedGroup || wasDemo)) {
+        syncedGroup
+    } else {
+        null
+    }
+    return PostAuthSyncAction(
+        disableDemoMode = wasDemo,
+        selectGroup = nextGroup,
+    )
 }
 
 /**
@@ -177,34 +196,39 @@ fun ZifraApp(
     }
 
     LaunchedEffect(
+        loadedSettings != null,
         session.isAuthenticated,
+        session.method,
         session.group,
         session.isAdmin,
         session.groupLocked,
         loadedSettings?.group,
-        loadedSettings?.demoMode,
     ) {
         val currentSettings = loadedSettings ?: return@LaunchedEffect
-        val syncedGroup = session.group?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
-        val lockedNonAdmin = !(currentSettings.demoMode && BuildConfig.DEBUG) &&
-            session.isAuthenticated &&
-            !session.isAdmin &&
-            session.groupLocked
-        if (session.isAuthenticated && (currentSettings.group.isBlank() || (lockedNonAdmin && currentSettings.group != syncedGroup))) {
-            container.settingsStore.selectGroup(syncedGroup)
+        val action = resolvePostAuthSync(currentSettings, session)
+        if (action.disableDemoMode) {
+            container.settingsStore.setDemoMode(false)
+        }
+        action.selectGroup?.let { targetGroup ->
+            container.settingsStore.selectGroup(targetGroup)
         }
     }
 
     val settings = loadedSettings
     if (settings == null || !sessionRestored) {
-        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0D0E11)))
+        val bg = if (isSystemInDarkTheme()) {
+            ru.zifra42.app.core.designsystem.GraphiteDark.background
+        } else {
+            ru.zifra42.app.core.designsystem.GraphiteLight.background
+        }
+        Box(modifier = Modifier.fillMaxSize().background(bg))
         return
     }
 
     ZifraTheme(settings = settings) {
         val animationsEnabled = LocalZifraAnimationsEnabled.current
         val perfProfile = LocalZifraPerformanceProfile.current
-        val requiresAuthGate = !(BuildConfig.DEBUG && settings.demoMode) && !session.isAuthenticated
+        val requiresAuthGate = !session.isAuthenticated
         val rootGate = when {
             !settings.onboardingCompleted -> RootGate.ONBOARDING
             requiresAuthGate -> RootGate.AUTH_GATE
@@ -231,6 +255,13 @@ fun ZifraApp(
             session.method,
         ) {
             val authed = session.isAuthenticated && session.method != AuthMethod.DEMO
+            // Phone-as-egress: the foreground service must stay alive in the
+            // background too, so its lifetime follows auth + explicit setting,
+            // not Activity STARTED state.
+            DeviceTunnelController.sync(
+                context = context,
+                enabled = authed,
+            )
             val appDelivery = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
             val fcmActive = PushTransportBridge.isFcmActive(context)
             EiosUpdateScheduler.sync(
@@ -296,8 +327,8 @@ fun ZifraApp(
                 if (!animationsEnabled) {
                     fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                 } else {
-                    (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.97f)) togetherWith
-                        fadeOut(tween(150))
+                    fadeIn(tween(170, easing = ZifraMotion.standardEase)) togetherWith
+                        fadeOut(tween(110, easing = ZifraMotion.standardEase))
                 }
             },
             label = "rootOnboardingTransition",
@@ -307,7 +338,6 @@ fun ZifraApp(
                     OnboardingRoute(
                         settings = settings,
                         settingsStore = container.settingsStore,
-                        groups = if (BuildConfig.DEBUG && settings.demoMode) DemoData.groups else emptyList(),
                     )
                 }
                 RootGate.AUTH_GATE -> {
@@ -328,6 +358,7 @@ fun ZifraApp(
                 val scope = rememberCoroutineScope()
                 var openBellsFromShortcut by remember { mutableStateOf(false) }
                 var showProfileGroupPicker by rememberSaveable { mutableStateOf(false) }
+                var profileInSubScreen by rememberSaveable { mutableStateOf(false) }
 
                 val scheduleViewModel: ScheduleViewModel = viewModel(
                     factory = viewModelFactory {
@@ -341,9 +372,56 @@ fun ZifraApp(
                         }
                     },
                 )
+                val eiosViewModel: EiosViewModel = viewModel(
+                    factory = viewModelFactory {
+                        initializer {
+                            EiosViewModel(
+                                settingsStore = container.settingsStore,
+                                authRepository = container.authRepository,
+                                eiosRepository = container.eiosRepository,
+                            )
+                        }
+                    },
+                )
+
+                val scheduleState by scheduleViewModel.state.collectAsStateWithLifecycle()
+                val effectiveGroup = scheduleState.group.ifBlank { settings.group }
+                val subgroupCheckPending = session.isAuthenticated &&
+                    effectiveGroup.isNotBlank() &&
+                    !settings.subgroupConfiguredGroup.equals(effectiveGroup, ignoreCase = true)
+
+                LaunchedEffect(
+                    subgroupCheckPending,
+                    effectiveGroup,
+                    scheduleState.hasSubgroups,
+                    scheduleState.dayLoading,
+                    scheduleState.weekLoading,
+                    scheduleState.week != null,
+                    scheduleState.weekError,
+                ) {
+                    if (!subgroupCheckPending) return@LaunchedEffect
+                    if (!scheduleState.hasSubgroups && scheduleState.week == null && !scheduleState.weekLoading) {
+                        scheduleViewModel.ensureWeekLoaded()
+                        return@LaunchedEffect
+                    }
+                    // No subgroups observed across both today and full week: skip prompt silently.
+                    if (!scheduleState.hasSubgroups &&
+                        !scheduleState.dayLoading &&
+                        !scheduleState.weekLoading &&
+                        (scheduleState.week != null || scheduleState.weekError != null)
+                    ) {
+                        container.settingsStore.markSubgroupConfigured(effectiveGroup)
+                    }
+                }
+
+                val showInitialSubgroupPrompt = subgroupCheckPending &&
+                    scheduleState.hasSubgroups &&
+                    !showAuth &&
+                    !locked
 
                 fun switchTab(target: NavKey) {
                     if (target == backStack.lastOrNull()) return
+                    if (target != ProfileRoute) profileInSubScreen = false
                     haptics.tick()
                     scope.launch {
                         container.telemetryRepository.recordEvent(
@@ -381,18 +459,13 @@ fun ZifraApp(
 
                 val currentRoute = backStack.lastOrNull() ?: HomeRoute
                 val currentKey = currentRoute.tabKey()
-                val items = remember {
-                    if (BuildConfig.DEBUG) {
-                        navigationItems + ZifraNavItem("gallery", "Галерея", ZifraIcons.Gallery)
-                    } else {
-                        navigationItems
-                    }
-                }
+                val items = remember { navigationItems }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     ZifraAdaptiveScaffold(
                         items = items,
                         selectedKey = currentKey,
+                        showBottomNavigation = currentKey != "profile" || !profileInSubScreen,
                         onSelect = { key ->
                             val target = when (key) {
                                 "eios" -> EiosRoute
@@ -404,10 +477,6 @@ fun ZifraApp(
                         },
                         snackbarHostState = snackbarHostState,
                     ) { innerPadding ->
-                        val canChangeGroup = (settings.demoMode && BuildConfig.DEBUG) ||
-                            !session.isAuthenticated ||
-                            session.isAdmin ||
-                            !session.groupLocked
                         NavDisplay(
                             backStack = backStack,
                             modifier = Modifier.fillMaxSize().padding(innerPadding),
@@ -416,25 +485,17 @@ fun ZifraApp(
                                 if (!animationsEnabled) {
                                     EnterTransition.None togetherWith ExitTransition.None
                                 } else {
-                                    val dir = if (targetState.key.tabOrdinal() >= initialState.key.tabOrdinal()) 1 else -1
-                                    (slideInHorizontally(
-                                        spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
-                                    ) { it * dir / 16 } +
-                                        scaleIn(tween(180, easing = ZifraMotion.standardEase), initialScale = 0.985f) +
-                                        fadeIn(tween(180, easing = ZifraMotion.standardEase))) togetherWith
-                                        (slideOutHorizontally(tween(130, easing = ZifraMotion.standardEase)) { -it * dir / 20 } +
-                                            fadeOut(tween(110)))
+                                    fadeIn(tween(140, easing = ZifraMotion.standardEase)) togetherWith
+                                        fadeOut(tween(90, easing = ZifraMotion.standardEase))
                                 }
                             },
                             popTransitionSpec = {
                                 if (!animationsEnabled) {
                                     EnterTransition.None togetherWith ExitTransition.None
                                 } else {
-                                    (slideInHorizontally(tween(170, easing = ZifraMotion.standardEase)) { -it / 16 } +
-                                        fadeIn(tween(160))) togetherWith
-                                        (slideOutHorizontally(tween(130, easing = ZifraMotion.standardEase)) { it / 20 } +
-                                            fadeOut(tween(110)))
-                                 }
+                                    fadeIn(tween(140, easing = ZifraMotion.standardEase)) togetherWith
+                                        fadeOut(tween(90, easing = ZifraMotion.standardEase))
+                                }
                             },
                             entryDecorators = listOf(
                                 rememberSaveableStateHolderNavEntryDecorator(),
@@ -452,7 +513,7 @@ fun ZifraApp(
                                         onToggleFavoriteGroup = { group ->
                                             scope.launch { container.settingsStore.toggleFavoriteGroup(group) }
                                         },
-                                        allowGroupSelection = canChangeGroup,
+                                        allowGroupSelection = false,
                                         lessonNotesStore = container.lessonNotesStore,
                                         initialOpenBells = openBellsFromShortcut,
                                         onOpenBellsConsumed = { openBellsFromShortcut = false },
@@ -465,30 +526,41 @@ fun ZifraApp(
                                         isAuthenticated = session.isAuthenticated,
                                         hasAccessToken = !session.accessToken.isNullOrBlank(),
                                         eiosRepository = container.eiosRepository,
+                                        viewModel = eiosViewModel,
                                         onOpenAuth = { showAuth = true },
                                     )
                                 }
                                 entry<ProfileRoute> {
+                                    val cachedEiosSnapshot by container.eiosRepository.snapshotFlow.collectAsStateWithLifecycle()
                                     ProfileDestination(
                                         settings = settings,
                                         settingsStore = container.settingsStore,
                                         session = session,
+                                        eiosSnapshot = cachedEiosSnapshot,
                                         appUpdater = container.appUpdater,
                                         telemetryRepository = container.telemetryRepository,
                                         profileBackendRepository = container.profileBackendRepository,
+                                        deviceTunnelRepository = container.deviceTunnelRepository,
                                         onOpenAuth = { showAuth = true },
                                         onLogout = {
                                             PushTransportBridge.clearToken(context) { id ->
                                                 container.unregisterFcmToken(id)
                                             }
+                                            container.settingsStore.clearSubgroupConfiguration()
                                             container.authRepository.logout()
                                         },
-                                        onClearScheduleCache = { container.scheduleCache.clear() },
-                                        onOpenGroupPicker = { showProfileGroupPicker = true },
+                                        onClearScheduleCache = { container.remoteScheduleRepository.clearSessionCache() },
+                                        onOpenGroupPicker = if (scheduleState.hasSubgroups) {
+                                            { showProfileGroupPicker = true }
+                                        } else {
+                                            null
+                                        },
+                                        hasSubgroups = scheduleState.hasSubgroups,
                                         onStartTour = {
                                             manualTourOpen = true
                                             switchTab(HomeRoute)
                                         },
+                                        onSubScreenChange = { profileInSubScreen = it },
                                     )
                                 }
                                 if (BuildConfig.DEBUG) {
@@ -502,11 +574,11 @@ fun ZifraApp(
                     AnimatedVisibility(
                         visible = showAuth,
                         enter = if (animationsEnabled) {
-                            fadeIn(tween(200)) + scaleIn(tween(220, easing = ZifraMotion.standardEase), initialScale = 0.97f)
+                            fadeIn(tween(170, easing = ZifraMotion.standardEase))
                         } else {
                             EnterTransition.None
                         },
-                        exit = if (animationsEnabled) fadeOut(tween(150)) else ExitTransition.None,
+                        exit = if (animationsEnabled) fadeOut(tween(110, easing = ZifraMotion.standardEase)) else ExitTransition.None,
                     ) {
                         AuthRoute(
                             authRepository = container.authRepository,
@@ -516,38 +588,41 @@ fun ZifraApp(
                     }
                 }
 
-                    if (showProfileGroupPicker) {
-                        val pickerState by scheduleViewModel.state.collectAsStateWithLifecycle()
-                        val canChangeGroup = (settings.demoMode && BuildConfig.DEBUG) ||
-                            !session.isAuthenticated ||
-                            session.isAdmin ||
-                            !session.groupLocked
+                    if (showInitialSubgroupPrompt || (showProfileGroupPicker && scheduleState.hasSubgroups)) {
                         GroupPickerSheet(
-                            groups = pickerState.groups.ifEmpty {
-                                if (BuildConfig.DEBUG && settings.demoMode) DemoData.groups else emptyList()
-                            },
-                            selectedGroup = settings.group,
+                            groups = emptyList(),
+                            selectedGroup = effectiveGroup,
                             selectedSubgroup = settings.subgroup,
-                            favoriteGroups = settings.favoriteGroups,
-                            onToggleFavorite = { group ->
-                                scope.launch { container.settingsStore.toggleFavoriteGroup(group) }
-                            },
-                            onGroupSelected = { group ->
-                                scope.launch { container.settingsStore.selectGroup(group) }
-                                showProfileGroupPicker = false
-                            },
+                            favoriteGroups = emptyList(),
+                            onToggleFavorite = null,
+                            onGroupSelected = {},
                             onSubgroupSelected = { subgroup ->
-                                scope.launch { container.settingsStore.setSubgroup(subgroup) }
+                                scope.launch {
+                                    container.settingsStore.setSubgroup(subgroup)
+                                    if (effectiveGroup.isNotBlank()) {
+                                        container.settingsStore.markSubgroupConfigured(effectiveGroup)
+                                    }
+                                }
                                 showProfileGroupPicker = false
                             },
-                            allowGroupSelection = canChangeGroup,
-                            onDismiss = { showProfileGroupPicker = false },
+                            allowGroupSelection = false,
+                            isInitialSubgroupPrompt = showInitialSubgroupPrompt,
+                            onDismiss = {
+                                if (showInitialSubgroupPrompt && effectiveGroup.isNotBlank()) {
+                                    scope.launch {
+                                        container.settingsStore.markSubgroupConfigured(effectiveGroup)
+                                    }
+                                }
+                                showProfileGroupPicker = false
+                            },
                         )
                     }
 
                     val autoTourVisible = !settings.tourCompleted &&
                         !(BuildConfig.DEBUG && settings.demoMode) &&
                         session.isAuthenticated &&
+                        !subgroupCheckPending &&
+                        !showInitialSubgroupPrompt &&
                         !showAuth &&
                         !locked
                     TourOverlay(

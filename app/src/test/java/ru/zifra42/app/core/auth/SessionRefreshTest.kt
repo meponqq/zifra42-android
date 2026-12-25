@@ -1,5 +1,6 @@
 package ru.zifra42.app.core.auth
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
@@ -50,6 +51,9 @@ private class MemoryPersistence(initial: PersistedSessionData? = null) : Session
 }
 
 private class RefreshFakeApi(
+    private val loginHandler: suspend (EiosLoginRequest) -> Response<AppAuthResponse> = {
+        Response.error(404, "".toResponseBody())
+    },
     private val refreshHandler: suspend (RefreshRequest) -> Response<AppAuthResponse>,
 ) : ZifraApi {
     val refreshCalls = AtomicInteger(0)
@@ -60,8 +64,7 @@ private class RefreshFakeApi(
         Response.error(404, "".toResponseBody())
     override suspend fun scheduleWeek(sessionToken: String, group: String, date: String, subgroup: Int, force: String): Response<WeekDto> =
         Response.error(404, "".toResponseBody())
-    override suspend fun loginWithEios(request: EiosLoginRequest): Response<AppAuthResponse> =
-        Response.error(404, "".toResponseBody())
+    override suspend fun loginWithEios(sessionToken: String?, request: EiosLoginRequest): Response<AppAuthResponse> = loginHandler(request)
     override suspend fun exchangeTelegramAuth(request: TelegramExchangeRequest): Response<AppAuthResponse> =
         Response.error(404, "".toResponseBody())
     override suspend fun refreshSession(request: RefreshRequest): Response<AppAuthResponse> {
@@ -76,7 +79,7 @@ private class RefreshFakeApi(
     override suspend fun eiosChatThreads(sessionToken: String, sync: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosChatPeers(sessionToken: String, query: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosChatOpen(sessionToken: String, request: EiosChatOpenRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
-    override suspend fun eiosChatMessages(sessionToken: String, threadId: Long, after: Long?): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatMessages(sessionToken: String, threadId: Long, after: Long?, before: Long?): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosChatSend(sessionToken: String, request: EiosChatSendRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosChatRead(sessionToken: String, request: EiosChatReadRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosSubmitAnswer(sessionToken: String, request: EiosAnswerRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
@@ -106,6 +109,66 @@ private class RefreshFakeApi(
 }
 
 class SessionRefreshTest {
+    @Test
+    fun forbiddenAndEdgeChallengePreservePersistedSessionOnRefreshAndRestore() = runTest {
+        for ((status, challenge) in listOf(403 to false, 403 to true, 401 to true)) {
+            for (coldStart in listOf(false, true)) {
+                val raw = okhttp3.Response.Builder()
+                    .request(Request.Builder().url("https://example.invalid/api/app-auth/refresh").build())
+                    .protocol(Protocol.HTTP_1_1).code(status).message("fixture").apply {
+                        if (challenge) header("cf-mitigated", "challenge")
+                    }.build()
+                val api = RefreshFakeApi {
+                    Response.error("<html>challenge fixture</html>".toResponseBody(), raw)
+                }
+                val persistence = MemoryPersistence()
+                val initialStore = SecureSessionStore(persistence)
+                initialStore.save(
+                    AuthSession(
+                        isAuthenticated = true,
+                        method = AuthMethod.EIOS,
+                        displayName = "Test",
+                        deviceId = "dev-1",
+                        eiosLinked = true,
+                        accessToken = "stale-token",
+                    ),
+                    refreshToken = "stored-fixture",
+                )
+                val before = persistence.data
+                val store = if (coldStart) SecureSessionStore(persistence) else initialStore
+                var cleared = 0
+                val repo = AuthRepository(api, store, onClearCache = { cleared++ })
+                if (coldStart) {
+                    repo.restoreSession()
+                    assertFalse(repo.session.value.isAuthenticated)
+                    assertNull(repo.session.value.accessToken)
+                } else {
+                    assertNull(repo.refreshAccessTokenSingleFlight("stale-token"))
+                    assertEquals("stale-token", store.currentAccessToken())
+                }
+                assertEquals(1, api.refreshCalls.get())
+                assertEquals(before, persistence.data)
+                assertEquals(0, cleared)
+            }
+        }
+    }
+
+    @Test
+    fun bannedRefreshRevokesPersistedSessionAndClearsCache() = runTest {
+        val api = RefreshFakeApi { Response.error(403, """{"code":"banned"}""".toResponseBody()) }
+        val persistence = MemoryPersistence()
+        val store = SecureSessionStore(persistence)
+        store.save(AuthSession(isAuthenticated = true, method = AuthMethod.EIOS, accessToken = "old"),
+            refreshToken = "revoked")
+        var clears = 0
+        val repo = AuthRepository(api, store, onClearCache = { clears++ })
+        assertNull(repo.refreshAccessTokenSingleFlight("old"))
+        assertNull(store.currentAccessToken())
+        assertNull(persistence.data)
+        assertEquals(1, clears)
+        assertFalse(repo.session.value.isAuthenticated)
+    }
+
     @Test
     fun singleFlightMutexDeduplicatesConcurrentRefreshes() = runTest {
         val api = RefreshFakeApi {
@@ -165,6 +228,212 @@ class SessionRefreshTest {
         assertNull(fresh)
         assertNull(persistence.data)
         assertFalse(repo.session.value.isAuthenticated)
+    }
+
+    @Test
+    fun onlyPredecessorFromSameLoginCanReuseRotatedToken() = runTest {
+        val store = SecureSessionStore(MemoryPersistence())
+        store.save(AuthSession(isAuthenticated = true, method = AuthMethod.EIOS, accessToken = "old-A"), "refresh-A")
+        val api = RefreshFakeApi(loginHandler = {
+            Response.success(AppAuthResponse(access_token = "B", refresh_token = "refresh-B"))
+        }) { Response.success(AppAuthResponse(access_token = "rotated-A")) }
+        val repo = AuthRepository(api, store)
+        assertEquals("rotated-A", repo.refreshAccessTokenSingleFlight("old-A"))
+        assertEquals("rotated-A", repo.refreshAccessTokenSingleFlight("old-A"))
+        assertNull(repo.refreshAccessTokenSingleFlight("unrelated"))
+        assertTrue(repo.loginWithEios("fixture-B", "fixture") is AuthResult.Success)
+        assertNull(repo.refreshAccessTokenSingleFlight("old-A"))
+        assertNull(repo.refreshAccessTokenSingleFlight("rotated-A"))
+        assertEquals("B", repo.refreshAccessTokenSingleFlight(null))
+        assertEquals(1, api.refreshCalls.get())
+    }
+
+    @Test
+    fun lateRefreshCannotRestoreLogoutOrChangeReplacementLogin() = runTest {
+        for (cold in listOf(false, true)) {
+            for (replace in listOf(false, true)) {
+                for (success in listOf(false, true)) {
+                    val started = CompletableDeferred<Unit>()
+                    val deliver = CompletableDeferred<Unit>()
+                    val disk = MemoryPersistence()
+                    val original = SecureSessionStore(disk)
+                    original.save(AuthSession(isAuthenticated = true, method = AuthMethod.EIOS,
+                        accessToken = "old-A"), "refresh-A")
+                    val store = if (cold) SecureSessionStore(disk) else original
+                    val api = RefreshFakeApi(loginHandler = {
+                        Response.success(AppAuthResponse(access_token = "B", refresh_token = "refresh-B"))
+                    }) {
+                        started.complete(Unit)
+                        deliver.await()
+                        if (success) Response.success(AppAuthResponse(access_token = "rotated-A", refresh_token = "rA2"))
+                        else Response.error(401, "{}".toResponseBody())
+                    }
+                    val repo = AuthRepository(api, store)
+                    val late = async {
+                        if (cold) { repo.restoreSession(); null }
+                        else repo.refreshAccessTokenSingleFlight("old-A")
+                    }
+                    started.await()
+                    repo.logout()
+                    if (replace) assertTrue(repo.loginWithEios("fixture-B", "fixture") is AuthResult.Success)
+                    deliver.complete(Unit)
+                    assertNull(late.await())
+                    assertEquals(if (replace) "B" else null, repo.currentAccessToken())
+                    assertEquals(if (replace) "refresh-B" else null, disk.data?.refreshToken)
+                    assertEquals(replace, repo.session.value.isAuthenticated)
+                    assertEquals(if (replace) "B" else null, repo.session.value.accessToken)
+                    assertEquals(1, api.refreshCalls.get())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun staleLoginCannotUndoLogout() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val deliver = CompletableDeferred<Unit>()
+        val disk = MemoryPersistence()
+        val api = RefreshFakeApi(loginHandler = {
+            started.complete(Unit)
+            deliver.await()
+            Response.success(AppAuthResponse(access_token = "late-login", refresh_token = "late-refresh"))
+        }) { error("unexpected refresh") }
+        val repo = AuthRepository(api, SecureSessionStore(disk))
+        val late = async { repo.loginWithEios("fixture", "fixture") }
+        started.await()
+        repo.logout()
+        deliver.complete(Unit)
+        assertTrue(late.await() is AuthResult.Error)
+        assertNull(repo.currentAccessToken())
+        assertNull(disk.data)
+        assertFalse(repo.session.value.isAuthenticated)
+    }
+
+    @Test
+    fun diskFailureNeverPublishesNewIdentityOrResurrectsLoggedOutOne() = runTest {
+        val disk = MemoryPersistence()
+        var failWrites = false
+        var failClear = false
+        val persistence = object : SessionPersistence by disk {
+            override suspend fun write(data: PersistedSessionData) {
+                if (failWrites) throw java.io.IOException("fixture")
+                disk.write(data)
+            }
+            override suspend fun clear() {
+                if (failClear) throw java.io.IOException("fixture")
+                disk.clear()
+            }
+        }
+        val store = SecureSessionStore(persistence)
+        store.save(AuthSession(isAuthenticated = true, method = AuthMethod.EIOS, accessToken = "A"), "refresh-A")
+        val api = RefreshFakeApi(loginHandler = {
+            Response.success(AppAuthResponse(access_token = "B", refresh_token = "refresh-B"))
+        }) { Response.success(AppAuthResponse(access_token = "new-A", refresh_token = "new-rA")) }
+        val repo = AuthRepository(api, store)
+        repo.restoreSession()
+        failWrites = true
+        assertTrue(repo.loginWithEios("fixture-B", "fixture") is AuthResult.Error)
+        assertNull(repo.refreshAccessTokenSingleFlight("A"))
+        assertEquals("A", repo.currentAccessToken())
+        assertEquals("A", repo.session.value.accessToken)
+        assertEquals("refresh-A", disk.data?.refreshToken)
+        failClear = true
+        repo.logout()
+        assertNull(repo.currentAccessToken())
+        repo.restoreSession()
+        assertFalse(repo.session.value.isAuthenticated)
+        assertNull(repo.refreshAccessTokenSingleFlight(null))
+        assertEquals(1, api.refreshCalls.get())
+    }
+
+    @Test
+    fun expiredFormerSessionDoesNotCancelNewerPendingLogin() = runTest {
+        val pendingLogin = CompletableDeferred<Unit>()
+        val finishLogin = CompletableDeferred<Unit>()
+        val store = SecureSessionStore(MemoryPersistence())
+        store.save(AuthSession(isAuthenticated = true, method = AuthMethod.EIOS, accessToken = "A"), "rA")
+        val api = RefreshFakeApi(loginHandler = {
+            pendingLogin.complete(Unit)
+            finishLogin.await()
+            Response.success(AppAuthResponse(access_token = "B", refresh_token = "rB"))
+        }) { Response.error(401, "{}".toResponseBody()) }
+        val repo = AuthRepository(api, store)
+        val newLogin = async { repo.loginWithEios("fixture-B", "fixture") }
+        pendingLogin.await()
+        assertNull(repo.refreshAccessTokenSingleFlight("A"))
+        finishLogin.complete(Unit)
+        assertTrue(newLogin.await() is AuthResult.Success)
+        assertEquals("B", repo.currentAccessToken())
+    }
+
+    @Test
+    fun rejectedWriteIsNotReplayedWithReplacementAccount() = runTest {
+        val store = SecureSessionStore(MemoryPersistence())
+        store.save(AuthSession(isAuthenticated = true, method = AuthMethod.EIOS, accessToken = "A"), "rA")
+        val api = RefreshFakeApi(loginHandler = {
+            Response.success(AppAuthResponse(access_token = "B", refresh_token = "rB"))
+        }) { error("unexpected refresh") }
+        val repo = AuthRepository(api, store)
+        val observed = mutableListOf<String?>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(SessionRefreshInterceptor(repo::refreshAccessTokenSingleFlight))
+            .addInterceptor { chain ->
+                observed += chain.request().header(SessionRefreshInterceptor.SESSION_HEADER)
+                kotlinx.coroutines.runBlocking {
+                    assertTrue(repo.loginWithEios("fixture-B", "fixture") is AuthResult.Success)
+                }
+                okhttp3.Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(401).message("fixture").body("{}".toResponseBody()).build()
+            }.build()
+        val req = Request.Builder().url("https://example.invalid/api/fixture")
+            .post(okhttp3.FormBody.Builder().add("field", "fixture").build())
+            .header(SessionRefreshInterceptor.SESSION_HEADER, "A").build()
+        client.newCall(req).execute().use { assertEquals(401, it.code) }
+        assertEquals(listOf("A"), observed)
+        assertEquals("B", repo.currentAccessToken())
+        assertEquals(0, api.refreshCalls.get())
+    }
+
+    @Test
+    fun replacementHidesCredentialsWhileOldProjectionsAreCleared() = runTest {
+        val store = SecureSessionStore(MemoryPersistence())
+        store.save(AuthSession(isAuthenticated = true, method = AuthMethod.EIOS, accessToken = "A"), "rA")
+        val clearing = CompletableDeferred<Unit>()
+        val finishClear = CompletableDeferred<Unit>()
+        val api = RefreshFakeApi(loginHandler = {
+            Response.success(AppAuthResponse(access_token = "B", refresh_token = "rB"))
+        }) { error("unexpected refresh") }
+        val repo = AuthRepository(api, store, onClearCache = {
+            clearing.complete(Unit)
+            finishClear.await()
+        })
+        val login = async { repo.loginWithEios("fixture-B", "fixture") }
+        clearing.await()
+        assertNull(repo.currentAccessToken())
+        finishClear.complete(Unit)
+        assertTrue(login.await() is AuthResult.Success)
+        assertEquals("B", repo.currentAccessToken())
+    }
+
+    @Test
+    fun backgroundLocalsGuardColdRestoreAndRejectFormerTokens() = runTest {
+        val disk = MemoryPersistence()
+        SecureSessionStore(disk).save(AuthSession(isAuthenticated = true, method = AuthMethod.EIOS,
+            accessToken = "A"), "rA")
+        val store = SecureSessionStore(disk)
+        val api = RefreshFakeApi(loginHandler = {
+            Response.success(AppAuthResponse(access_token = "B", refresh_token = "rB"))
+        }) { error("unexpected refresh") }
+        val repo = AuthRepository(api, store)
+        // The persisted account is still usable for offline widgets/notifications after process death.
+        assertEquals(AuthMethod.EIOS, repo.withStoredSession { it.method })
+        assertNull(repo.withCurrentToken<String>("A") { error("cold process has no access token") })
+        assertTrue(repo.loginWithEios("fixture-B", "fixture") is AuthResult.Success)
+        assertNull(repo.withCurrentToken<String>("A") { error("former token") })
+        assertEquals("published", repo.withCurrentToken("B") { "published" })
+        repo.logout()
+        assertNull(repo.withStoredSession<String> { error("signed-out data") })
+        assertNull(repo.withCurrentToken<String>("B") { error("signed-out token") })
     }
 
     @Test

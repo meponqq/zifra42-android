@@ -11,8 +11,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -29,6 +28,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -89,17 +91,17 @@ import ru.zifra42.app.core.model.ZifraPalette
 private const val STEP_COUNT = 4
 private val eiosTabLabels = listOf("Оценки", "Задания", "Курсы", "Чат")
 private val eiosTabDetails = listOf(
-    "Пример ЭИОС · Средний балл и пропуски",
-    "Пример ЭИОС · Что сдать на этой неделе",
-    "Пример ЭИОС · Курсы и материалы PDF",
-    "Пример ЭИОС · Переписки и вложения",
+    "Средний балл, оценки и пропуски",
+    "Что сдать на этой неделе",
+    "Курсы и материалы PDF",
+    "Переписки и вложения",
 )
 
 @Composable
 fun OnboardingRoute(
     settings: UserSettings,
     settingsStore: SettingsStore,
-    groups: List<String>,
+    groups: List<String> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -107,8 +109,6 @@ fun OnboardingRoute(
         settings = settings,
         groups = groups,
         modifier = modifier,
-        onGroupSelected = { group -> scope.launch { settingsStore.selectGroup(group) } },
-        onSubgroupSelected = { subgroup -> scope.launch { settingsStore.setSubgroup(subgroup) } },
         onPaletteSelected = { palette -> scope.launch { settingsStore.setPalette(palette) } },
         onThemeModeSelected = { mode -> scope.launch { settingsStore.setThemeMode(mode) } },
         onAnimationsChange = { enabled -> scope.launch { settingsStore.setAnimations(enabled) } },
@@ -120,10 +120,10 @@ fun OnboardingRoute(
 @Composable
 fun OnboardingScreen(
     settings: UserSettings,
-    groups: List<String>,
+    @Suppress("UNUSED_PARAMETER") groups: List<String> = emptyList(),
     modifier: Modifier = Modifier,
-    onGroupSelected: (String) -> Unit = {},
-    onSubgroupSelected: (Int) -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onGroupSelected: (String) -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onSubgroupSelected: (Int) -> Unit = {},
     onPaletteSelected: (ZifraPalette) -> Unit = {},
     onThemeModeSelected: (ThemeMode) -> Unit = {},
     onAnimationsChange: (Boolean) -> Unit = {},
@@ -135,10 +135,13 @@ fun OnboardingScreen(
     val inspection = LocalInspectionMode.current
     val density = LocalDensity.current
     val systemDark = isSystemInDarkTheme()
-    val isNarrow = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } < 350.dp
+    val windowSize = LocalWindowInfo.current.containerSize
+    val isNarrow = with(density) { windowSize.width.toDp() } < 350.dp
+    val isShort = with(density) { windowSize.height.toDp() } < 550.dp
     val haptics = rememberZifraHaptics()
     val scope = rememberCoroutineScope()
-    val showPhoneStage = density.fontScale < 1.65f
+    val showPhoneStage = density.fontScale < 1.65f && !isShort && WindowInsets.ime.getBottom(density) == 0
+    val focusManager = LocalFocusManager.current
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { STEP_COUNT })
     val step = pagerState.currentPage
     val pagerOffsetProvider: () -> Float = remember(pagerState) {
@@ -179,14 +182,10 @@ fun OnboardingScreen(
         animationSpec = tween(durationMillis = if (animationsEnabled) 380 else 0),
         label = "onboardingBackdrop",
     )
-    val atmosphericGlow = animateColorAsState(
-        targetValue = sceneInk.copy(alpha = if (step == 3) (if (previewTokens.isLight) 0.12f else 0.18f) else 0.0f),
-        animationSpec = tween(durationMillis = if (animationsEnabled) 380 else 0),
-        label = "onboardingGlow",
-    )
 
     fun goToStep(target: Int) {
         val clamped = target.coerceIn(0, STEP_COUNT - 1)
+        focusManager.clearFocus()
         scope.launch {
             if (animationsEnabled) pagerState.animateScrollToPage(clamped)
             else pagerState.scrollToPage(clamped)
@@ -226,20 +225,11 @@ fun OnboardingScreen(
     }
 
     val isAmoled = settings.themeMode == ThemeMode.AMOLED
-    val glowEndY = with(density) { 420.dp.toPx() }
     Column(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
                 drawRect(if (isAmoled) Color.Black else atmosphericBg.value)
-                if (atmosphericGlow.value.alpha > 0.001f) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(atmosphericGlow.value, Color.Transparent),
-                            endY = glowEndY,
-                        ),
-                    )
-                }
             }
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = ZifraSpacing.screenHorizontal),
@@ -262,43 +252,13 @@ fun OnboardingScreen(
                     maxLines = 1,
                 )
             }
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-                    .semantics { contentDescription = "Шаг ${step + 1} из $STEP_COUNT" },
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                repeat(STEP_COUNT) { index ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(28.dp)
-                            .clickable(role = Role.Tab) { goToStep(index) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(colors.textPrimary.copy(alpha = 0.16f)),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        transformOrigin = TransformOrigin(0f, 0.5f)
-                                        scaleX = (pagerOffsetProvider() - index + 1f).coerceIn(0f, 1f)
-                                    }
-                                    .clip(CircleShape)
-                                    .background(sceneInk),
-                            )
-                        }
-                    }
-                }
-            }
+            Text(
+                text = "${step + 1} / $STEP_COUNT",
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textSecondary,
+            )
             if (step < STEP_COUNT - 1) {
                 TextButton(onClick = onSkip) {
                     Text(
@@ -310,6 +270,45 @@ fun OnboardingScreen(
                 }
             } else {
                 Spacer(Modifier.width(12.dp).height(48.dp))
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(STEP_COUNT) { index ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .selectable(
+                            selected = step == index,
+                            role = Role.Tab,
+                            onClick = { goToStep(index) },
+                        )
+                        .semantics { contentDescription = "Шаг ${index + 1} из $STEP_COUNT" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(colors.textPrimary.copy(alpha = 0.16f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                    scaleX = (pagerOffsetProvider() - index + 1f).coerceIn(0f, 1f)
+                                }
+                                .clip(CircleShape)
+                                .background(sceneInk),
+                        )
+                    }
+                }
             }
         }
 
@@ -361,18 +360,8 @@ fun OnboardingScreen(
                             haptics.tick()
                         },
                     )
-                    1 -> OnboardingGroupDeck(
-                        settings = settings,
-                        groups = groups,
+                    1 -> OnboardingDetailsDeck(
                         showBells = showBells,
-                        onGroupSelected = {
-                            onGroupSelected(it)
-                            haptics.confirm()
-                        },
-                        onSubgroupSelected = {
-                            onSubgroupSelected(it)
-                            haptics.tick()
-                        },
                         onToggleBells = {
                             showBells = !showBells
                             haptics.confirm()
@@ -420,7 +409,6 @@ fun OnboardingScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
                 )
             }
             Row(
@@ -592,87 +580,24 @@ private fun OnboardingIntroDeck(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OnboardingGroupDeck(
-    settings: UserSettings,
-    groups: List<String>,
+private fun OnboardingDetailsDeck(
     showBells: Boolean,
-    onGroupSelected: (String) -> Unit,
-    onSubgroupSelected: (Int) -> Unit,
     onToggleBells: () -> Unit,
 ) {
     val colors = LocalZifraColors.current
-    StoryHeading("Ваша группа")
-
-    if (groups.isEmpty()) {
-        Text(
-            text = "Список групп станет доступен после входа и загрузки расписания. Сейчас можно продолжить.",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary,
-            textAlign = TextAlign.Center,
-        )
-    } else {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            groups.forEach { group ->
-                val selected = settings.group == group
-                Surface(
-                    onClick = { if (!selected) onGroupSelected(group) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Группа $group${if (selected) ", выбрана" else ""}" },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selected) colors.scheduleAccent.copy(alpha = 0.18f) else colors.surface,
-                    contentColor = colors.textPrimary,
-                    border = BorderStroke(
-                        width = if (selected) 1.5.dp else 1.dp,
-                        color = if (selected) colors.scheduleAccent else colors.border,
-                    ),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = group,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) colors.scheduleAccent else colors.textPrimary,
-                        )
-                        if (selected) {
-                            Icon(ZifraIcons.Check, contentDescription = null, tint = colors.scheduleAccent, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (settings.group.isNotBlank()) {
-        ZifraSegmentedControl(
-            options = listOf(0, 1, 2),
-            selected = settings.subgroup,
-            label = {
-                when (it) {
-                    1 -> "1-я п/г"
-                    2 -> "2-я п/г"
-                    else -> "Вся группа"
-                }
-            },
-            onSelect = onSubgroupSelected,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    StoryHeading("Звонки и детали пары")
+    Text(
+        text = "Нажмите на любую пару для заметок и аудитории. После входа ваша группа и подгруппа определятся автоматически по аккаунту ЭИОС.",
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+        textAlign = TextAlign.Center,
+    )
 
     // Live toggle switching the 3D phone sheet between pair details and official college bells.
     Surface(
         onClick = onToggleBells,
-        modifier = Modifier.heightIn(min = 44.dp),
+        modifier = Modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(14.dp),
         color = if (showBells) colors.scheduleAccent.copy(alpha = 0.16f) else colors.surface,
         contentColor = if (showBells) colors.scheduleAccent else colors.textPrimary,

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.first
 import ru.zifra42.app.ZifraApplication
+import ru.zifra42.app.core.security.accountWatermarkKey
 import java.util.UUID
 
 /**
@@ -49,8 +50,9 @@ object PushTransportBridge {
 
     suspend fun pullPendingOverTls(app: ZifraApplication) {
         val container = app.container
+        val accountKey = container.authRepository.session.value.accountWatermarkKey()
         val lastId = runCatching {
-            container.settingsStore.settings.first().lastPushEventId
+            container.settingsStore.settings.first().lastPushEventIdFor(accountKey)
         }.getOrDefault(0L)
         val events = container.fetchPendingPushEvents(lastId)
         if (events.isEmpty()) return
@@ -62,7 +64,7 @@ object PushTransportBridge {
             }
         }
         if (maxId > lastId) {
-            runCatching { container.settingsStore.setLastPushEventId(maxId) }
+            runCatching { container.settingsStore.setLastPushEventId(maxId, accountKey) }
         }
     }
 }

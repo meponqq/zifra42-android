@@ -47,9 +47,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -86,13 +89,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.lifecycle.Lifecycle
@@ -125,10 +133,19 @@ fun ZifraScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val colors = LocalZifraColors.current
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = colors.background,
-        contentColor = colors.textPrimary,
+    val customBg = LocalZifraBackground.current
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.background),
+    ) {
+        if (customBg.active) {
+            ZifraCustomBackgroundLayer(config = customBg)
+        }
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentColor = colors.textPrimary,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = bottomBar,
         snackbarHost = {
@@ -165,6 +182,7 @@ fun ZifraScaffold(
         },
         content = content,
     )
+    }
 }
 
 /** Описание вкладки нижней навигации. */
@@ -183,19 +201,12 @@ fun ZifraBrandLogo(
 ) {
     val colors = LocalZifraColors.current
     val shape = RoundedCornerShape(cornerRadius)
-    val rimBrush = Brush.verticalGradient(
-        colors = if (colors.isLight) {
-            listOf(colors.border, colors.border.copy(alpha = 0.7f))
-        } else {
-            listOf(Color.White.copy(alpha = 0.20f), colors.border)
-        },
-    )
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(Color(0xFF060608))
-            .border(width = 1.dp, brush = rimBrush, shape = shape)
+            .border(width = 0.75.dp, color = colors.border, shape = shape)
             .semantics { contentDescription = "Zifra 42" },
         contentAlignment = Alignment.Center,
     ) {
@@ -203,7 +214,10 @@ fun ZifraBrandLogo(
             painter = painterResource(R.drawable.zifra_logo),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().padding(1.dp).clip(shape),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(1.dp)
+                .clip(shape),
         )
     }
 }
@@ -225,74 +239,104 @@ fun ZifraBottomNavigation(
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     val largeText = LocalDensity.current.fontScale >= 1.6f
     val selectedIndex = items.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
-    val scrimBrush = remember(colors.background) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.Transparent,
-                colors.background.copy(alpha = 0.72f),
-                colors.background.copy(alpha = 0.96f),
-            ),
-        )
+    val customBgActive = LocalZifraBackground.current.active
+    val dockShape = RoundedCornerShape(22.dp)
+    val pillShape = RoundedCornerShape(18.dp)
+    val dockBg = when {
+        customBgActive -> colors.surface
+        colors.isLight -> colors.surface.copy(alpha = 0.96f)
+        else -> colors.surface.copy(alpha = 0.94f)
     }
-    val indicatorFill = colors.scheduleAccent.copy(alpha = if (colors.isLight) 0.14f else 0.18f)
+    val dockBorder = when {
+        customBgActive && !colors.isLight -> Color.White.copy(alpha = 0.16f)
+        colors.isLight -> colors.border
+        else -> Color.White.copy(alpha = 0.10f)
+    }
+    val fadeBottomColor = if (customBgActive) {
+        colors.background.copy(alpha = if (colors.isLight) 0.84f else 0.78f)
+    } else {
+        colors.background
+    }
+    val isMonochrome = colors.isMonochrome
+    val pillColor = if (isMonochrome && !colors.isLight) {
+        colors.surfaceSelected
+    } else {
+        colors.accent.copy(alpha = 0.14f)
+    }
+    val activeContentColor = if (isMonochrome && !colors.isLight) colors.textPrimary else colors.accent
+    val innerPad = 4.dp
+    val itemGap = 4.dp
+    val dockHeight = if (largeText) 58.dp else 56.dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(scrimBrush)
+            .drawWithCache {
+                val topOffset = -28.dp.toPx()
+                val fadeH = size.height + 28.dp.toPx()
+                val brush = Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.40f to fadeBottomColor.copy(alpha = fadeBottomColor.alpha * 0.65f),
+                    0.72f to fadeBottomColor.copy(alpha = fadeBottomColor.alpha * 0.94f),
+                    1f to fadeBottomColor,
+                    startY = topOffset,
+                    endY = size.height,
+                )
+                onDrawBehind {
+                    drawRect(
+                        brush = brush,
+                        topLeft = Offset(0f, topOffset),
+                        size = androidx.compose.ui.geometry.Size(size.width, fadeH),
+                    )
+                }
+            }
             .navigationBarsPadding()
-            .padding(
-                start = ZifraSpacing.md,
-                end = ZifraSpacing.md,
-                top = ZifraSpacing.sm,
-                bottom = ZifraSpacing.sm,
-            ),
+            .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = ZifraShapes.dock,
-            color = colors.surface.copy(alpha = 0.94f),
-            contentColor = colors.textPrimary,
-            border = BorderStroke(1.dp, colors.border),
-            shadowElevation = if (colors.isLight) 3.dp else 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 564.dp),
+            shape = dockShape,
+            color = dockBg,
+            border = BorderStroke(1.dp, dockBorder),
+            shadowElevation = if (colors.isLight) 2.dp else 0.dp,
             tonalElevation = 0.dp,
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(ZifraSpacing.xs),
+                    .padding(innerPad),
             ) {
-                val itemWidth = maxWidth / items.size
+                val totalGaps = itemGap * (items.size - 1)
+                val itemWidth = (maxWidth - totalGaps) / items.size
                 val indicatorPos = animateFloatAsState(
                     targetValue = selectedIndex.toFloat(),
                     animationSpec = if (animationsEnabled) {
-                        spring(dampingRatio = 0.74f, stiffness = 420f)
+                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)
                     } else {
                         snap()
                     },
                     label = "dock-indicator-pos",
                 )
-                val pillBorder = if (colors.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
+                // Full-height sliding capsule wrapping both icon and label cleanly.
                 Box(
                     modifier = Modifier
                         .width(itemWidth)
-                        .height(ZifraSpacing.floatingDockHeight)
+                        .height(dockHeight)
                         .graphicsLayer {
-                            val pos = indicatorPos.value
-                            val flight = kotlin.math.abs(selectedIndex - pos).coerceIn(0f, 1f)
-                            translationX = pos * size.width
-                            scaleX = 1f + flight * 0.08f
-                            scaleY = 1f - flight * 0.04f
+                            translationX = indicatorPos.value * (itemWidth.toPx() + itemGap.toPx())
                         }
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(indicatorFill)
-                        .border(1.dp, pillBorder, RoundedCornerShape(18.dp)),
+                        .clip(pillShape)
+                        .background(pillColor),
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(ZifraSpacing.floatingDockHeight)
+                        .height(dockHeight)
                         .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(itemGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     items.forEach { item ->
@@ -300,17 +344,12 @@ fun ZifraBottomNavigation(
                         val interaction = remember { MutableInteractionSource() }
                         val pressed by interaction.collectIsPressedAsState()
                         val pressScale by animateFloatAsState(
-                            targetValue = if (pressed && animationsEnabled) 0.94f else 1f,
-                            animationSpec = if (animationsEnabled) tween(durationMillis = ZifraMotion.pressMs) else snap(),
+                            targetValue = if (pressed && animationsEnabled) 0.97f else 1f,
+                            animationSpec = if (animationsEnabled) tween(durationMillis = ZifraMotion.pressMs, easing = ZifraMotion.standardEase) else snap(),
                             label = "dock-press",
                         )
-                        val iconLift by animateDpAsState(
-                            targetValue = if (selected) (-1.5).dp else 0.dp,
-                            animationSpec = if (animationsEnabled) ZifraMotion.quick() else snap(),
-                            label = "dock-lift",
-                        )
                         val tint by animateColorAsState(
-                            targetValue = if (selected) colors.textPrimary else colors.textSecondary,
+                            targetValue = if (selected) activeContentColor else colors.textSecondary,
                             animationSpec = if (animationsEnabled) ZifraMotion.quick() else snap(),
                             label = "dock-tint",
                         )
@@ -323,7 +362,7 @@ fun ZifraBottomNavigation(
                                     scaleX = pressScale
                                     scaleY = pressScale
                                 }
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(pillShape)
                                 .selectable(
                                     selected = selected,
                                     interactionSource = interaction,
@@ -333,18 +372,15 @@ fun ZifraBottomNavigation(
                                 )
                                 .padding(horizontal = ZifraSpacing.xs),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
+                            verticalArrangement = Arrangement.spacedBy(if (largeText) 0.dp else 3.dp, Alignment.CenterVertically),
                         ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = if (largeText) item.label else null,
                                 tint = tint,
-                                modifier = Modifier
-                                    .offset { IntOffset(0, iconLift.roundToPx()) }
-                                    .size(if (largeText) 24.dp else 21.dp),
+                                modifier = Modifier.size(if (largeText) 24.dp else 21.dp),
                             )
                             if (!largeText) {
-                                Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = item.label,
                                     style = MaterialTheme.typography.labelSmall.copy(
@@ -352,6 +388,7 @@ fun ZifraBottomNavigation(
                                     ),
                                     color = tint,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -464,6 +501,7 @@ fun ZifraAdaptiveScaffold(
     selectedKey: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    showBottomNavigation: Boolean = true,
     snackbarHostState: SnackbarHostState? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
@@ -483,7 +521,7 @@ fun ZifraAdaptiveScaffold(
             ZifraScaffold(
                 modifier = Modifier.weight(1f),
                 bottomBar = {
-                    if (!wide) {
+                    if (!wide && showBottomNavigation) {
                         ZifraBottomNavigation(
                             items = items,
                             selectedKey = selectedKey,
@@ -498,7 +536,7 @@ fun ZifraAdaptiveScaffold(
     }
 }
 
-/** Unified compositor-only tactile press scale (Emil Kowalski / One UI feel). */
+/** Unified compositor-only tactile press scale. */
 @Composable
 fun Modifier.zifraPressScale(
     interactionSource: InteractionSource,
@@ -516,12 +554,12 @@ fun Modifier.zifraPressScale(
         if (pressed) {
             scale.animateTo(
                 targetValue = pressedScale,
-                animationSpec = tween(durationMillis = 90, easing = ZifraMotion.standardEase),
+                animationSpec = tween(durationMillis = ZifraMotion.pressMs, easing = ZifraMotion.standardEase),
             )
         } else {
             scale.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                animationSpec = tween(durationMillis = 130, easing = ZifraMotion.standardEase),
             )
         }
     }
@@ -532,49 +570,18 @@ fun Modifier.zifraPressScale(
     }
 }
 
-/** Calm lifecycle-safe breathing dot that pauses in ON_STOP and under LOW_POWER. */
+/** Static indicator dot (zero decorative infinite loops). */
 @Composable
 fun LiveBreathingDot(
     color: Color,
     modifier: Modifier = Modifier,
     size: Dp = 6.dp,
 ) {
-    val animationsEnabled = LocalZifraAnimationsEnabled.current
-    val perfProfile = LocalZifraPerformanceProfile.current
-    val inspection = LocalInspectionMode.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val phase = remember { Animatable(0f) }
-
-    val shouldAnimate = animationsEnabled && perfProfile.tier != PerformanceTier.LOW_POWER && !inspection
-    LaunchedEffect(shouldAnimate, lifecycleOwner) {
-        if (!shouldAnimate) {
-            phase.snapTo(0f)
-            return@LaunchedEffect
-        }
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                phase.snapTo(0f)
-                phase.animateTo(1f, animationSpec = tween(durationMillis = 2400, easing = ZifraMotion.standardEase))
-                delay(2200L)
-            }
-        }
-    }
-
     Box(
         modifier = modifier
-            .size(size * 2.1f)
-            .drawWithCache {
-                val coreR = size.toPx() * 0.5f
-                onDrawBehind {
-                    val t = phase.value
-                    if (shouldAnimate && t > 0f && t < 1f) {
-                        val haloR = coreR * (1f + 1.1f * t)
-                        drawCircle(color = color.copy(alpha = (1f - t) * 0.34f), radius = haloR)
-                    }
-                    val coreScale = if (shouldAnimate) 1f + 0.10f * kotlin.math.sin(t * Math.PI).toFloat() else 1f
-                    drawCircle(color = color, radius = coreR * coreScale)
-                }
-            },
+            .size(size)
+            .clip(CircleShape)
+            .background(color),
     )
 }
 
@@ -858,27 +865,29 @@ fun <T> ZifraSegmentedControl(
     }
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
     val thumbColor = if (colors.isLight) colors.surface else colors.surfaceSelected
+    // The box starts at the logical leading edge; graphicsLayer uses physical pixels.
+    val slideDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     val slidePos by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
+        animationSpec = if (animationsEnabled) ZifraMotion.snappy() else snap(),
         label = "segment-thumb",
     )
-    BoxWithConstraints(
+    Box(
         modifier = modifier
+            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
             .clip(ZifraShapes.small)
             .background(colors.surfaceElevated)
             .border(1.dp, colors.divider, ZifraShapes.small)
             .padding(3.dp)
             .selectableGroup(),
     ) {
-        val segmentWidth = maxWidth / options.size
         Box(
             modifier = Modifier
-                .width(segmentWidth)
-                .height(40.dp)
+                .fillMaxWidth(1f / options.size)
+                .fillMaxHeight()
                 .graphicsLayer {
                     val pos = continuousPositionProvider?.invoke() ?: slidePos
-                    translationX = pos * size.width
+                    translationX = slideDirection * pos * size.width
                 }
                 .clip(ZifraShapes.control)
                 .background(thumbColor),
@@ -914,6 +923,7 @@ fun <T> ZifraSegmentedControl(
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1005,41 +1015,56 @@ fun ZifraSwitch(
 ) {
     val colors = LocalZifraColors.current
     val motion = LocalZifraAnimationsEnabled.current
+    val haptics = rememberZifraHaptics()
     val pressed by interactionSource.collectIsPressedAsState()
     val onDrag by rememberUpdatedState(onDragChange)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var drag by remember(checked) { mutableFloatStateOf(Float.NaN) }
     val resting by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = if (motion) tween(190, easing = ZifraMotion.standardEase) else snap(),
+        animationSpec = if (motion) spring(dampingRatio = 0.92f, stiffness = 520f) else snap(),
         label = "switchPosition",
     )
     val position = if (drag.isNaN()) resting else drag
     val held = pressed || !drag.isNaN()
     val width by animateDpAsState(
-        targetValue = if (held) 24.dp else 20.dp,
+        targetValue = if (held) 23.dp else 19.dp,
         animationSpec = if (motion) tween(110) else snap(),
         label = "switchPress",
     )
-    val track = androidx.compose.ui.graphics.lerp(
-        colors.surfaceElevated,
-        colors.accent.copy(alpha = 0.92f),
-        position,
-    )
-    val trackBorder = androidx.compose.ui.graphics.lerp(
+    val checkedBlend = when {
+        colors.isLight -> 0.85f
+        colors.accent.luminance() > 0.70f -> 0.34f
+        else -> 0.44f
+    }
+    val checkedTrack = lerp(colors.surfaceElevated, colors.accent, checkedBlend)
+    val track = lerp(colors.surfaceElevated, checkedTrack, position)
+    val trackBorder = lerp(
         colors.border,
-        Color.Transparent,
+        colors.accent.copy(alpha = 0.28f),
         position,
     )
-    val thumb = androidx.compose.ui.graphics.lerp(colors.textSecondary, colors.onAccent, position)
+    val checkedThumb = if (checkedTrack.luminance() > 0.36f) {
+        colors.onAccent
+    } else if (!colors.isLight) {
+        Color(0xFFF4F4F5)
+    } else {
+        lerp(Color.White, colors.accent, 0.08f)
+    }
+    val offThumb = colors.textSecondary.copy(alpha = 0.62f)
+    val thumb = lerp(offThumb, checkedThumb, position)
     val tap = if (onCheckedChange == null) Modifier else Modifier.toggleable(
         value = checked, enabled = enabled, role = Role.Switch,
         interactionSource = interactionSource, indication = null, onValueChange = onCheckedChange,
     )
     val gesture = if (!enabled || onDragChange == null) Modifier else Modifier.pointerInput(checked, rtl) {
         val travel = 18.dp.toPx() * if (rtl) -1 else 1
+        var crossed = checked
         detectHorizontalDragGestures(
-            onDragStart = { drag = if (checked) 1f else 0f },
+            onDragStart = {
+                drag = if (checked) 1f else 0f
+                crossed = checked
+            },
             onDragCancel = { drag = Float.NaN },
             onDragEnd = {
                 val value = drag >= 0.5f
@@ -1049,6 +1074,11 @@ fun ZifraSwitch(
         ) { change, dx ->
             change.consume()
             drag = (drag + dx / travel).coerceIn(0f, 1f)
+            val nowOn = drag >= 0.5f
+            if (nowOn != crossed) {
+                crossed = nowOn
+                haptics.tick()
+            }
         }
     }
     Box(
@@ -1078,18 +1108,31 @@ fun ZifraCard(
     modifier: Modifier = Modifier,
     shape: Shape = ZifraShapes.card,
     color: Color = LocalZifraColors.current.surface,
-    borderColor: Color = LocalZifraColors.current.border,
+    borderColor: Color = Color.Transparent,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalZifraColors.current
+    val customBg = LocalZifraBackground.current
+    val customBgActive = customBg.active
+    val effectiveColor = if (customBgActive && color.alpha >= 0.99f) {
+        color.copy(alpha = zifraWallpaperCardAlpha(colors, customBg.glassCards))
+    } else {
+        color
+    }
+    val effectiveBorder = when {
+        borderColor != Color.Transparent -> BorderStroke(0.75.dp, borderColor)
+        customBgActive -> BorderStroke(0.75.dp, colors.border.copy(alpha = 0.72f))
+        colors.isLight -> BorderStroke(0.75.dp, colors.border)
+        else -> BorderStroke(0.5.dp, colors.border.copy(alpha = 0.52f))
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
-        color = color,
+        color = effectiveColor,
         contentColor = colors.textPrimary,
-        border = BorderStroke(1.dp, borderColor),
+        border = effectiveBorder,
         tonalElevation = 0.dp,
-        shadowElevation = ZifraElevation.none,
+        shadowElevation = if (colors.isLight && !customBgActive) 2.dp else 0.dp,
         content = { Column(modifier = Modifier.fillMaxWidth(), content = content) },
     )
 }
@@ -1183,7 +1226,7 @@ fun ZifraSectionTitle(
     ) {
         Text(
             text = title,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.labelLarge,
             color = LocalZifraColors.current.textSecondary,
         )
@@ -1331,4 +1374,180 @@ fun ZifraDialog(
             TextButton(onClick = onDismiss) { Text(dismissLabel, color = colors.textSecondary) }
         },
     )
+}
+
+/**
+ * Precision tactile slider (Linear / Teenage Engineering feel):
+ * slim 6dp rounded track, crisp 18dp circular thumb that scales on hold,
+ * optional detent haptics, optional custom track brush (e.g. hue spectrum),
+ * and deferred `onValueChangeFinished` callback to prevent DataStore spam.
+ */
+@Composable
+fun ZifraSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    modifier: Modifier = Modifier,
+    onValueChangeFinished: ((Float) -> Unit)? = null,
+    detentValues: List<Float> = emptyList(),
+    trackBrush: Brush? = null,
+    thumbColorOverride: Color? = null,
+    enabled: Boolean = true,
+) {
+    val colors = LocalZifraColors.current
+    val haptics = rememberZifraHaptics()
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    val latestOnFinish by rememberUpdatedState(onValueChangeFinished)
+    val latestDetents by rememberUpdatedState(detentValues)
+    val latestRange by rememberUpdatedState(valueRange)
+    var dragging by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val thumbScale by animateFloatAsState(
+        targetValue = if (dragging && animationsEnabled) 1.18f else 1f,
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium) else snap(),
+        label = "zifraSliderThumbScale",
+    )
+    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val thumbFill = thumbColorOverride ?: if (colors.isLight) colors.surface else Color(0xFFF6F7FB)
+    val thumbRing = if (thumbColorOverride != null) Color.White else colors.accent
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .semantics(mergeDescendants = true) {
+                progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(valueRange), valueRange)
+                if (enabled) {
+                    setProgress { target ->
+                        val clamped = target.coerceIn(valueRange)
+                        latestOnChange(clamped)
+                        latestOnFinish?.invoke(clamped)
+                        true
+                    }
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                var lastDetent: Float? = null
+                // Keep the emitted value for this gesture; a parent may recompose later.
+                var lastDragValue: Float? = null
+                fun valueAt(x: Float): Float {
+                    val w = size.width.coerceAtLeast(1)
+                    val pad = 10.dp.toPx()
+                    val usable = (w - pad * 2f).coerceAtLeast(1f)
+                    val f = ((x - pad) / usable).coerceIn(0f, 1f)
+                    val raw = latestRange.start + f * (latestRange.endInclusive - latestRange.start)
+                    return raw.coerceIn(latestRange.start, latestRange.endInclusive)
+                }
+                fun fireDetent(v: Float) {
+                    val thresh = (latestRange.endInclusive - latestRange.start) * 0.025f
+                    val hit = latestDetents.firstOrNull { kotlin.math.abs(v - it) <= thresh }
+                    if (hit != null && hit != lastDetent) {
+                        lastDetent = hit
+                        haptics.tick()
+                    } else if (hit == null) {
+                        lastDetent = null
+                    }
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = { pos ->
+                        dragging = true
+                        lastDetent = null
+                        val v = valueAt(pos.x)
+                        lastDragValue = v
+                        fireDetent(v)
+                        latestOnChange(v)
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        lastDetent = null
+                        lastDragValue = null
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        lastDetent = null
+                        lastDragValue?.let { latestOnFinish?.invoke(it) }
+                        lastDragValue = null
+                    },
+                ) { change, _ ->
+                    change.consume()
+                    val v = valueAt(change.position.x)
+                    lastDragValue = v
+                    fireDetent(v)
+                    latestOnChange(v)
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { pos ->
+                    val w = size.width.coerceAtLeast(1)
+                    val pad = 10.dp.toPx()
+                    val usable = (w - pad * 2f).coerceAtLeast(1f)
+                    val f = ((pos.x - pad) / usable).coerceIn(0f, 1f)
+                    val v = (latestRange.start + f * (latestRange.endInclusive - latestRange.start))
+                        .coerceIn(latestRange.start, latestRange.endInclusive)
+                    haptics.tick()
+                    latestOnChange(v)
+                    latestOnFinish?.invoke(v)
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val pad = 10.dp
+        val trackWidth = (maxWidth - pad * 2).coerceAtLeast(1.dp)
+        // Base track
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = pad)
+                .height(6.dp)
+                .clip(CircleShape)
+                .then(
+                    if (trackBrush != null) Modifier.background(trackBrush)
+                    else Modifier.background(colors.surfaceSelected),
+                ),
+        ) {
+            if (trackBrush == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(colors.accent),
+                )
+            }
+        }
+        // Detent micro-dots on default tracks
+        if (trackBrush == null && detentValues.isNotEmpty()) {
+            detentValues.forEach { d ->
+                val df = ((d - valueRange.start) / span).coerceIn(0f, 1f)
+                if (df in 0.04f..0.96f) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = pad + trackWidth * df - 2.dp)
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (df <= fraction) colors.onAccent.copy(alpha = 0.45f)
+                                else colors.textSecondary.copy(alpha = 0.45f),
+                            ),
+                    )
+                }
+            }
+        }
+        // Tactile circular thumb
+        Box(
+            modifier = Modifier
+                .offset(x = pad + trackWidth * fraction - 9.dp)
+                .size(18.dp)
+                .graphicsLayer {
+                    scaleX = thumbScale
+                    scaleY = thumbScale
+                }
+                .clip(CircleShape)
+                .background(thumbFill)
+                .border(2.dp, thumbRing, CircleShape),
+        )
+    }
 }

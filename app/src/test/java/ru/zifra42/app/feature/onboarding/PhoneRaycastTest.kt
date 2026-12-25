@@ -52,12 +52,12 @@ class PhoneRaycastTest {
     @Test
     fun step3AllSixPaletteCardsMapCorrectly() {
         val expected = listOf(
-            ZifraPalette.OBSIDIAN,
-            ZifraPalette.SAPPHIRE,
             ZifraPalette.GRAPHITE,
+            ZifraPalette.STONE,
             ZifraPalette.EMERALD,
             ZifraPalette.TERRACOTTA,
             ZifraPalette.RUBY,
+            ZifraPalette.SAPPHIRE,
         )
         expected.forEachIndexed { idx, palette ->
             val col = idx % 2

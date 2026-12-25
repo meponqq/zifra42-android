@@ -34,9 +34,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -73,8 +78,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -177,16 +180,7 @@ fun AuthRoute(
                 }
             }
         },
-        onDemoLogin = if (BuildConfig.DEBUG) {
-            {
-                scope.launch {
-                    val result = authRepository.signInDemo()
-                    if (result is AuthResult.Success) onAuthenticated()
-                }
-            }
-        } else {
-            null
-        },
+        onDemoLogin = null,
         onClearMessage = {
             errorMessage = null
             infoMessage = null
@@ -249,31 +243,10 @@ fun AuthScreen(
         }
     }
 
-    val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
-        colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
-    val glowColor = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.16f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
-            .drawWithCache {
-                val center = Offset(size.width * 0.5f, size.height * 0.14f)
-                val radius = size.width * 0.72f
-                val glowBrush = if (glowColor.alpha > 0f) {
-                    Brush.radialGradient(
-                        colors = listOf(glowColor, Color.Transparent),
-                        center = center,
-                        radius = radius,
-                    )
-                } else {
-                    null
-                }
-                onDrawBehind {
-                    if (glowBrush != null) {
-                        drawCircle(brush = glowBrush, radius = radius, center = center)
-                    }
-                }
-            }
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding(),
         contentAlignment = Alignment.TopCenter,
@@ -613,7 +586,7 @@ fun AuthScreen(
             if (onDemoLogin != null) {
                 Spacer(Modifier.height(ZifraSpacing.sm))
                 ZifraButton(
-                    text = "Войти как демо-студент (debug)",
+                    text = "Локальный вход (debug)",
                     onClick = onDemoLogin,
                     modifier = Modifier.fillMaxWidth(),
                     style = ZifraButtonStyle.GHOST,
@@ -653,6 +626,17 @@ private fun AuthFieldRow(
 ) {
     val colors = LocalZifraColors.current
     var focused by remember { mutableStateOf(false) }
+    val textState = rememberTextFieldState(initialText = value)
+    LaunchedEffect(value) {
+        if (textState.text.toString() != value) {
+            textState.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+    LaunchedEffect(textState) {
+        snapshotFlow { textState.text.toString() }.collect { current ->
+            if (current != value) onValueChange(current)
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -668,41 +652,47 @@ private fun AuthFieldRow(
             modifier = Modifier.size(20.dp),
         )
         Box(modifier = Modifier.weight(1f).padding(vertical = 14.dp)) {
-            if (value.isEmpty()) {
+            if (textState.text.isEmpty()) {
                 Text(
                     text = placeholder,
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.textSecondary.copy(alpha = 0.72f),
                 )
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { focused = it.isFocused }
-                    .semantics { contentDescription = placeholder },
-                enabled = enabled,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
-                cursorBrush = SolidColor(colors.scheduleAccent),
-                visualTransformation = if (isPassword && !showPassword) {
-                    PasswordVisualTransformation()
-                } else {
-                    VisualTransformation.None
-                },
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                    keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
-                    imeAction = imeAction,
-                ),
-                keyboardActions = KeyboardActions(
-                    onNext = { onImeAction() },
-                    onGo = { onImeAction() },
-                    onDone = { onImeAction() },
-                ),
+            val fieldModifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = placeholder }
+            val fieldStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary)
+            val kbOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
+                imeAction = imeAction,
             )
+            if (isPassword) {
+                BasicSecureTextField(
+                    state = textState,
+                    modifier = fieldModifier,
+                    enabled = enabled,
+                    textStyle = fieldStyle,
+                    cursorBrush = SolidColor(colors.scheduleAccent),
+                    textObfuscationMode = if (showPassword) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+                    keyboardOptions = kbOptions,
+                    onKeyboardAction = { onImeAction() },
+                )
+            } else {
+                BasicTextField(
+                    state = textState,
+                    modifier = fieldModifier,
+                    enabled = enabled,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = fieldStyle,
+                    cursorBrush = SolidColor(colors.scheduleAccent),
+                    keyboardOptions = kbOptions,
+                    onKeyboardAction = { onImeAction() },
+                )
+            }
         }
         trailing?.invoke()
     }

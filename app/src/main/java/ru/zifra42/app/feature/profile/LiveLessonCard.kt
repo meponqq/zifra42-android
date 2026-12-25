@@ -49,7 +49,7 @@ internal fun LiveLessonCard(
                     hidden -> "Скрыто настройками конфиденциальности"
                     !settings.liveLessonNotification -> "Предмет, кабинет и полоска прогресса до звонка"
                     !allowed -> "Android блокирует уведомления"
-                    settings.group.isBlank() -> "Сначала выберите группу"
+                    settings.group.isBlank() -> "Сначала войдите в аккаунт ЭИОС"
                     promoted -> "Во время пары Android может закрепить карточку сверху"
                     else -> "Появится во время пары и исчезнет со звонком"
                 },

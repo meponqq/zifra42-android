@@ -1,6 +1,7 @@
 package ru.zifra42.app.feature.onboarding
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -10,7 +11,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import ru.zifra42.app.core.data.DemoData
 import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.model.UserSettings
 
@@ -20,7 +20,6 @@ class OnboardingScreenUiTest {
     val composeRule = createComposeRule()
 
     private fun show(
-        onGroupSelected: (String) -> Unit = {},
         onPaletteSelected: (ru.zifra42.app.core.model.ZifraPalette) -> Unit = {},
         onFinish: () -> Unit = {},
     ) {
@@ -28,8 +27,6 @@ class OnboardingScreenUiTest {
             ZifraTheme(settings = UserSettings(demoMode = true, onboardingCompleted = false)) {
                 OnboardingScreen(
                     settings = UserSettings(demoMode = true, onboardingCompleted = false),
-                    groups = DemoData.groups,
-                    onGroupSelected = onGroupSelected,
                     onPaletteSelected = onPaletteSelected,
                     onSkip = onFinish,
                     onFinish = onFinish,
@@ -39,17 +36,17 @@ class OnboardingScreenUiTest {
     }
 
     @Test
-    fun allFourStepsAdvanceAndFinish() {
-        var selectedGroup: String? = null
+    fun allFourStepsAdvanceAndFinishWithoutGroupPicker() {
         var finished = 0
-        show(onGroupSelected = { selectedGroup = it }, onFinish = { finished += 1 })
+        show(onFinish = { finished += 1 })
 
         composeRule.onNodeWithText("Расписание всегда под рукой").assertIsDisplayed()
         composeRule.onNodeWithText("Далее").performClick()
 
-        composeRule.onNodeWithText("Ваша группа").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Группа ПИ-241").performClick()
-        assertEquals("ПИ-241", selectedGroup)
+        composeRule.onNodeWithText("Звонки и детали пары").assertIsDisplayed()
+        composeRule.onNodeWithText("Поиск группы").assertDoesNotExist()
+        composeRule.onNodeWithText("Посмотреть звонки").performClick()
+        composeRule.onNodeWithText("Скрыть звонки").assertIsDisplayed()
         composeRule.onNodeWithText("Далее").performClick()
 
         composeRule.onNodeWithText("Больше чем расписание").assertIsDisplayed()
@@ -82,6 +79,21 @@ class OnboardingScreenUiTest {
         composeRule.onNodeWithText("Далее").performClick()
         composeRule.onNodeWithText("Далее").performClick()
         composeRule.onNodeWithText("Задания").performClick()
-        composeRule.onNodeWithText("Пример ЭИОС · Что сдать на этой неделе").assertIsDisplayed()
+        composeRule.onNodeWithText("Что сдать на этой неделе").assertIsDisplayed()
+    }
+
+    @Test
+    fun progressSegmentsNavigateAcrossAllFourSteps() {
+        val settings = UserSettings(onboardingCompleted = false)
+        composeRule.setContent {
+            ZifraTheme(settings = settings) {
+                OnboardingScreen(settings = settings)
+            }
+        }
+        composeRule.onNodeWithContentDescription("Шаг 1 из 4").assertIsSelected()
+        composeRule.onNodeWithContentDescription("Шаг 2 из 4").performClick().assertIsSelected()
+        composeRule.onNodeWithText("Звонки и детали пары").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Шаг 3 из 4").performClick().assertIsSelected()
+        composeRule.onNodeWithText("Больше чем расписание").assertIsDisplayed()
     }
 }

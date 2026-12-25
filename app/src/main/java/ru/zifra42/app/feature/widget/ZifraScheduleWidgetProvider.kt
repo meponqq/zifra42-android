@@ -36,6 +36,30 @@ import java.time.format.DateTimeFormatter
 private val UserSettings.hidden get() = biometricLockEnabled || privacyScreenEnabled
 private val UserSettings.demo get() = BuildConfig.DEBUG && demoMode
 
+internal object WidgetPrefs {
+    private const val PREFS = "widget"
+    private const val KEY_THEME = "theme"
+    private const val KEY_SHOW_GROUP = "show_group"
+
+    fun readTheme(context: Context): WidgetTheme {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_THEME, null)
+        return WidgetTheme.entries.firstOrNull { it.name == raw } ?: WidgetTheme.APP
+    }
+
+    fun writeTheme(context: Context, theme: WidgetTheme) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY_THEME, theme.name) }
+        WidgetUpdates.notify(context)
+    }
+
+    fun readShowGroup(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SHOW_GROUP, true)
+
+    fun writeShowGroup(context: Context, show: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY_SHOW_GROUP, show) }
+        WidgetUpdates.notify(context)
+    }
+}
+
 internal object WidgetUpdates {
     const val REFRESH = "ru.zifra42.app.widget.REFRESH"
     const val RENDER = "ru.zifra42.app.widget.RENDER"
@@ -64,31 +88,45 @@ internal object WidgetUpdates {
         val minute = now.hour * 60 + now.minute
         var header = "Ц42"
         var demo = false
+        var loadedSettings: UserSettings? = null
         val state = try {
             val settings = container.settingsStore.settings.first()
+            loadedSettings = settings
             demo = settings.demo
             val group = settings.group.trim().ifBlank { if (demo) DemoData.groups.first() else "" }
             val subgroup = settings.subgroup
             when {
-                settings.hidden -> WidgetState("Расписание скрыто", "Откройте приложение")
-                group.isEmpty() -> WidgetState("Выберите группу", "Откройте приложение")
+                settings.hidden -> WidgetState(
+                    title = "Расписание скрыто",
+                    detail = "Откройте приложение",
+                    phase = WidgetPhase.PRIVACY,
+                )
+                group.isEmpty() -> WidgetState(
+                    title = "Войдите в профиль",
+                    detail = "Откройте приложение",
+                    phase = WidgetPhase.EMPTY,
+                )
                 demo -> {
-                    header = "$group · Демо"
+                    header = group
                     widgetState(DemoData.day(group, date, subgroup), DemoData.day(group, date.plusDays(1), subgroup), minute)
                 }
-                !container.hasScheduleSession() -> WidgetState("Войдите в аккаунт", "Откройте приложение")
                 else -> {
-                    val cache = container.scheduleCache
-                    val today = cache.getDay(group, date, subgroup)
-                    val tomorrow = cache.getDay(group, date.plusDays(1), subgroup)
-                    val stamp = today?.let {
-                        Instant.ofEpochMilli(it.savedAtMillis).atZone(CollegeTime.zone)
-                            .format(DateTimeFormatter.ofPattern("dd.MM HH:mm"))
+                    // Hold the local identity guard through the cache read and publication,
+                    // so a late Room read cannot redraw a previous account after logout.
+                    val published = container.withCachedSchedule(group) {
+                        val cache = container.scheduleCache
+                        val today = cache.getDay(group, date, subgroup)
+                        val tomorrow = cache.getDay(group, date.plusDays(1), subgroup)
+                        val info = status ?: today?.day?.takeIf { it.isOffline }?.let { "Офлайн" }
+                        publish(context, ids, widgetState(today?.day, tomorrow?.day, minute),
+                            listOfNotNull(group, info).joinToString(" · "), demo, settings, date, minute)
                     }
-                    val info = status ?: today?.day?.cacheTime?.takeIf { today.day.isOffline && it.isNotBlank() }
-                        ?.let { "Офлайн $it" } ?: stamp?.let { "Кэш $it" }
-                    header = listOfNotNull(group, info).joinToString(" · ")
-                    widgetState(today?.day, tomorrow?.day, minute)
+                    if (published != null) return@withLock
+                    WidgetState(
+                        title = "Расписание недоступно",
+                        detail = "Откройте приложение",
+                        phase = WidgetPhase.AUTH_REQUIRED,
+                    )
                 }
             }
         } catch (cancel: CancellationException) {
@@ -96,16 +134,65 @@ internal object WidgetUpdates {
         } catch (_: Exception) {
             WidgetState("Данные недоступны", "Откройте приложение")
         }
+        publish(context, ids, state, header, demo, loadedSettings, date, minute)
+    }
+
+    private fun publish(
+        context: Context, ids: IntArray, state: WidgetState, header: String, demo: Boolean,
+        loadedSettings: UserSettings?, date: java.time.LocalDate, minute: Int,
+    ) {
         val manager = AppWidgetManager.getInstance(context)
         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val prefs = context.getSharedPreferences("widget", Context.MODE_PRIVATE)
+        val widgetTheme = WidgetPrefs.readTheme(context)
+        val showGroup = WidgetPrefs.readShowGroup(context)
+        val systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val appTokens = loadedSettings?.let { s ->
+            val isDark = when (s.themeMode) {
+                ru.zifra42.app.core.model.ThemeMode.SYSTEM -> systemDark
+                ru.zifra42.app.core.model.ThemeMode.LIGHT -> false
+                ru.zifra42.app.core.model.ThemeMode.DARK, ru.zifra42.app.core.model.ThemeMode.AMOLED -> true
+            }
+            if (s.dynamicColorEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val dyn = if (isDark) {
+                    androidx.compose.material3.dynamicDarkColorScheme(context)
+                } else {
+                    androidx.compose.material3.dynamicLightColorScheme(context)
+                }
+                ru.zifra42.app.core.designsystem.ZifraColors.fromDynamicScheme(
+                    scheme = dyn,
+                    isLight = !isDark,
+                    amoled = s.themeMode == ru.zifra42.app.core.model.ThemeMode.AMOLED,
+                    customAccentHex = s.customAccentHex,
+                )
+            } else {
+                ru.zifra42.app.core.designsystem.ZifraColors.tokens(
+                    palette = s.palette,
+                    mode = s.themeMode,
+                    systemDark = systemDark,
+                    customAccentHex = s.customAccentHex,
+                )
+            }
+        }
         ids.forEach { id ->
             val options = manager.getAppWidgetOptions(id)
             val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
                 else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280)
             val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
                 else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 130)
-            val views = renderWidget(context, state, header, width, height, demo, prefs.getBoolean("simple$id", false))
+            val views = renderWidget(
+                context = context,
+                state = state,
+                header = header,
+                width = width,
+                height = height,
+                demo = demo,
+                simple = prefs.getBoolean("simple$id", false),
+                theme = widgetTheme,
+                showGroup = showGroup,
+                appTokens = appTokens,
+            )
             val toggle = Intent(context, ZifraScheduleWidgetProvider::class.java)
                 .setAction("toggle").putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
@@ -116,7 +203,8 @@ internal object WidgetUpdates {
             }
             manager.updateAppWidget(id, views)
         }
-        val trigger = date.atStartOfDay(CollegeTime.zone).plusMinutes(state.boundary.toLong())
+        val triggerMinute = nextWidgetAlarmMinute(state, minute)
+        val trigger = date.atStartOfDay(CollegeTime.zone).plusMinutes(triggerMinute.toLong())
         context.getSystemService(AlarmManager::class.java).set(AlarmManager.RTC, trigger.toInstant().toEpochMilli(), alarm(context))
     }
 }
@@ -195,6 +283,7 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                 is LoadResult.Failure -> when (result.kind) {
                     LoadFailureKind.NETWORK, LoadFailureKind.TIMEOUT -> "Нет связи"
                     LoadFailureKind.RATE_LIMITED -> "Повторите позже"
+                    LoadFailureKind.PHONE_OFFLINE -> "Телефон офлайн"
                     LoadFailureKind.NOT_AUTHENTICATED -> "Войдите в профиль"
                     else -> "Не удалось обновить"
                 }

@@ -10,10 +10,7 @@ RoomScheduleCache выбирает день из дневной и недель�
 средой.
 
 Mini App получает Telegram `initData` от WebView. Нативное приложение не
-должно подделывать `initData`. Проектный гибридный вход (официальный
-Telegram Login for Android SDK + вход ЭИОС) пока является согласованным
-дизайном, но не реализован на сервере. Его детали лежат в
-`api_docs/docs/APP_AUTH_DRAFT.md`.
+должно подделывать `initData`. Нативный клиент реализует гибридный вход через подтверждение Telegram-ботом и ЭИОС. access token хранится только в памяти, refresh token шифруется Android Keystore. Исторический проект контракта: `api_docs/docs/APP_AUTH_DRAFT.md`. Текущая проверка свежего серверного входа остаётся открытой.
 
 Текущая реализация:
 
@@ -22,8 +19,7 @@ Telegram Login for Android SDK + вход ЭИОС) пока является с
 - `core/data/RemoteScheduleRepository` шлёт `X-Session-Token` из
   `tokenProvider` и различает `401`, `403`/`eios_required`, `429`, `5xx`,
   timeout, сеть и некорректный ответ;
-- `AppContainer.sessionToken` пока равен `null`. Это осознанная граница,
-  а не скрытая demo-подмена: release-клиент показывает состояние входа;
+- `AppContainer` связывает `AuthRepository` с `SecureSessionStore`, сетевыми репозиториями и локальным кэшем; без подтверждённой сессии release-клиент показывает состояние входа;
 - `DemoScheduleRepository` активен только при `BuildConfig.DEBUG` и
   `UserSettings.demoMode`. В release его нельзя включить из UI.
 
@@ -35,7 +31,7 @@ MainActivity (edge-to-edge)
     ZifraScaffold + ZifraBottomNavigation
       NavDisplay (Navigation 3)
         ScheduleRoute -> ScheduleViewModel -> ScheduleRepository
-        EiosScreen (demo-каркас)
+        EiosScreen -> EiosRepository
         ProfileRoute -> SettingsStore
         UIGalleryScreen (только debug)
 
@@ -125,9 +121,7 @@ AppContainer
 
 - `ProfileRoute` пишет изменения в `SettingsStore`, UI получает их обратно
   через Flow и сразу меняет `ZifraTheme`.
-- `EiosScreen` в demo показывает четыре вкладки и примеры `GradeCard`,
-  `AssignmentCard`, `CourseCard`, `ChatBubble`; без demo показывает
-  честное состояние ожидания серверного входа.
+- `EiosScreen` показывает четыре вкладки из EiosRepository при авторизованной сессии; demo использует синтетические данные только в debug. Кэш оценок, заданий, собеседников и комнат привязан к активному токену/поколению; при logout очищается. История чата загружается порциями по before-cursor.
 - `UIGalleryScreen` находится в main-коде, но маршрут и вкладка добавляются
   только при `BuildConfig.DEBUG`; в release недоступна. Внутри локальный
   `ZifraTheme`, поэтому переключение палитр не меняет DataStore.

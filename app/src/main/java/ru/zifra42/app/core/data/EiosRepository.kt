@@ -3,6 +3,9 @@ package ru.zifra42.app.core.data
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -17,6 +20,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.Response
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.network.EiosAnswerRequest
 import ru.zifra42.app.core.network.EiosChatOpenRequest
@@ -24,6 +28,10 @@ import ru.zifra42.app.core.network.EiosChatReadRequest
 import ru.zifra42.app.core.network.EiosChatSendRequest
 import ru.zifra42.app.core.network.EiosCourseProgressRequest
 import ru.zifra42.app.core.network.ZifraApi
+import ru.zifra42.app.core.network.ApiProblem
+import ru.zifra42.app.core.network.PHONE_OFFLINE_HINT
+import ru.zifra42.app.core.network.PHONE_RESTRICTED_HINT
+import ru.zifra42.app.core.network.apiProblem
 import java.io.IOException
 import java.net.URLEncoder
 import java.time.Instant
@@ -180,6 +188,13 @@ data class EiosChatMessage(
     val files: List<EiosAttachment> = emptyList(),
 )
 
+/** A read-only message window from the existing Zifra chat API. */
+data class EiosChatPage(
+    val messages: List<EiosChatMessage>,
+    val hasMore: Boolean = false,
+    val pinned: EiosChatMessage? = null,
+)
+
 data class EiosDataParsed(
     val linked: Boolean,
     val fullName: String?,
@@ -256,6 +271,8 @@ data class EiosSnapshot(
     val coursesAvailable: Boolean = true,
     val chatAvailable: Boolean = true,
     val roomsAvailable: Boolean = true,
+    /** Direct account is pinned to an offline phone; shown as a cached-data banner. */
+    val phoneOffline: Boolean = false,
 )
 
 sealed interface EiosLoadResult {
@@ -940,27 +957,46 @@ fun parseEiosChatMessagesJson(
     return list.mapIndexedNotNull { idx, elem ->
         val item = elem as? JsonObject ?: return@mapIndexedNotNull null
         val id = item.long("id") ?: idx.toLong()
-        val deleted = item.bool("deleted") ?: false
-        val body = if (deleted) "Сообщение удалено" else item.str("body").orEmpty()
-        val isMine = item.bool("mine") ?: item.bool("isMine") ?: false
-        val sender = if (isMine) "Вы" else item.str("senderName") ?: item.str("authorName") ?: "Собеседник"
-        val ts = item.long("createdAt") ?: item.long("created_at")
-        val files = parseAttachmentList(
+        parseChatMessage(item, id, apiBaseUrl)
+    }
+}
+
+private fun parseChatMessage(item: JsonObject, id: Long, apiBaseUrl: String): EiosChatMessage {
+    val deleted = item.bool("deleted") ?: false
+    val isMine = item.bool("mine") ?: item.bool("isMine") ?: false
+    return EiosChatMessage(
+        id = id,
+        senderName = if (isMine) "Вы" else item.str("senderName") ?: item.str("authorName") ?: "Собеседник",
+        text = if (deleted) "Сообщение удалено" else item.str("body").orEmpty(),
+        timeLabel = formatUnixTime(item.long("createdAt") ?: item.long("created_at")),
+        isMine = isMine,
+        deleted = deleted,
+        files = if (deleted) emptyList() else parseAttachmentList(
             array = item.arr("files"),
             baseUrl = apiBaseUrl,
             endpoint = "api/eios/chat/file",
             idParam = "fileId",
-        )
-        EiosChatMessage(
-            id = id,
-            senderName = sender,
-            text = body,
-            timeLabel = formatUnixTime(ts),
-            isMine = isMine,
-            deleted = deleted,
-            files = files,
-        )
-    }
+        ),
+    )
+}
+
+/** Do not use generated positional IDs as pagination cursors or invent metadata. */
+fun parseEiosChatPageJson(
+    root: JsonObject,
+    apiBaseUrl: String = BuildConfig.API_BASE_URL,
+): EiosChatPage? {
+    if (root.bool("linked") == false || root.str("status")?.let { it != "ok" } == true) return null
+    val payload = root.obj("data") ?: root
+    val list = payload.arr("messages") ?: root.arr("messages") ?: (root["data"] as? JsonArray) ?: return null
+    val messages = list.mapNotNull { element ->
+        val item = element as? JsonObject ?: return@mapNotNull null
+        val id = item.long("id")?.takeIf { it > 0 } ?: return@mapNotNull null
+        parseChatMessage(item, id, apiBaseUrl)
+    }.associateBy { it.id }.values.sortedBy { it.id }
+    val pinned = payload.obj("pinned")?.let { item ->
+        item.long("id")?.takeIf { it > 0 }?.let { parseChatMessage(item, it, apiBaseUrl) }
+    }?.takeUnless { it.deleted }
+    return EiosChatPage(messages = messages, hasMore = payload.bool("hasMore") == true, pinned = pinned)
 }
 
 /**
@@ -1052,78 +1088,107 @@ class EiosRepository(
     private val tokenProvider: () -> String?,
     private val apiBaseUrl: String = BuildConfig.API_BASE_URL,
 ) {
+    private val sessionCacheLock = Any()
+    private var cacheToken: String? = null
+    private var cacheGeneration = 0L
+    private data class SessionStamp(val token: String, val generation: Long)
     private val roomPostsCache = mutableMapOf<Long, List<EiosRoomPost>>()
-    @Volatile
     private var cachedSnapshot: EiosSnapshot? = null
-    @Volatile
-    private var cachedToken: String? = null
-    @Volatile
+    private val _snapshotFlow = MutableStateFlow<EiosSnapshot?>(null)
+    val snapshotFlow: StateFlow<EiosSnapshot?> = _snapshotFlow.asStateFlow()
     private var cachedPeersPage: EiosChatPeersPage? = null
-    @Volatile
-    private var cachedPeersToken: String? = null
-    @Volatile
     private var cachedPeersAtMs: Long = 0L
 
     fun currentAccessToken(): String? = tokenProvider()?.takeIf(String::isNotBlank)
 
-    fun cachedSnapshotOrNull(): EiosSnapshot? {
-        val token = currentAccessToken() ?: return null
-        return if (cachedToken == token) cachedSnapshot else null
+    /** All session-tagged caches and their identity are read/written under the same lock. */
+    private fun resetCacheLocked(token: String? = null) {
+        cachedSnapshot = null
+        _snapshotFlow.value = null
+        cachedPeersPage = null
+        cachedPeersAtMs = 0L
+        roomPostsCache.clear()
+        cacheToken = token
+        cacheGeneration++
     }
 
-    private fun storeSnapshot(token: String, snapshot: EiosSnapshot) {
-        cachedToken = token
-        cachedSnapshot = snapshot
+    private fun activeSessionLocked(): SessionStamp? {
+        val token = currentAccessToken()
+        if (cacheToken != token) resetCacheLocked(token)
+        return token?.let { SessionStamp(it, cacheGeneration) }
+    }
+
+    private fun captureSession(): SessionStamp? = synchronized(sessionCacheLock) {
+        activeSessionLocked()
+    }
+
+    private fun isCurrentSession(session: SessionStamp): Boolean = synchronized(sessionCacheLock) {
+        activeSessionLocked() == session
+    }
+
+    /** Never expose or repopulate cached private data from an obsolete request. */
+    private fun <T> withCurrentSession(session: SessionStamp, action: () -> T): T? = synchronized(sessionCacheLock) {
+        if (activeSessionLocked() != session) null else action()
+    }
+
+    fun cachedSnapshotOrNull(): EiosSnapshot? = synchronized(sessionCacheLock) {
+        if (activeSessionLocked() == null) null else cachedSnapshot
     }
 
     fun clearSessionCache() {
-        cachedSnapshot = null
-        cachedToken = null
-        cachedPeersPage = null
-        cachedPeersToken = null
-        cachedPeersAtMs = 0L
-        roomPostsCache.clear()
+        synchronized(sessionCacheLock) { resetCacheLocked() }
     }
+
+    private fun obsoleteJournal(): EiosLoadResult.Error = EiosLoadResult.Error("Сессия изменилась. Откройте ЭИОС заново.")
+
+    private fun obsoleteAction(): EiosActionResult.Error = EiosActionResult.Error("Сессия изменилась. Откройте раздел заново.")
 
     /** Fast first stage: fetches only `/api/eios/data` so Grades & charts render immediately. */
     suspend fun loadGradesStage(force: Boolean = false): EiosLoadResult {
-        val token = currentAccessToken()
-            ?: return EiosLoadResult.NotAuthenticated
+        val session = captureSession() ?: return EiosLoadResult.NotAuthenticated
+        val token = session.token
         return try {
             val dataResp = api.eiosData(token, if (force) "1" else "0")
-            if (dataResp.code() == 401 || dataResp.code() == 403) {
-                return EiosLoadResult.NotAuthenticated
-            }
+            if (!isCurrentSession(session)) return obsoleteJournal()
             if (!dataResp.isSuccessful) {
-                return EiosLoadResult.Error("Не удалось загрузить журнал ЭИОС (код ${dataResp.code()}).")
+                return dataResp.apiProblem().toJournalFailure()
             }
             val dataBody = dataResp.body()
                 ?: return EiosLoadResult.Error("Сервер вернул пустой ответ журнала.")
+            val phoneOffline = dataBody.bool("phone_offline") ?: false
             val parsedData = parseEiosDataJson(dataBody)
             if (!parsedData.linked) {
                 val unlinked = EiosSnapshot(linked = false)
-                storeSnapshot(token, unlinked)
-                return EiosLoadResult.Success(unlinked)
+                return withCurrentSession(session) {
+                    cachedSnapshot = unlinked
+                    _snapshotFlow.value = unlinked
+                    EiosLoadResult.Success(unlinked)
+                } ?: obsoleteJournal()
             }
-            val existing = cachedSnapshot?.takeIf { cachedToken == token && it.linked }
-            val merged = (existing ?: EiosSnapshot(linked = true)).copy(
-                linked = true,
-                fullName = parsedData.fullName,
-                group = parsedData.group,
-                gpa = parsedData.gpa,
-                gpaProgress = parsedData.gpaProgress,
-                attendancePct = parsedData.attendancePct,
-                missedHours = parsedData.missedHours,
-                grades = parsedData.grades,
-                recentGrades = parsedData.recentGrades,
-                debts = parsedData.debts,
-                groupRank = parsedData.groupRank,
-                groupTotal = parsedData.groupTotal,
-                curator = parsedData.curator,
-                course = parsedData.course,
-                specialty = parsedData.specialty,
-            )
-            storeSnapshot(token, merged)
+            val merged = withCurrentSession(session) {
+                val existing = cachedSnapshot?.takeIf { it.linked }
+                (existing ?: EiosSnapshot(linked = true)).copy(
+                    linked = true,
+                    fullName = parsedData.fullName,
+                    group = parsedData.group,
+                    gpa = parsedData.gpa,
+                    gpaProgress = parsedData.gpaProgress,
+                    attendancePct = parsedData.attendancePct,
+                    missedHours = parsedData.missedHours,
+                    grades = parsedData.grades,
+                    recentGrades = parsedData.recentGrades,
+                    debts = parsedData.debts,
+                    groupRank = parsedData.groupRank,
+                    groupTotal = parsedData.groupTotal,
+                    curator = parsedData.curator,
+                    course = parsedData.course,
+                    specialty = parsedData.specialty,
+                    phoneOffline = phoneOffline,
+                ).also {
+                    cachedSnapshot = it
+                    _snapshotFlow.value = it
+                }
+            } ?: return obsoleteJournal()
             EiosLoadResult.Success(merged)
         } catch (error: CancellationException) {
             throw error
@@ -1134,62 +1199,119 @@ class EiosRepository(
         }
     }
 
+    suspend fun loadDeadlinesStage(): EiosSnapshot? {
+        val session = captureSession() ?: return null
+        val token = session.token
+        return runCatching {
+            val tasksBody = api.eiosDeadlines(token).takeIf { it.isSuccessful }?.body()
+            val tasks = tasksBody?.let { parseEiosDeadlinesJson(it, apiBaseUrl = apiBaseUrl) }
+            withCurrentSession(session) {
+                val current = cachedSnapshot ?: return@withCurrentSession null
+                current.copy(
+                    tasks = tasks ?: current.tasks,
+                    tasksAvailable = tasks != null || current.tasks.isNotEmpty(),
+                ).also {
+                    cachedSnapshot = it
+                    _snapshotFlow.value = it
+                }
+            }
+        }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
+    suspend fun loadRoomsStage(): EiosSnapshot? {
+        val session = captureSession() ?: return null
+        val token = session.token
+        return runCatching {
+            val roomsBody = api.eiosRooms(token).takeIf { it.isSuccessful }?.body()
+            val rooms = roomsBody?.let(::parseEiosRoomsJson)
+            withCurrentSession(session) {
+                val current = cachedSnapshot ?: return@withCurrentSession null
+                current.copy(
+                    rooms = rooms ?: current.rooms,
+                    roomsAvailable = rooms != null || current.rooms.isNotEmpty(),
+                ).also {
+                    cachedSnapshot = it
+                    _snapshotFlow.value = it
+                }
+            }
+        }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
     suspend fun loadTasksAndRoomsStage(): EiosSnapshot? {
-        val token = currentAccessToken() ?: return null
+        val session = captureSession() ?: return null
+        val token = session.token
         return runCatching {
             coroutineScope {
                 val deadlinesDeferred = async { runCatching { api.eiosDeadlines(token) }.getOrNull() }
                 val roomsDeferred = async { runCatching { api.eiosRooms(token) }.getOrNull() }
                 val tasksBody = deadlinesDeferred.await()?.takeIf { it.isSuccessful }?.body()
                 val roomsBody = roomsDeferred.await()?.takeIf { it.isSuccessful }?.body()
-                val current = cachedSnapshot?.takeIf { cachedToken == token } ?: return@coroutineScope null
-                val updated = current.copy(
-                    tasks = if (tasksBody != null) parseEiosDeadlinesJson(tasksBody, apiBaseUrl = apiBaseUrl) else current.tasks,
-                    rooms = if (roomsBody != null) parseEiosRoomsJson(roomsBody) else current.rooms,
-                    tasksAvailable = tasksBody != null || current.tasks.isNotEmpty(),
-                    roomsAvailable = roomsBody != null || current.rooms.isNotEmpty(),
-                )
-                storeSnapshot(token, updated)
-                updated
+                val tasks = tasksBody?.let { parseEiosDeadlinesJson(it, apiBaseUrl = apiBaseUrl) }
+                val rooms = roomsBody?.let(::parseEiosRoomsJson)
+                withCurrentSession(session) {
+                    val current = cachedSnapshot ?: return@withCurrentSession null
+                    current.copy(
+                        tasks = tasks ?: current.tasks,
+                        rooms = rooms ?: current.rooms,
+                        tasksAvailable = tasks != null || current.tasks.isNotEmpty(),
+                        roomsAvailable = rooms != null || current.rooms.isNotEmpty(),
+                    ).also {
+                        cachedSnapshot = it
+                        _snapshotFlow.value = it
+                    }
+                }
             }
         }.getOrElse { if (it is CancellationException) throw it else null }
     }
 
     suspend fun loadCoursesStage(): EiosSnapshot? {
-        val token = currentAccessToken() ?: return null
+        val session = captureSession() ?: return null
+        val token = session.token
         return runCatching {
             val coursesBody = api.eiosCourses(token).takeIf { it.isSuccessful }?.body()
-            val current = cachedSnapshot?.takeIf { cachedToken == token } ?: return@runCatching null
-            val updated = current.copy(
-                courses = if (coursesBody != null) parseEiosCoursesJson(coursesBody) else current.courses,
-                coursesAvailable = coursesBody != null || current.courses.isNotEmpty(),
-            )
-            storeSnapshot(token, updated)
-            updated
+            val courses = coursesBody?.let(::parseEiosCoursesJson)
+            withCurrentSession(session) {
+                val current = cachedSnapshot ?: return@withCurrentSession null
+                current.copy(
+                    courses = courses ?: current.courses,
+                    coursesAvailable = courses != null || current.courses.isNotEmpty(),
+                ).also {
+                    cachedSnapshot = it
+                    _snapshotFlow.value = it
+                }
+            }
         }.getOrElse { if (it is CancellationException) throw it else null }
     }
 
     suspend fun loadChatThreadsStage(sync: Boolean = false): EiosSnapshot? {
-        val token = currentAccessToken() ?: return null
+        val session = captureSession() ?: return null
+        val token = session.token
         return runCatching {
             val threadsResp = api.eiosChatThreads(token, if (sync) "1" else null)
             val threadsBody = threadsResp.takeIf { it.isSuccessful }?.body()
-            val current = cachedSnapshot?.takeIf { cachedToken == token } ?: return@runCatching null
-            val updated = current.copy(
-                threads = if (threadsBody != null) parseEiosChatThreadsJson(threadsBody) else current.threads,
-                chatAvailable = threadsBody != null || current.threads.isNotEmpty(),
-            )
-            storeSnapshot(token, updated)
-            updated
+            val threads = threadsBody?.let(::parseEiosChatThreadsJson)
+            withCurrentSession(session) {
+                val current = cachedSnapshot ?: return@withCurrentSession null
+                current.copy(
+                    threads = threads ?: current.threads,
+                    chatAvailable = threads != null || current.threads.isNotEmpty(),
+                ).also {
+                    cachedSnapshot = it
+                    _snapshotFlow.value = it
+                }
+            }
         }.getOrElse { if (it is CancellationException) throw it else null }
     }
 
     suspend fun loadChatPeers(query: String = "", force: Boolean = false): EiosActionResult<EiosChatPeersPage> {
-        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        val session = captureSession() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        val token = session.token
         val cleanQuery = query.trim()
         val nowMs = System.currentTimeMillis()
-        val cached = cachedPeersPage
-        if (!force && cached != null && cachedPeersToken == token && (nowMs - cachedPeersAtMs) < 120_000L) {
+        val cached = withCurrentSession(session) {
+            cachedPeersPage?.takeIf { !force && (nowMs - cachedPeersAtMs) in 0L until 120_000L }
+        }
+        if (cached != null) {
             if (cleanQuery.isEmpty()) {
                 return EiosActionResult.Success(cached)
             }
@@ -1203,18 +1325,21 @@ class EiosRepository(
             }
         }
         return try {
+            if (!isCurrentSession(session)) return obsoleteAction()
             val resp = api.eiosChatPeers(token, cleanQuery.ifEmpty { null })
+            if (!isCurrentSession(session)) return obsoleteAction()
             val body = resp.body()
             if (!resp.isSuccessful || body == null) {
-                EiosActionResult.Error("Не удалось загрузить собеседников (код ${resp.code()}).")
+                EiosActionResult.Error(apiError(resp, "Не удалось загрузить собеседников (код ${resp.code()})."))
             } else {
                 val parsed = parseEiosChatPeersJson(body)
-                if (cleanQuery.isEmpty()) {
-                    cachedPeersPage = parsed
-                    cachedPeersToken = token
-                    cachedPeersAtMs = nowMs
-                }
-                EiosActionResult.Success(parsed)
+                withCurrentSession(session) {
+                    if (cleanQuery.isEmpty()) {
+                        cachedPeersPage = parsed
+                        cachedPeersAtMs = nowMs
+                    }
+                    EiosActionResult.Success(parsed)
+                } ?: obsoleteAction()
             }
         } catch (error: CancellationException) {
             throw error
@@ -1227,26 +1352,39 @@ class EiosRepository(
 
     suspend fun openChatWithPeer(peerId: Long): EiosActionResult<EiosChatThread> {
         if (peerId <= 0L) return EiosActionResult.Error("Некорректный ID собеседника.")
-        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
-        val existing = cachedSnapshot?.takeIf { cachedToken == token }?.threads?.firstOrNull { it.peerId == peerId }
+        val session = captureSession() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        return openChatWithPeer(peerId, session)
+    }
+
+    private suspend fun openChatWithPeer(peerId: Long, session: SessionStamp): EiosActionResult<EiosChatThread> {
+        if (peerId <= 0L) return EiosActionResult.Error("Некорректный ID собеседника.")
+        val token = session.token
+        val existing = withCurrentSession(session) {
+            cachedSnapshot?.threads?.firstOrNull { it.peerId == peerId }
+        }
         if (existing != null) {
             return EiosActionResult.Success(existing)
         }
         return try {
+            if (!isCurrentSession(session)) return obsoleteAction()
             val resp = api.eiosChatOpen(token, EiosChatOpenRequest(peerId = peerId))
+            if (!isCurrentSession(session)) return obsoleteAction()
             val body = resp.body()
             if (!resp.isSuccessful || body == null) {
-                return EiosActionResult.Error("Не удалось открыть чат (код ${resp.code()}).")
+                return EiosActionResult.Error(apiError(resp, "Не удалось открыть чат (код ${resp.code()})."))
             }
             val dataObj = body.obj("data") ?: body
             val threadObj = dataObj.obj("thread") ?: dataObj
             val parsed = parseEiosChatThreadObject(threadObj)
                 ?: return EiosActionResult.Error("Сервер не вернул данные диалога.")
-            cachedSnapshot?.takeIf { cachedToken == token }?.let { snap ->
-                val mergedThreads = listOf(parsed) + snap.threads.filterNot { it.id == parsed.id }
-                storeSnapshot(token, snap.copy(threads = mergedThreads, chatAvailable = true))
-            }
-            EiosActionResult.Success(parsed)
+            withCurrentSession(session) {
+                cachedSnapshot?.let { snap ->
+                    val mergedThreads = listOf(parsed) + snap.threads.filterNot { it.id == parsed.id }
+                    cachedSnapshot = snap.copy(threads = mergedThreads, chatAvailable = true)
+                    _snapshotFlow.value = cachedSnapshot
+                }
+                EiosActionResult.Success(parsed)
+            } ?: obsoleteAction()
         } catch (error: CancellationException) {
             throw error
         } catch (_: IOException) {
@@ -1259,6 +1397,7 @@ class EiosRepository(
     suspend fun openChatByTeacherName(name: String): EiosActionResult<EiosChatThread> {
         val clean = name.trim()
         if (clean.length < 2) return EiosActionResult.Error("Имя преподавателя не указано.")
+        val session = captureSession() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
         return when (val peersRes = loadChatPeers(clean)) {
             is EiosActionResult.Error -> peersRes
             is EiosActionResult.Success -> {
@@ -1270,79 +1409,79 @@ class EiosRepository(
                     peersRes.value.peers.size == 1 -> peersRes.value.peers.first()
                     else -> return EiosActionResult.Error("Выберите преподавателя в списке «Кому можно написать».")
                 }
-                openChatWithPeer(candidate.id)
+                openChatWithPeer(candidate.id, session)
             }
         }
     }
 
     suspend fun loadSnapshot(force: Boolean = false): EiosLoadResult {
-        val token = currentAccessToken()
-            ?: return EiosLoadResult.NotAuthenticated
+        val session = captureSession() ?: return EiosLoadResult.NotAuthenticated
+        val token = session.token
         return try {
             coroutineScope {
-                val dataDeferred = async { api.eiosData(token, if (force) "1" else "0") }
+                val dataResp = api.eiosData(token, if (force) "1" else "0")
+                if (!isCurrentSession(session)) return@coroutineScope obsoleteJournal()
+                if (!dataResp.isSuccessful) {
+                    return@coroutineScope dataResp.apiProblem().toJournalFailure()
+                }
+                val dataBody = dataResp.body()
+                    ?: return@coroutineScope EiosLoadResult.Error("Сервер вернул пустой ответ журнала.")
+                val phoneOffline = dataBody.bool("phone_offline") ?: false
+                val parsedData = parseEiosDataJson(dataBody)
+                if (!parsedData.linked) {
+                    return@coroutineScope withCurrentSession(session) {
+                        EiosLoadResult.Success(EiosSnapshot(linked = false))
+                    } ?: obsoleteJournal()
+                }
+
+                if (!isCurrentSession(session)) return@coroutineScope obsoleteJournal()
+                // A failed or unlinked primary request must not fan out into four more requests.
                 val deadlinesDeferred = async { runCatching { api.eiosDeadlines(token) }.getOrNull() }
                 val coursesDeferred = async { runCatching { api.eiosCourses(token) }.getOrNull() }
                 val threadsDeferred = async { runCatching { api.eiosChatThreads(token) }.getOrNull() }
                 val roomsDeferred = async { runCatching { api.eiosRooms(token) }.getOrNull() }
-
-                val dataResp = dataDeferred.await()
-                if (dataResp.code() == 401 || dataResp.code() == 403) {
-                    return@coroutineScope EiosLoadResult.NotAuthenticated
-                }
-                if (!dataResp.isSuccessful) {
-                    return@coroutineScope EiosLoadResult.Error(
-                        "Не удалось загрузить журнал ЭИОС (код ${dataResp.code()}).",
-                    )
-                }
-                val dataBody = dataResp.body()
-                    ?: return@coroutineScope EiosLoadResult.Error("Сервер вернул пустой ответ журнала.")
-                val parsedData = parseEiosDataJson(dataBody)
-                if (!parsedData.linked) {
-                    return@coroutineScope EiosLoadResult.Success(EiosSnapshot(linked = false))
-                }
-
                 val deadlinesResp = deadlinesDeferred.await()
                 val coursesResp = coursesDeferred.await()
                 val threadsResp = threadsDeferred.await()
                 val roomsResp = roomsDeferred.await()
+                if (!isCurrentSession(session)) return@coroutineScope obsoleteJournal()
 
                 val tasksBody = deadlinesResp?.takeIf { it.isSuccessful }?.body()
                 val coursesBody = coursesResp?.takeIf { it.isSuccessful }?.body()
                 val threadsBody = threadsResp?.takeIf { it.isSuccessful }?.body()
                 val roomsBody = roomsResp?.takeIf { it.isSuccessful }?.body()
 
-                EiosLoadResult.Success(
-                    EiosSnapshot(
-                        linked = true,
-                        fullName = parsedData.fullName,
-                        group = parsedData.group,
-                        gpa = parsedData.gpa,
-                        gpaProgress = parsedData.gpaProgress,
-                        attendancePct = parsedData.attendancePct,
-                        missedHours = parsedData.missedHours,
-                        grades = parsedData.grades,
-                        recentGrades = parsedData.recentGrades,
-                        debts = parsedData.debts,
-                        groupRank = parsedData.groupRank,
-                        groupTotal = parsedData.groupTotal,
-                        curator = parsedData.curator,
-                        course = parsedData.course,
-                        specialty = parsedData.specialty,
-                        tasks = if (tasksBody != null) {
-                            parseEiosDeadlinesJson(tasksBody, apiBaseUrl = apiBaseUrl)
-                        } else {
-                            emptyList()
-                        },
-                        courses = if (coursesBody != null) parseEiosCoursesJson(coursesBody) else emptyList(),
-                        threads = if (threadsBody != null) parseEiosChatThreadsJson(threadsBody) else emptyList(),
-                        rooms = if (roomsBody != null) parseEiosRoomsJson(roomsBody) else emptyList(),
-                        tasksAvailable = tasksBody != null,
-                        coursesAvailable = coursesBody != null,
-                        chatAvailable = threadsBody != null,
-                        roomsAvailable = roomsBody != null,
-                    ),
+                val snapshot = EiosSnapshot(
+                    linked = true,
+                    fullName = parsedData.fullName,
+                    group = parsedData.group,
+                    gpa = parsedData.gpa,
+                    gpaProgress = parsedData.gpaProgress,
+                    attendancePct = parsedData.attendancePct,
+                    missedHours = parsedData.missedHours,
+                    grades = parsedData.grades,
+                    recentGrades = parsedData.recentGrades,
+                    debts = parsedData.debts,
+                    groupRank = parsedData.groupRank,
+                    groupTotal = parsedData.groupTotal,
+                    curator = parsedData.curator,
+                    course = parsedData.course,
+                    specialty = parsedData.specialty,
+                    phoneOffline = phoneOffline,
+                    tasks = if (tasksBody != null) {
+                        parseEiosDeadlinesJson(tasksBody, apiBaseUrl = apiBaseUrl)
+                    } else {
+                        emptyList()
+                    },
+                    courses = if (coursesBody != null) parseEiosCoursesJson(coursesBody) else emptyList(),
+                    threads = if (threadsBody != null) parseEiosChatThreadsJson(threadsBody) else emptyList(),
+                    rooms = if (roomsBody != null) parseEiosRoomsJson(roomsBody) else emptyList(),
+                    tasksAvailable = tasksBody != null,
+                    coursesAvailable = coursesBody != null,
+                    chatAvailable = threadsBody != null,
+                    roomsAvailable = roomsBody != null,
                 )
+                withCurrentSession(session) { EiosLoadResult.Success(snapshot) } ?: obsoleteJournal()
             }
         } catch (error: CancellationException) {
             throw error
@@ -1359,7 +1498,7 @@ class EiosRepository(
             val resp = api.eiosChatMessages(token, threadId, after)
             val body = resp.body()
             if (!resp.isSuccessful || body == null) {
-                EiosActionResult.Error("Не удалось загрузить сообщения (код ${resp.code()}).")
+                EiosActionResult.Error(apiError(resp, "Не удалось загрузить сообщения (код ${resp.code()})."))
             } else {
                 EiosActionResult.Success(parseEiosChatMessagesJson(body, apiBaseUrl = apiBaseUrl))
             }
@@ -1372,6 +1511,33 @@ class EiosRepository(
         }
     }
 
+    suspend fun loadChatPage(threadId: Long, before: Long? = null): EiosActionResult<EiosChatPage> {
+        if (threadId <= 0 || (before != null && before <= 0)) {
+            return EiosActionResult.Error("Некорректный идентификатор чата или сообщения.")
+        }
+        val session = captureSession() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        return try {
+            val resp = api.eiosChatMessages(session.token, threadId, before = before)
+            if (!isCurrentSession(session)) return obsoleteAction()
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                EiosActionResult.Error(apiError(resp, "Не удалось загрузить сообщения (код ${resp.code()})."))
+            } else {
+                val page = parseEiosChatPageJson(body, apiBaseUrl)
+                withCurrentSession(session) {
+                    if (page == null) EiosActionResult.Error("Не удалось обработать сообщения.")
+                    else EiosActionResult.Success(page)
+                } ?: obsoleteAction()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            if (isCurrentSession(session)) EiosActionResult.Error("Нет соединения с сервером.") else obsoleteAction()
+        } catch (_: Throwable) {
+            if (isCurrentSession(session)) EiosActionResult.Error("Не удалось загрузить сообщения.") else obsoleteAction()
+        }
+    }
+
     suspend fun sendChatMessage(threadId: Long, bodyText: String): EiosActionResult<Unit> {
         val clean = bodyText.trim()
         if (clean.isEmpty()) return EiosActionResult.Error("Сообщение не может быть пустым.")
@@ -1381,7 +1547,7 @@ class EiosRepository(
             if (resp.isSuccessful) {
                 EiosActionResult.Success(Unit)
             } else {
-                EiosActionResult.Error("Не удалось отправить сообщение (код ${resp.code()}).")
+                EiosActionResult.Error(apiError(resp, "Не удалось отправить сообщение (код ${resp.code()})."))
             }
         } catch (error: CancellationException) {
             throw error
@@ -1417,7 +1583,7 @@ class EiosRepository(
             val resp = api.eiosUploadFile(token, roomBody, filePart)
             val body = resp.body()
             if (!resp.isSuccessful || body == null) {
-                return EiosActionResult.Error("Не удалось загрузить файл (код ${resp.code()}).")
+                return EiosActionResult.Error(apiError(resp, "Не удалось загрузить файл (код ${resp.code()})."))
             }
             val fileObj = (body["file"] as? JsonObject) ?: body
             val id = fileObj["id"]?.jsonPrimitive?.longOrNull
@@ -1455,7 +1621,7 @@ class EiosRepository(
             if (resp.isSuccessful) {
                 EiosActionResult.Success(Unit)
             } else {
-                EiosActionResult.Error("Не удалось отправить ответ (код ${resp.code()}).")
+                EiosActionResult.Error(apiError(resp, "Не удалось отправить ответ (код ${resp.code()})."))
             }
         } catch (error: CancellationException) {
             throw error
@@ -1472,7 +1638,7 @@ class EiosRepository(
             val resp = api.eiosCourseDetails(token, courseId, if (force) "1" else "0")
             val body = resp.body()
             if (!resp.isSuccessful || body == null) {
-                EiosActionResult.Error("Не удалось загрузить материалы курса (код ${resp.code()}).")
+                EiosActionResult.Error(apiError(resp, "Не удалось загрузить материалы курса (код ${resp.code()})."))
             } else {
                 EiosActionResult.Success(parseEiosCourseDetailsJson(body, courseId, apiBaseUrl = apiBaseUrl))
             }
@@ -1486,19 +1652,24 @@ class EiosRepository(
     }
 
     suspend fun loadRoomPosts(roomId: Long, force: Boolean = false): EiosActionResult<List<EiosRoomPost>> {
+        val session = captureSession() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        val token = session.token
         if (!force) {
-            roomPostsCache[roomId]?.let { return EiosActionResult.Success(it) }
+            withCurrentSession(session) { roomPostsCache[roomId] }?.let { return EiosActionResult.Success(it) }
         }
-        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
         return try {
+            if (!isCurrentSession(session)) return obsoleteAction()
             val resp = api.eiosRoomPosts(token, roomId)
+            if (!isCurrentSession(session)) return obsoleteAction()
             val body = resp.body()
             if (!resp.isSuccessful || body == null) {
-                EiosActionResult.Error("Не удалось загрузить публикации комнаты (код ${resp.code()}).")
+                EiosActionResult.Error(apiError(resp, "Не удалось загрузить публикации комнаты (код ${resp.code()})."))
             } else {
                 val parsed = parseEiosRoomPostsJson(body, roomId, apiBaseUrl = apiBaseUrl)
-                roomPostsCache[roomId] = parsed
-                EiosActionResult.Success(parsed)
+                withCurrentSession(session) {
+                    roomPostsCache[roomId] = parsed
+                    EiosActionResult.Success(parsed)
+                } ?: obsoleteAction()
             }
         } catch (error: CancellationException) {
             throw error
@@ -1519,7 +1690,7 @@ class EiosRepository(
             if (resp.isSuccessful) {
                 EiosActionResult.Success(Unit)
             } else {
-                EiosActionResult.Error("Не удалось обновить прогресс (код ${resp.code()}).")
+                EiosActionResult.Error(apiError(resp, "Не удалось обновить прогресс (код ${resp.code()})."))
             }
         } catch (error: CancellationException) {
             throw error
@@ -1530,3 +1701,16 @@ class EiosRepository(
         }
     }
 }
+
+private fun ApiProblem.safeMessage(fallback: String) = checkMessage ?: when {
+    code == "phone_offline" -> PHONE_OFFLINE_HINT
+    code == "phone_restricted" -> PHONE_RESTRICTED_HINT
+    status == 403 -> "Сервис запретил доступ. Уточните причину у администратора."
+    else -> fallback
+}
+
+private fun ApiProblem.toJournalFailure(): EiosLoadResult =
+    if (status == 401 && checkMessage == null) EiosLoadResult.NotAuthenticated
+    else EiosLoadResult.Error(safeMessage("Не удалось загрузить журнал ЭИОС (код $status)."))
+
+private fun apiError(resp: Response<*>, fallback: String) = resp.apiProblem().safeMessage(fallback)

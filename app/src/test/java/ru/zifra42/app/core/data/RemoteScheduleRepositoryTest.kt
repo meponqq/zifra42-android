@@ -1,5 +1,9 @@
 package ru.zifra42.app.core.data
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -35,10 +39,10 @@ import java.io.IOException
 import java.time.LocalDate
 
 private class FakeApi(
-    private val dayResponse: () -> Response<ScheduleDayDto> = {
+    private val dayResponse: suspend () -> Response<ScheduleDayDto> = {
         Response.success(ScheduleDayDto(date = "2026-12-23", data_available = true))
     },
-    private val weekResponse: () -> Response<WeekDto> = {
+    private val weekResponse: suspend () -> Response<WeekDto> = {
         Response.success(WeekDto(monday = "2026-12-21", days = emptyList()))
     },
 ) : ZifraApi {
@@ -64,7 +68,7 @@ private class FakeApi(
         subgroup: Int,
         force: String,
     ): Response<WeekDto> = weekResponse()
-    override suspend fun loginWithEios(request: EiosLoginRequest): Response<AppAuthResponse> =
+    override suspend fun loginWithEios(sessionToken: String?, request: EiosLoginRequest): Response<AppAuthResponse> =
         Response.error(404, "".toResponseBody())
     override suspend fun exchangeTelegramAuth(request: TelegramExchangeRequest): Response<AppAuthResponse> =
         Response.error(404, "".toResponseBody())
@@ -84,7 +88,7 @@ private class FakeApi(
         Response.error(404, "".toResponseBody())
     override suspend fun eiosChatOpen(sessionToken: String, request: EiosChatOpenRequest): Response<JsonObject> =
         Response.error(404, "".toResponseBody())
-    override suspend fun eiosChatMessages(sessionToken: String, threadId: Long, after: Long?): Response<JsonObject> =
+    override suspend fun eiosChatMessages(sessionToken: String, threadId: Long, after: Long?, before: Long?): Response<JsonObject> =
         Response.error(404, "".toResponseBody())
     override suspend fun eiosChatSend(sessionToken: String, request: EiosChatSendRequest): Response<JsonObject> =
         Response.error(404, "".toResponseBody())
@@ -120,7 +124,7 @@ private class FakeApi(
     override suspend fun deleteNewsComment(sessionToken: String, postId: String, commentId: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
 }
 
-private class FakeScheduleCache : ScheduleCache {
+private open class FakeScheduleCache : ScheduleCache {
     val days = mutableMapOf<String, CachedScheduleDay>()
     val weeks = mutableMapOf<String, CachedScheduleWeek>()
 
@@ -144,6 +148,7 @@ private class FakeScheduleCache : ScheduleCache {
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RemoteScheduleRepositoryTest {
     private val date = LocalDate.of(2026, 12, 23)
 
@@ -208,7 +213,7 @@ class RemoteScheduleRepositoryTest {
     fun `http statuses map to distinct failures`() = runTest {
         val cases = listOf(
             401 to LoadFailureKind.NOT_AUTHENTICATED,
-            403 to LoadFailureKind.EIOS_REQUIRED,
+            403 to LoadFailureKind.ACCESS_DENIED,
             429 to LoadFailureKind.RATE_LIMITED,
             503 to LoadFailureKind.SERVER,
         )
@@ -218,6 +223,32 @@ class RemoteScheduleRepositoryTest {
             val result = repository.loadDay("ИС-251", date, 0, false)
             assertTrue("status $code", result is LoadResult.Failure && result.kind == kind)
         }
+    }
+
+    @Test
+    fun `forbidden schedule response uses its real reason on day and week`() = runTest {
+        for ((key, kind) in listOf(
+            "group_forbidden" to LoadFailureKind.GROUP_FORBIDDEN,
+            "eios_required" to LoadFailureKind.EIOS_REQUIRED,
+            "eios_captcha_required" to LoadFailureKind.EIOS_CHECK_REQUIRED,
+        )) {
+            val body = """{"status":"$key"}"""
+            val api = FakeApi(dayResponse = { Response.error(403, body.toResponseBody()) },
+                weekResponse = { Response.error(403, body.toResponseBody()) })
+            val repo = RemoteScheduleRepository(api) { "fixture" }
+            assertEquals(kind, (repo.loadDay("A", date, 0, false) as LoadResult.Failure).kind)
+            assertEquals(kind, (repo.loadWeek("A", date, 0, false) as LoadResult.Failure).kind)
+        }
+    }
+
+    @Test
+    fun `week rate limit respects retry after header`() = runTest {
+        val raw = okhttp3.Response.Builder().request(okhttp3.Request.Builder().url("https://example.invalid/").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(429).message("fixture").header("Retry-After", "90").build()
+        val api = FakeApi(weekResponse = { Response.error("{}".toResponseBody(), raw) })
+        val repo = RemoteScheduleRepository(api, nowMillis = { 1000L }) { "fixture" }
+        assertEquals(LoadFailureKind.RATE_LIMITED, (repo.loadWeek("A", date, 0, false) as LoadResult.Failure).kind)
+        assertEquals(91000L, repo.refreshAfterMillis)
     }
 
     @Test
@@ -316,5 +347,182 @@ class RemoteScheduleRepositoryTest {
         assertNotNull(failure.cachedWeek)
         assertEquals(week.days.size, failure.cachedWeek?.days?.size)
         assertFalse(failure.cachedWeek?.days?.any { !it.isOffline } ?: true)
+    }
+
+    @Test
+    fun `phone offline response maps to dedicated failure and keeps cache`() = runTest {
+        val cache = FakeScheduleCache()
+        val cached = DemoData.day("ИС-251", date, 0)
+        cache.putDay("ИС-251", date, 0, cached, savedAtMillis = 5_000L)
+        val api = FakeApi(dayResponse = {
+            Response.error(
+                503,
+                "{\"status\":\"error\",\"code\":\"phone_offline\",\"message\":\"phone\"}".toResponseBody(),
+            )
+        })
+        val repository = RemoteScheduleRepository(
+            api = api,
+            cache = cache,
+            tokenProvider = { "test-only-token" },
+            nowMillis = { 10_000L },
+        )
+
+        val result = repository.loadDay("ИС-251", date, 0, false)
+
+        assertTrue(result is LoadResult.Failure)
+        val failure = result as LoadResult.Failure
+        assertEquals(LoadFailureKind.PHONE_OFFLINE, failure.kind)
+        assertNotNull(failure.cached)
+        assertEquals(cached.lessons.size, failure.cached?.lessons?.size)
+    }
+
+    @Test
+    fun `phone offline flag on an empty day is a dedicated failure`() = runTest {
+        val api = FakeApi(dayResponse = {
+            Response.success(
+                ScheduleDayDto(
+                    date = "2026-12-23",
+                    data_available = false,
+                    phone_offline = true,
+                ),
+            )
+        })
+        val repository = RemoteScheduleRepository(api) { "test-only-token" }
+
+        val result = repository.loadDay("ИС-251", date, 0, false)
+
+        assertTrue(result is LoadResult.Failure && result.kind == LoadFailureKind.PHONE_OFFLINE)
+        assertTrue(LoadFailureKind.PHONE_OFFLINE.userMessage().contains("Телефон"))
+    }
+
+    @Test
+    fun `late day and week responses cannot refill cache after identity clear even if token is reused`() = runTest {
+        val dayReply = CompletableDeferred<Response<ScheduleDayDto>>()
+        val weekReply = CompletableDeferred<Response<WeekDto>>()
+        val cache = FakeScheduleCache()
+        val repository = RemoteScheduleRepository(
+            FakeApi(dayResponse = { dayReply.await() }, weekResponse = { weekReply.await() }),
+            cache = cache,
+        ) { "fixture-reused" }
+        val day = async { repository.loadDay("ИС-251", date, 0, false) }
+        val week = async { repository.loadWeek("ИС-251", date, 0, false) }
+        runCurrent()
+
+        repository.clearSessionCache()
+        val dto = ScheduleDayDto(group = "ИС-251", date = date.toString(), data_available = true)
+        dayReply.complete(Response.success(dto))
+        weekReply.complete(Response.success(WeekDto(group = "ИС-251", days = listOf(dto))))
+
+        assertEquals(LoadFailureKind.NOT_AUTHENTICATED, (day.await() as LoadResult.Failure).kind)
+        assertEquals(LoadFailureKind.NOT_AUTHENTICATED, (week.await() as LoadResult.Failure).kind)
+        assertTrue(cache.days.isEmpty())
+        assertTrue(cache.weeks.isEmpty())
+    }
+
+    @Test
+    fun `old failed request cannot read replacement accounts current cache`() = runTest {
+        val reply = CompletableDeferred<Response<ScheduleDayDto>>()
+        val cache = FakeScheduleCache()
+        var token = "fixture-account-A"
+        val repository = RemoteScheduleRepository(
+            FakeApi(dayResponse = { reply.await() }), cache = cache, nowMillis = { 10_000L },
+        ) { token }
+        val old = async { repository.loadDay("ИС-251", date, 0, false) }
+        runCurrent()
+        repository.clearSessionCache()
+        token = "fixture-account-B"
+        cache.putDay("ИС-251", date, 0, DemoData.day("ИС-251", date, 0), 9_000L)
+        reply.completeExceptionally(IOException("offline"))
+        val failure = old.await() as LoadResult.Failure
+        assertEquals(LoadFailureKind.NOT_AUTHENTICATED, failure.kind)
+        assertNull(failure.cached)
+        assertNotNull(cache.getDay("ИС-251", date, 0))
+    }
+
+    @Test
+    fun `identity clear waits for in-flight cache write and removes it`() = runTest {
+        val allowWrite = CompletableDeferred<Unit>()
+        val startedWrite = CompletableDeferred<Unit>()
+        val cache = object : FakeScheduleCache() {
+            override suspend fun putDay(group: String, date: LocalDate, subgroup: Int,
+                day: ru.zifra42.app.core.model.ScheduleDay, savedAtMillis: Long) {
+                startedWrite.complete(Unit)
+                allowWrite.await()
+                super.putDay(group, date, subgroup, day, savedAtMillis)
+            }
+        }
+        var token: String? = "fixture-account-A"
+        val repository = RemoteScheduleRepository(FakeApi(), cache = cache) { token }
+        val loading = async { repository.loadDay("ИС-251", date, 0, false) }
+        startedWrite.await()
+
+        token = null
+        val clear = async { repository.clearSessionCache() }
+        runCurrent()
+        assertFalse(clear.isCompleted)
+        allowWrite.complete(Unit)
+        assertEquals(LoadFailureKind.NOT_AUTHENTICATED, (loading.await() as LoadResult.Failure).kind)
+        clear.await()
+        assertTrue(cache.days.isEmpty())
+    }
+
+    @Test
+    fun `known group restriction refuses cached schedule without any day request`() = runTest {
+        val cache = FakeScheduleCache()
+        cache.putDay("ИС-251", date, 0, DemoData.day("ИС-251", date, 0), 9_000L)
+        val storedWeek = DemoData.week("ИС-251", date, 0)
+        cache.putWeek("ИС-251", storedWeek.monday, 0, storedWeek, 9_000L)
+        val api = FakeApi(dayResponse = { throw IOException("offline") })
+        val repository = RemoteScheduleRepository(api, cache = cache, nowMillis = { 10_000L },
+            mayReadGroup = { it == "ПИ-241" }) { "fixture" }
+        val day = repository.loadDay("ИС-251", date, 0, false) as LoadResult.Failure
+        val week = repository.loadWeek("ИС-251", date, 0, false) as LoadResult.Failure
+        assertEquals(LoadFailureKind.GROUP_FORBIDDEN, day.kind)
+        assertEquals(LoadFailureKind.GROUP_FORBIDDEN, week.kind)
+        assertNull(day.cached)
+        assertNull(week.cachedWeek)
+        assertEquals(0, api.scheduleCalls)
+        assertTrue(repository.availableGroups().isEmpty())
+    }
+
+    @Test
+    fun `explicit access denial purges stored day and week and invalidates concurrent replies`() = runTest {
+        val cache = FakeScheduleCache()
+        val storedWeek = DemoData.week("ИС-251", date, 0)
+        cache.putDay("ИС-251", date, 0, DemoData.day("ИС-251", date, 0), 9_000L)
+        cache.putWeek("ИС-251", storedWeek.monday, 0, storedWeek, 9_000L)
+        val delayed = CompletableDeferred<Response<WeekDto>>()
+        val repository = RemoteScheduleRepository(
+            FakeApi(dayResponse = { Response.error(403, """{"code":"group_forbidden"}""".toResponseBody()) },
+                weekResponse = { delayed.await() }), cache = cache,
+        ) { "fixture" }
+        val week = async { repository.loadWeek("ИС-251", date, 0, false) }
+        runCurrent()
+        assertEquals(LoadFailureKind.GROUP_FORBIDDEN,
+            (repository.loadDay("ИС-251", date, 0, false) as LoadResult.Failure).kind)
+        assertTrue(cache.days.isEmpty())
+        assertTrue(cache.weeks.isEmpty())
+        delayed.complete(Response.success(WeekDto(days = listOf(ScheduleDayDto(data_available = true)))))
+        assertEquals(LoadFailureKind.NOT_AUTHENTICATED, (week.await() as LoadResult.Failure).kind)
+        assertTrue(cache.weeks.isEmpty())
+    }
+
+    @Test
+    fun `identified security checks keep existing schedule cache without reporting fresh data`() = runTest {
+        val cache = FakeScheduleCache()
+        cache.putDay("ИС-251", date, 0, DemoData.day("ИС-251", date, 0), 9_000L)
+        val raw = okhttp3.Response.Builder().request(okhttp3.Request.Builder().url("https://example.invalid/").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(403).message("fixture")
+            .header("cf-mitigated", "challenge").build()
+        val repository = RemoteScheduleRepository(
+            FakeApi(dayResponse = { Response.error("<html>challenge</html>".toResponseBody(), raw) },
+                weekResponse = { Response.error(403, """{"code":"eios_captcha_required"}""".toResponseBody()) }),
+            cache = cache,
+        ) { "fixture" }
+        assertEquals(LoadFailureKind.EDGE_CHECK_REQUIRED,
+            (repository.loadDay("ИС-251", date, 0, false) as LoadResult.Failure).kind)
+        assertEquals(LoadFailureKind.EIOS_CHECK_REQUIRED,
+            (repository.loadWeek("ИС-251", date, 0, false) as LoadResult.Failure).kind)
+        assertNotNull(cache.getDay("ИС-251", date, 0))
     }
 }

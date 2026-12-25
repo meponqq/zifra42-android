@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import ru.zifra42.app.BuildConfig
+import ru.zifra42.app.core.model.BackgroundScaleMode
 import ru.zifra42.app.core.model.CardDensity
+import ru.zifra42.app.core.model.CustomBackgroundConfig
 import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.model.ThemeMode
 import ru.zifra42.app.core.model.UpdateChannel
@@ -67,6 +69,30 @@ internal fun favoriteGroupsFromStored(raw: String?): List<String> =
         .distinct()
         .take(12)
 
+internal const val MAX_PUSH_WATERMARKS = 8
+
+internal fun parsePushWatermarks(raw: String?): Map<String, Long> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val result = LinkedHashMap<String, Long>()
+    for (entry in raw.split(';')) {
+        val parts = entry.split('=', limit = 2)
+        if (parts.size != 2) continue
+        val key = parts[0].trim()
+        val id = parts[1].trim().toLongOrNull() ?: continue
+        if (key.isEmpty() || id <= 0L) continue
+        result[key] = id
+    }
+    if (result.size <= MAX_PUSH_WATERMARKS) return result
+    return result.entries.toList().takeLast(MAX_PUSH_WATERMARKS).associate { it.key to it.value }
+}
+
+internal fun serializePushWatermarks(map: Map<String, Long>): String =
+    map.entries
+        .filter { it.key.isNotBlank() && it.value > 0L }
+        .toList()
+        .takeLast(MAX_PUSH_WATERMARKS)
+        .joinToString(";") { "${it.key}=${it.value}" }
+
 /**
  * Локальные настройки на DataStore Preferences.
  *
@@ -101,6 +127,7 @@ class SettingsStore(
     private val liveLessonNotificationKey = booleanPreferencesKey("live_lesson_notification")
     private val reminderLeadMinutesKey = intPreferencesKey("reminder_lead_minutes")
     private val lastPushEventIdKey = longPreferencesKey("last_push_event_id")
+    private val pushWatermarksKey = stringPreferencesKey("last_push_event_ids_by_account")
     private val updateChannelKey = stringPreferencesKey("update_channel")
     private val telemetryEnabledKey = booleanPreferencesKey("telemetry_enabled")
     private val privacyScreenEnabledKey = booleanPreferencesKey("privacy_screen_enabled")
@@ -108,9 +135,24 @@ class SettingsStore(
     private val favoriteGroupsKey = stringPreferencesKey("favorite_groups")
     private val groupKey = stringPreferencesKey("group")
     private val subgroupKey = intPreferencesKey("subgroup")
+    private val subgroupConfiguredGroupKey = stringPreferencesKey("subgroup_configured_group")
     private val demoModeKey = booleanPreferencesKey("demo_mode")
     private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
     private val tourCompletedKey = booleanPreferencesKey("tour_completed")
+    private val bgPathKey = stringPreferencesKey("custom_bg_path")
+    private val bgIsGifKey = booleanPreferencesKey("custom_bg_is_gif")
+    private val bgScaleModeKey = stringPreferencesKey("custom_bg_scale_mode")
+    private val bgZoomKey = floatPreferencesKey("custom_bg_zoom")
+    private val bgOffsetXKey = floatPreferencesKey("custom_bg_offset_x")
+    private val bgOffsetYKey = floatPreferencesKey("custom_bg_offset_y")
+    private val bgBlurDpKey = floatPreferencesKey("custom_bg_blur_dp")
+    private val bgDimAlphaKey = floatPreferencesKey("custom_bg_dim_alpha")
+    private val bgAnimateGifKey = booleanPreferencesKey("custom_bg_animate_gif")
+    private val bgGlassCardsKey = booleanPreferencesKey("custom_bg_glass_cards")
+    private val bgLuminanceKey = floatPreferencesKey("custom_bg_luminance")
+    private val bgAccentsKey = stringPreferencesKey("custom_bg_accents")
+    private val customAccentHexKey = stringPreferencesKey("custom_accent_hex")
+    private val dynamicColorKey = booleanPreferencesKey("dynamic_color_enabled")
 
     val settings: Flow<UserSettings> = dataStore.data
         .catch { error ->
@@ -139,6 +181,7 @@ class SettingsStore(
                 liveLessonNotification = preferences[liveLessonNotificationKey] ?: false,
                 reminderLeadMinutes = reminderLeadFromStored(preferences[reminderLeadMinutesKey]),
                 lastPushEventId = (preferences[lastPushEventIdKey] ?: 0L).coerceAtLeast(0L),
+                pushWatermarks = parsePushWatermarks(preferences[pushWatermarksKey]),
                 updateChannel = updateChannelFromStored(preferences[updateChannelKey]),
                 telemetryEnabled = preferences[telemetryEnabledKey] ?: true,
                 privacyScreenEnabled = preferences[privacyScreenEnabledKey] ?: false,
@@ -146,10 +189,34 @@ class SettingsStore(
                 favoriteGroups = favoriteGroupsFromStored(preferences[favoriteGroupsKey]),
                 group = preferences[groupKey].orEmpty(),
                 subgroup = (preferences[subgroupKey] ?: 0).coerceIn(0, 2),
+                subgroupConfiguredGroup = preferences[subgroupConfiguredGroupKey].orEmpty(),
                 demoMode = preferences[demoModeKey] ?: defaultDemoMode,
                 // Alpha-установки без нового ключа один раз увидят знакомство.
                 onboardingCompleted = preferences[onboardingCompletedKey] ?: false,
                 tourCompleted = preferences[tourCompletedKey] ?: false,
+                customBackground = CustomBackgroundConfig(
+                    path = preferences[bgPathKey].orEmpty(),
+                    isGif = preferences[bgIsGifKey] ?: false,
+                    scaleMode = BackgroundScaleMode.entries.firstOrNull { it.name == preferences[bgScaleModeKey] }
+                        ?: BackgroundScaleMode.CROP,
+                    zoom = (preferences[bgZoomKey] ?: 1f).coerceIn(1f, 2.2f),
+                    offsetX = (preferences[bgOffsetXKey] ?: 0f).coerceIn(-1f, 1f),
+                    offsetY = (preferences[bgOffsetYKey] ?: 0f).coerceIn(-1f, 1f),
+                    blurDp = (preferences[bgBlurDpKey] ?: 8f).coerceIn(0f, 28f),
+                    dimAlpha = (preferences[bgDimAlphaKey] ?: 0.70f).coerceIn(0f, 0.9f),
+                    animateGif = preferences[bgAnimateGifKey] ?: true,
+                    glassCards = preferences[bgGlassCardsKey] ?: true,
+                    imageLuminance = preferences[bgLuminanceKey] ?: -1f,
+                    extractedAccents = preferences[bgAccentsKey]
+                        ?.split(',')
+                        ?.map(String::trim)
+                        ?.filter { it.matches(Regex("^#[0-9A-Fa-f]{6}$")) }
+                        ?.take(4)
+                        .orEmpty(),
+                ),
+                customAccentHex = preferences[customAccentHexKey]
+                    ?.takeIf { it.matches(Regex("^#[0-9A-Fa-f]{6}$")) },
+                dynamicColorEnabled = preferences[dynamicColorKey] ?: false,
             )
         }
         .distinctUntilChanged()
@@ -197,11 +264,21 @@ class SettingsStore(
 
     suspend fun setNotifyChat(value: Boolean) = dataStore.edit { it[notifyChatKey] = value }
 
-    suspend fun setLastPushEventId(value: Long) {
+    suspend fun setLastPushEventId(value: Long, accountKey: String? = null) {
         if (value <= 0L) return
         dataStore.edit { prefs ->
-            val current = prefs[lastPushEventIdKey] ?: 0L
-            if (value > current) prefs[lastPushEventIdKey] = value
+            if (accountKey.isNullOrBlank()) {
+                val current = prefs[lastPushEventIdKey] ?: 0L
+                if (value > current) prefs[lastPushEventIdKey] = value
+            } else {
+                val map = LinkedHashMap(parsePushWatermarks(prefs[pushWatermarksKey]))
+                val current = map[accountKey] ?: 0L
+                if (value > current) {
+                    map.remove(accountKey)
+                    map[accountKey] = value
+                    prefs[pushWatermarksKey] = serializePushWatermarks(map)
+                }
+            }
         }
     }
 
@@ -254,8 +331,62 @@ class SettingsStore(
 
     /** Выбор новой группы сбрасывает подгруппу на «вся группа» атомарно. */
     suspend fun selectGroup(group: String) = dataStore.edit {
-        it[groupKey] = group.trim()
+        val next = group.trim()
+        if (!it[groupKey].orEmpty().equals(next, ignoreCase = true)) {
+            it[subgroupKey] = 0
+            it.remove(subgroupConfiguredGroupKey)
+        }
+        it[groupKey] = next
+    }
+
+    suspend fun markSubgroupConfigured(group: String) = dataStore.edit {
+        val clean = group.trim()
+        if (clean.isNotEmpty()) {
+            it[subgroupConfiguredGroupKey] = clean
+        }
+    }
+
+    suspend fun clearSubgroupConfiguration() = dataStore.edit {
+        it.remove(subgroupConfiguredGroupKey)
         it[subgroupKey] = 0
+    }
+
+    suspend fun setCustomAccentHex(hex: String?) = dataStore.edit { p ->
+        val clean = hex?.trim()?.uppercase()?.takeIf { it.matches(Regex("^#[0-9A-F]{6}$")) }
+        if (clean == null) p.remove(customAccentHexKey) else p[customAccentHexKey] = clean
+    }
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) =
+        dataStore.edit { it[dynamicColorKey] = enabled }
+
+    suspend fun setCustomBackground(config: CustomBackgroundConfig) = dataStore.edit { p ->
+        p[bgPathKey] = config.path
+        p[bgIsGifKey] = config.isGif
+        p[bgScaleModeKey] = config.scaleMode.name
+        p[bgZoomKey] = config.zoom.coerceIn(1f, 2.2f)
+        p[bgOffsetXKey] = config.offsetX.coerceIn(-1f, 1f)
+        p[bgOffsetYKey] = config.offsetY.coerceIn(-1f, 1f)
+        p[bgBlurDpKey] = config.blurDp.coerceIn(0f, 28f)
+        p[bgDimAlphaKey] = config.dimAlpha.coerceIn(0f, 0.9f)
+        p[bgAnimateGifKey] = config.animateGif
+        p[bgGlassCardsKey] = config.glassCards
+        p[bgLuminanceKey] = config.imageLuminance
+        p[bgAccentsKey] = config.extractedAccents.take(4).joinToString(",")
+    }
+
+    suspend fun clearCustomBackground() = dataStore.edit { p ->
+        p.remove(bgPathKey)
+        p.remove(bgIsGifKey)
+        p.remove(bgScaleModeKey)
+        p.remove(bgZoomKey)
+        p.remove(bgOffsetXKey)
+        p.remove(bgOffsetYKey)
+        p.remove(bgBlurDpKey)
+        p.remove(bgDimAlphaKey)
+        p.remove(bgAnimateGifKey)
+        p.remove(bgGlassCardsKey)
+        p.remove(bgLuminanceKey)
+        p.remove(bgAccentsKey)
     }
 
     suspend fun resetAppearance() = dataStore.edit { preferences ->
@@ -266,5 +397,19 @@ class SettingsStore(
         preferences.remove(animationsKey)
         preferences.remove(hapticsKey)
         preferences.remove(textScaleKey)
+        preferences.remove(customAccentHexKey)
+        preferences.remove(dynamicColorKey)
+        preferences.remove(bgPathKey)
+        preferences.remove(bgIsGifKey)
+        preferences.remove(bgScaleModeKey)
+        preferences.remove(bgZoomKey)
+        preferences.remove(bgOffsetXKey)
+        preferences.remove(bgOffsetYKey)
+        preferences.remove(bgBlurDpKey)
+        preferences.remove(bgDimAlphaKey)
+        preferences.remove(bgAnimateGifKey)
+        preferences.remove(bgGlassCardsKey)
+        preferences.remove(bgLuminanceKey)
+        preferences.remove(bgAccentsKey)
     }
 }

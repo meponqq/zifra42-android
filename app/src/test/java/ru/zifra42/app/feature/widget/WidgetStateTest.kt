@@ -12,8 +12,8 @@ import ru.zifra42.app.core.data.freshestDay
 import ru.zifra42.app.core.model.Lesson
 import ru.zifra42.app.core.model.ScheduleDay
 import ru.zifra42.app.core.model.ScheduleWeek
-import java.time.LocalDate
 import ru.zifra42.app.core.notifications.lessonProgress
+import java.time.LocalDate
 
 class WidgetStateTest {
     private val date = LocalDate.of(2026, 12, 21)
@@ -25,13 +25,22 @@ class WidgetStateTest {
     private val week = CachedScheduleWeek(ScheduleWeek(date, day.group, 0, listOf(seed)), 200)
 
     @Test fun beforeStart() {
-        assertEquals("08:20", widgetState(day, null, 499).time)
+        val state = widgetState(day, null, 499)
+        assertEquals("08:20", state.time)
+        assertEquals(WidgetPhase.UPCOMING, state.phase)
+        assertEquals(-1, state.progress)
+        assertEquals(500, nextWidgetAlarmMinute(state, 499))
     }
 
     @Test fun inclusiveStart() {
-        assertEquals(580, widgetState(day, null, 500).boundary)
+        val startState = widgetState(day, null, 500)
+        assertEquals(580, startState.boundary)
+        assertEquals(WidgetPhase.ACTIVE, startState.phase)
         assertEquals("09:40", widgetState(day, null, 579).time)
-        assertEquals(50, widgetState(day, null, 540).progress)
+        val midState = widgetState(day, null, 540)
+        assertEquals(50, midState.progress)
+        assertEquals(545, nextWidgetAlarmMinute(midState, 540))
+        assertEquals(580, nextWidgetAlarmMinute(widgetState(day, null, 578), 578))
         assertEquals(-1, widgetState(day, null, 499).progress)
         assertEquals(-1, widgetState(day, null, 680).progress)
     }
@@ -40,6 +49,8 @@ class WidgetStateTest {
         val state = widgetState(day, null, 580)
         assertEquals(second, state.selected)
         assertEquals(600, state.boundary)
+        assertEquals(WidgetPhase.BREAK, state.phase)
+        assertEquals(600, nextWidgetAlarmMinute(state, 580))
         assertTrue(state.footer.contains("4 этаж"))
     }
 
@@ -47,17 +58,42 @@ class WidgetStateTest {
         val state = widgetState(day.copy(lessons = listOf(first, second.copy(isCancelled = true))), null, 580)
         assertNull(state.selected)
         assertEquals("Пары закончились", state.title)
+        assertEquals(WidgetPhase.FINISHED, state.phase)
     }
 
     @Test fun cancelledIsNotFree() {
         val cancelled = day.copy(lessons = listOf(first.copy(isCancelled = true)))
-        assertEquals("Все пары отменены", widgetState(cancelled, null, 420).title)
-        assertEquals("Свободный день", widgetState(day.copy(lessons = emptyList()), null, 420).title)
+        val cancelledState = widgetState(cancelled, null, 420)
+        assertEquals("Все пары отменены", cancelledState.title)
+        assertEquals(WidgetPhase.FINISHED, cancelledState.phase)
+
+        val emptyState = widgetState(day.copy(lessons = emptyList()), null, 420)
+        assertEquals("Свободный день", emptyState.title)
+        assertEquals(WidgetPhase.EMPTY, emptyState.phase)
     }
 
-    @Test fun missingIsNotFree() {
-        assertEquals("Нет расписания", widgetState(null, null, 0).title)
-        assertEquals("Ждём подтверждения", widgetState(day.copy(dataAvailable = false, pendingConfirmation = true), null, 0).title)
+    @Test fun missingAndOfflineStates() {
+        val missing = widgetState(null, null, 0)
+        assertEquals("Нет расписания", missing.title)
+        assertEquals(WidgetPhase.OFFLINE, missing.phase)
+
+        val pending = widgetState(day.copy(dataAvailable = false, pendingConfirmation = true), null, 0)
+        assertEquals("Ждём подтверждения", pending.title)
+        assertEquals(WidgetPhase.PENDING, pending.phase)
+
+        val offlineCached = widgetState(day.copy(isOffline = true), null, 540)
+        assertEquals(WidgetPhase.ACTIVE, offlineCached.phase)
+        assertTrue(offlineCached.isOffline)
+    }
+
+    @Test fun privacyAndAuthStates() {
+        val privacy = WidgetState("Расписание скрыто", "Откройте приложение", phase = WidgetPhase.PRIVACY)
+        assertEquals(WidgetPhase.PRIVACY, privacy.phase)
+        assertNull(privacy.selected)
+        assertEquals(-1, privacy.progress)
+
+        val auth = widgetState(day.copy(eiosRequired = true), null, 540)
+        assertEquals(WidgetPhase.AUTH_REQUIRED, auth.phase)
     }
 
     @Test fun tomorrowOnlyWhenConfirmed() {

@@ -48,6 +48,23 @@ data class AuthSession(
     val groupLocked: Boolean = false,
 )
 
+/**
+ * Stable non-PII SHA-256 key identifying the signed-in account for local
+ * notification watermarks. Returns `null` for guest/demo sessions.
+ */
+fun AuthSession.accountWatermarkKey(): String? {
+    if (!isAuthenticated || method == null || method == AuthMethod.DEMO) return null
+    val raw = listOf(
+        method.name,
+        eiosLogin.orEmpty().trim().lowercase(),
+        telegramUsername.orEmpty().trim().lowercase(),
+        deviceId.orEmpty().trim(),
+    ).joinToString("|")
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(raw.toByteArray(Charsets.UTF_8))
+    return digest.take(8).joinToString("") { "%02x".format(it) }
+}
+
 /** Сохранённые данные для восстановления сессии между запусками. */
 data class PersistedSessionData(
     val method: AuthMethod,
@@ -253,7 +270,6 @@ class SecureSessionStore(
     }
 
     suspend fun save(session: AuthSession, refreshToken: String?) {
-        memoryAccessToken = session.accessToken
         val method = session.method ?: return
         persistence.write(
             PersistedSessionData(
@@ -270,6 +286,8 @@ class SecureSessionStore(
                 groupLocked = session.groupLocked,
             ),
         )
+        // Never expose a replacement or rotated token that failed to persist.
+        memoryAccessToken = session.accessToken
     }
 
     suspend fun storedRefreshToken(): Pair<String?, String?> {

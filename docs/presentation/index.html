@@ -3,454 +3,215 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Цифра 42 · v0.11.0</title>
+  <title>Цифра 42 · Graphite</title>
   <style>
+    @font-face {
+      font-family: "ZifraOnest";
+      src: url("../../app/src/main/res/font/onest_regular.ttf") format("truetype");
+      font-weight: 400; font-style: normal; font-display: swap;
+    }
+    @font-face {
+      font-family: "ZifraOnest";
+      src: url("../../app/src/main/res/font/onest_semibold.ttf") format("truetype");
+      font-weight: 600; font-style: normal; font-display: swap;
+    }
+    @font-face {
+      font-family: "ZifraOnest";
+      src: url("../../app/src/main/res/font/onest_bold.ttf") format("truetype");
+      font-weight: 700; font-style: normal; font-display: swap;
+    }
     @font-face {
       font-family: "ZifraInter";
       src: url("../../app/src/main/res/font/inter_regular.ttf") format("truetype");
-      font-weight: 400;
-      font-style: normal;
-      font-display: swap;
+      font-weight: 400; font-style: normal; font-display: swap;
     }
     @font-face {
       font-family: "ZifraInter";
       src: url("../../app/src/main/res/font/inter_medium.ttf") format("truetype");
-      font-weight: 500;
-      font-style: normal;
-      font-display: swap;
+      font-weight: 500; font-style: normal; font-display: swap;
     }
     @font-face {
       font-family: "ZifraInter";
       src: url("../../app/src/main/res/font/inter_semibold.ttf") format("truetype");
-      font-weight: 600;
-      font-style: normal;
-      font-display: swap;
-    }
-    @font-face {
-      font-family: "ZifraInter";
-      src: url("../../app/src/main/res/font/inter_bold.ttf") format("truetype");
-      font-weight: 700;
-      font-style: normal;
-      font-display: swap;
+      font-weight: 600; font-style: normal; font-display: swap;
     }
 
     :root {
-      --bg: #09090b;
-      --surface: #111113;
-      --line: rgba(255, 255, 255, 0.08);
-      --line-strong: rgba(255, 255, 255, 0.14);
-      --ink: #fafafa;
-      --muted: #71717a;
+      --bg: #0a0a0d;
+      --surface: #111114;
+      --surface-elevated: #18181d;
+      --line: #23232a;
+      --line-strong: rgba(245, 245, 247, 0.14);
+      --ink: #f5f5f7;
       --soft: #a1a1aa;
+      --muted: #71717a;
       --ease: cubic-bezier(0.23, 1, 0.32, 1);
     }
 
     * { box-sizing: border-box; }
     html, body {
-      margin: 0;
-      padding: 0;
-      height: 100%;
-      background: var(--bg);
-      color: var(--ink);
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--ink);
       font-family: "ZifraInter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
     }
 
-    body::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      background: radial-gradient(ellipse 65% 55% at 50% 0%, rgba(255, 255, 255, 0.045), transparent 68%);
-      z-index: 0;
-    }
-
     .topbar {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 60px;
+      position: fixed; top: 0; left: 0; right: 0; height: 58px;
       padding: 0 36px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
+      display: flex; align-items: center; justify-content: space-between;
       border-bottom: 1px solid var(--line);
-      background: rgba(9, 9, 11, 0.86);
-      backdrop-filter: blur(10px);
+      background: #0a0a0d;
       z-index: 20;
     }
-
     .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--soft);
-      letter-spacing: 0.02em;
+      display: flex; align-items: center; gap: 10px;
+      font-size: 13px; font-weight: 500; color: var(--soft);
+      font-variant-numeric: tabular-nums;
     }
     .mark {
-      width: 24px;
-      height: 24px;
-      border-radius: 7px;
+      width: 24px; height: 24px; border-radius: 6px;
       border: 1px solid var(--line-strong);
-      display: grid;
-      place-items: center;
-      font-size: 10px;
-      font-weight: 600;
-      color: var(--ink);
+      background: #060608; object-fit: cover; display: block;
     }
-    .top-right {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      font-size: 12px;
-      color: var(--muted);
-    }
+    .top-right { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); }
     .btn {
-      cursor: pointer;
-      background: transparent;
-      border: 1px solid var(--line);
-      color: var(--soft);
-      border-radius: 8px;
-      padding: 5px 11px;
-      font: inherit;
-      font-size: 12px;
-      font-weight: 500;
-      transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+      cursor: pointer; background: transparent;
+      border: 1px solid var(--line); color: var(--soft);
+      border-radius: 8px; padding: 5px 11px;
+      font: inherit; font-size: 12px; font-weight: 500;
+      transition: color 0.16s var(--ease), border-color 0.16s var(--ease);
     }
-    .btn:hover {
-      color: var(--ink);
-      border-color: var(--line-strong);
-    }
+    .btn:hover { color: var(--ink); border-color: var(--line-strong); }
 
-    .deck {
-      position: relative;
-      height: 100%;
-      width: 100%;
-      z-index: 1;
-    }
-
+    .deck { position: relative; height: 100%; width: 100%; }
     .slide {
-      position: absolute;
-      inset: 60px 0 64px 0;
+      position: absolute; inset: 58px 0 62px 0;
       padding: 36px 72px;
-      display: grid;
-      align-content: center;
-      justify-items: center;
-      opacity: 0;
-      transform: translateY(14px);
+      display: grid; align-content: center; justify-items: center;
+      opacity: 0; transform: translateY(10px);
       pointer-events: none;
-      transition: opacity 0.36s var(--ease), transform 0.42s var(--ease);
+      transition: opacity 0.28s var(--ease), transform 0.34s var(--ease);
       overflow-y: auto;
     }
-    .slide.active {
-      opacity: 1;
-      transform: translateY(0);
-      pointer-events: auto;
-    }
+    .slide.active { opacity: 1; transform: translateY(0); pointer-events: auto; }
 
-    .wrap {
-      width: 100%;
-      max-width: 1160px;
-    }
-
+    .wrap { width: 100%; max-width: 1200px; }
     .eyebrow {
-      font-size: 12px;
-      font-weight: 500;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin-bottom: 14px;
+      font-size: 12px; font-weight: 500; letter-spacing: 0.15em;
+      text-transform: uppercase; color: var(--muted);
+      margin-bottom: 14px; font-variant-numeric: tabular-nums;
     }
-
-    h1 {
-      margin: 0;
-      font-size: clamp(36px, 4.2vw, 56px);
-      line-height: 1.04;
-      font-weight: 600;
-      letter-spacing: -0.04em;
-      color: var(--ink);
+    h1, h2 {
+      margin: 0; font-family: "ZifraOnest", sans-serif;
+      font-weight: 600; letter-spacing: -0.038em; color: var(--ink);
     }
-    h2 {
-      margin: 0 0 16px;
-      font-size: clamp(28px, 3.2vw, 44px);
-      line-height: 1.08;
-      font-weight: 600;
-      letter-spacing: -0.036em;
-      color: var(--ink);
-    }
+    h1 { font-size: clamp(36px, 4.2vw, 56px); line-height: 1.03; }
+    h2 { font-size: clamp(28px, 3.1vw, 44px); line-height: 1.06; margin-bottom: 16px; }
     p.lead {
-      margin: 0;
-      font-size: 18px;
-      line-height: 1.55;
-      font-weight: 400;
-      color: var(--soft);
-      max-width: 560px;
-      letter-spacing: -0.01em;
+      margin: 0; font-size: 17px; line-height: 1.56;
+      color: var(--soft); max-width: 520px;
     }
+    .note { margin-top: 20px; font-size: 13.5px; color: var(--muted); line-height: 1.55; }
 
     .banner {
-      border-radius: 16px;
-      overflow: hidden;
-      border: 1px solid var(--line);
-      background: var(--surface);
+      border-radius: 14px; overflow: hidden;
+      border: 1px solid var(--line); background: var(--surface);
     }
-    .banner img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
+    .banner img { display: block; width: 100%; height: auto; }
 
     .stats {
-      margin-top: 28px;
-      display: grid;
+      margin-top: 26px; display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      border-top: 1px solid var(--line);
-      border-bottom: 1px solid var(--line);
+      border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
     }
-    .stat {
-      padding: 20px 18px;
-      border-right: 1px solid var(--line);
-    }
+    .stat { padding: 18px 16px; border-right: 1px solid var(--line); }
     .stat:last-child { border-right: 0; }
     .stat strong {
-      display: block;
-      font-size: 20px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
-      color: var(--ink);
+      display: block; font-family: "ZifraOnest", sans-serif;
+      font-size: 20px; font-weight: 600; color: var(--ink);
+      font-variant-numeric: tabular-nums;
     }
-    .stat span {
-      display: block;
-      font-size: 12.5px;
-      color: var(--muted);
-      margin-top: 4px;
-    }
+    .stat span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 
-    .center-stack {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-      gap: 24px;
+    .center-stack { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 22px; }
+    .media-frame {
+      width: 100%; max-width: 960px;
+      border-radius: 14px; overflow: hidden;
+      border: 1px solid var(--line); background: #000;
     }
-    .video-frame {
-      width: 100%;
-      max-width: 920px;
-      border-radius: 16px;
-      overflow: hidden;
-      border: 1px solid var(--line);
-      background: #000;
-      box-shadow: 0 32px 80px rgba(0, 0, 0, 0.55);
-    }
-    .video-frame img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
+    .media-frame img { display: block; width: 100%; height: auto; }
+
     .plain-link {
-      font-size: 14px;
-      font-weight: 500;
-      color: var(--soft);
-      text-decoration: none;
-      border-bottom: 1px solid var(--line-strong);
-      padding-bottom: 2px;
-      transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+      font-size: 13.5px; font-weight: 500; color: var(--soft);
+      text-decoration: none; border-bottom: 1px solid var(--line-strong); padding-bottom: 2px;
+      transition: color 0.16s var(--ease), border-color 0.16s var(--ease);
     }
-    .plain-link:hover {
-      color: var(--ink);
-      border-color: var(--ink);
-    }
+    .plain-link:hover { color: var(--ink); border-color: var(--ink); }
 
-    .split {
-      display: grid;
-      grid-template-columns: 0.9fr 1.1fr;
-      gap: 56px;
-      align-items: center;
-    }
-
-    .phones {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      gap: 20px;
-    }
+    .split { display: grid; grid-template-columns: 0.85fr 1.15fr; gap: 52px; align-items: center; }
+    .phones { display: flex; justify-content: center; align-items: center; gap: 16px; }
     .phone {
-      width: min(252px, 22vw);
-      padding: 6px;
-      border-radius: 26px;
-      background: #141417;
+      width: min(215px, 19vw); padding: 5px;
+      border-radius: 24px; background: #141418;
       border: 1px solid var(--line-strong);
-      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.62);
     }
-    .phone img {
-      display: block;
-      width: 100%;
-      height: auto;
-      border-radius: 20px;
-    }
+    .phone img { display: block; width: 100%; height: auto; border-radius: 19px; }
 
-    .frame-box {
-      border-radius: 18px;
-      overflow: hidden;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      padding: 16px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.5);
+    .poster-box {
+      border-radius: 14px; overflow: hidden;
+      border: 1px solid var(--line); background: var(--surface);
     }
-    .frame-box img {
-      display: block;
-      max-width: 100%;
-      max-height: 540px;
-      height: auto;
-      border-radius: 10px;
-    }
+    .poster-box img { display: block; width: 100%; height: auto; }
 
-    .live-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-      align-items: stretch;
-    }
-    .live-card {
-      border-radius: 18px;
-      overflow: hidden;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-    }
-    .live-card img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
-
-    .note {
-      margin-top: 22px;
-      font-size: 14px;
-      color: var(--muted);
-      line-height: 1.55;
-    }
-
-    .swatches {
-      display: flex;
-      gap: 18px;
-      margin-top: 28px;
-      flex-wrap: wrap;
-    }
-    .swatch {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      font-size: 12.5px;
-      color: var(--muted);
-    }
-    .swatch i {
-      width: 14px;
-      height: 14px;
-      border-radius: 4px;
-      border: 1px solid var(--line-strong);
-      display: inline-block;
-    }
+    .theme-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+    .theme-item { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+    .theme-item img { width: 100%; border-radius: 14px; border: 1px solid var(--line-strong); display: block; }
+    .theme-item span { font-size: 12.5px; color: var(--soft); }
 
     .cols {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 48px;
-      margin-top: 32px;
-      padding-top: 28px;
-      border-top: 1px solid var(--line);
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 48px; margin-top: 28px; padding-top: 26px; border-top: 1px solid var(--line);
     }
-    .col h3 {
-      margin: 0 0 12px;
-      font-size: 17px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
-      color: var(--ink);
-    }
-    .col p {
-      margin: 0;
-      font-size: 15px;
-      line-height: 1.65;
-      color: var(--soft);
-    }
+    .col h3 { margin: 0 0 10px; font-family: "ZifraOnest", sans-serif; font-size: 17px; font-weight: 600; }
+    .col p { margin: 0; font-size: 14.5px; line-height: 1.65; color: var(--soft); }
     .links-row {
-      margin-top: 32px;
-      padding-top: 24px;
-      border-top: 1px solid var(--line);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 28px;
+      margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line);
+      display: flex; flex-wrap: wrap; gap: 26px;
     }
 
     .footer {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 64px;
-      padding: 0 36px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      border-top: 1px solid var(--line);
-      background: rgba(9, 9, 11, 0.86);
-      backdrop-filter: blur(10px);
-      z-index: 20;
+      position: fixed; left: 0; right: 0; bottom: 0; height: 62px;
+      padding: 0 36px; display: flex; align-items: center; justify-content: space-between;
+      border-top: 1px solid var(--line); background: #0a0a0d; z-index: 20;
     }
-    .dots {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
+    .dots { display: flex; align-items: center; gap: 8px; }
     .dot {
-      cursor: pointer;
-      width: 6px;
-      height: 6px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.2);
-      border: 0;
-      padding: 0;
-      transition: width 0.22s var(--ease), background 0.22s var(--ease);
+      cursor: pointer; width: 6px; height: 6px; border-radius: 999px;
+      background: #3f3f46; border: 0; padding: 0;
+      transition: width 0.2s var(--ease), background 0.2s var(--ease);
     }
-    .dot.active {
-      width: 22px;
-      background: var(--ink);
-    }
-    .nav-group {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .counter {
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--muted);
-      min-width: 46px;
-      text-align: center;
-    }
+    .dot.active { width: 22px; background: var(--ink); }
+    .nav-group { display: flex; align-items: center; gap: 10px; }
+    .counter { font-size: 12px; font-weight: 500; color: var(--muted); min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 
+    @media (prefers-reduced-motion: reduce) {
+      .slide, .dot, .btn, .plain-link { transition: none !important; transform: none !important; }
+    }
     @media (max-width: 960px) {
-      .slide { padding: 24px; align-content: start; }
-      .split, .cols { grid-template-columns: 1fr; gap: 28px; }
-      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .stat:nth-child(2) { border-right: 0; }
-      .stat:nth-child(1), .stat:nth-child(2) { border-bottom: 1px solid var(--line); }
-      .phone { width: 42vw; max-width: 200px; }
+      .slide { padding: 20px; align-content: start; }
+      .split, .cols { grid-template-columns: 1fr; gap: 24px; }
+      .stats, .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .phone { width: 28vw; }
     }
   </style>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <img class="mark" src="../../app/src/main/res/drawable-nodpi/zifra_logo.png" alt="Ц42" style="object-fit:cover;background:#060608;display:block" />
-      <span>Цифра 42 · v0.11.0</span>
+      <img class="mark" src="../../app/src/main/res/drawable-nodpi/zifra_logo.png" alt="Ц42" />
+      <span>Цифра 42 · Graphite</span>
     </div>
     <div class="top-right">
       <span>← / → · F</span>
@@ -459,141 +220,119 @@
   </header>
 
   <main class="deck">
-    <!-- 1. Hero -->
     <section class="slide active" data-title="Главная">
       <div class="wrap">
-        <div class="banner">
-          <img src="../media/hero-banner.png" alt="Цифра 42 Android v0.10.0" />
-        </div>
+        <div class="banner"><img src="../media/hero-banner.png" alt="Цифра 42 Graphite" /></div>
         <div class="stats">
-          <div class="stat"><strong>v0.11.0</strong><span>Подписанный релиз</span></div>
-          <div class="stat"><strong>Android 8–16</strong><span>API 26–36.1</span></div>
-          <div class="stat"><strong>4 формата</strong><span>Адаптивные виджеты</span></div>
+          <div class="stat"><strong>31 сек · 60 fps</strong><span>Непрерывная геометрия, 116 BPM</span></div>
+          <div class="stat"><strong>4 формата</strong><span>Независимые виджеты Graphite</span></div>
+          <div class="stat"><strong>Android 8-16</strong><span>API 26-37 · Live Updates</span></div>
           <div class="stat"><strong>GPL-3.0-only</strong><span>Открытый клиент</span></div>
         </div>
       </div>
     </section>
 
-    <!-- 2. Video -->
-    <section class="slide" data-title="Видео">
+    <section class="slide" data-title="Трейлер">
       <div class="wrap center-stack">
         <div>
-          <div class="eyebrow">Обзор v0.11.0</div>
-          <h2>Главное за 20 секунд.</h2>
+          <div class="eyebrow">01 · Превью</div>
+          <h2>Цифра 42 в движении.</h2>
         </div>
-        <div class="video-frame">
-          <img src="../media/zifra42-showcase.gif" alt="Цифра 42 v0.11.0" />
-        </div>
-        <a class="plain-link" href="https://github.com/meponqq/zifra42-android/releases/download/v0.11.0/zifra42-promo-1080p60.mp4" target="_blank" rel="noopener">Полная версия со звуком (1080p60 MP4) →</a>
+        <div class="media-frame"><img src="../media/zifra42-showcase.gif" alt="Цифра 42 - обзор функций" /></div>
+        <a class="plain-link" href="https://github.com/meponqq/zifra42-android/releases" target="_blank" rel="noopener">Перейти к релизам →</a>
       </div>
     </section>
 
-    <!-- 3. Schedule -->
+    <section class="slide" data-title="3D-онбординг">
+      <div class="wrap split">
+        <div>
+          <div class="eyebrow">02 · Filament 3D</div>
+          <h2>Интерактивный вход без лишнего шума.</h2>
+          <p class="lead">Четыре шага на движке Google Filament с поворотом устройства, демо-режимом и выбором палитры ещё до входа в аккаунт.</p>
+          <p class="note">Apache-2.0 ассет cockpit.glb и энергосберегающий режим ZifraMotionPolicy.</p>
+        </div>
+        <div class="phones">
+          <div class="phone" style="width:min(280px,26vw)"><img src="../screenshots/onboarding-intro.png" alt="3D-онбординг Filament" /></div>
+        </div>
+      </div>
+    </section>
+
     <section class="slide" data-title="Расписание">
       <div class="wrap split">
         <div>
-          <div class="eyebrow">Расписание</div>
-          <h2>День, неделя и звонки<br />на одном экране.</h2>
-          <p class="lead">Свайпы вместо лишних стрелок, понятная расшифровка корпусов, матрица из 6 пар, экспорт в календарь и общий кэш для приложения и виджета.</p>
-          <p class="note">Замены и изменения отмечаются сразу в карточке пары, а статус-блок сворачивается после окончания учебного дня.</p>
+          <div class="eyebrow">03 · Расписание</div>
+          <h2>День, неделя и звонки.</h2>
+          <p class="lead">Объединённая карточка подгрупп с общим прогресс-баром, меткой «Окно», компактной нижней навигацией, недельной сеткой и матрицей шести пар.</p>
+          <p class="note">Общий кэш Room на 30 дней и экспорт в системный календарь.</p>
         </div>
         <div class="phones">
-          <div class="phone"><img src="../screenshots/home-dark.png" alt="Расписание" /></div>
+          <div class="phone"><img src="../screenshots/home-dark.png" alt="День" /></div>
+          <div class="phone"><img src="../screenshots/schedule-week-dark.png" alt="Неделя" /></div>
           <div class="phone"><img src="../screenshots/bells-sheet.png" alt="Звонки" /></div>
         </div>
       </div>
     </section>
 
-    <!-- 4. Widgets -->
     <section class="slide" data-title="Виджеты">
-      <div class="wrap split">
-        <div>
-          <div class="eyebrow">Рабочий стол</div>
-          <h2>Четыре формата<br />в едином Graphite.</h2>
-          <p class="lead">4×1, 4×2, 4×3 и 2×2. Контрастные пилюли аудиторий, тонкие разделители и обновление напрямую с сервера.</p>
-          <p class="note">При отсутствии сети сохраняется последнее актуальное расписание с временем обновления.</p>
-        </div>
-        <div class="frame-box">
-          <img src="../screenshots/widgets-graphite.png" alt="Адаптивные виджеты Graphite" />
-        </div>
+      <div class="wrap center-stack">
+        <div class="poster-box" style="max-width:1080px;width:100%"><img src="../media/posters/poster-widgets.png" alt="Четыре нативных виджета Graphite (4x1, 4x2, 4x3, 2x2)" /></div>
       </div>
     </section>
 
-    <!-- 5. Live Updates -->
     <section class="slide" data-title="Live Updates">
-      <div class="wrap split">
-        <div>
-          <div class="eyebrow">Android 16</div>
-          <h2>Ход пары — прямо в шторке.</h2>
-          <p class="lead">Монохромная шкала, подстраивающаяся под светлую и тёмную тему системы, живой обратный отсчёт до звонка и быстрое скрытие.</p>
-          <p class="note">Мгновенная доставка через FCM в официальной сборке или прямой SSE-канал в community-версии.</p>
-        </div>
-        <div class="live-stack">
-          <div class="live-card">
-            <img src="../screenshots/live-update.png" alt="Android 16 Live Update" />
-          </div>
-          <div class="live-card">
-            <img src="../screenshots/settings-notifications.png" alt="Настройки уведомлений" style="max-height:112px;object-fit:cover;object-position:center 32.8%" />
-          </div>
-        </div>
+      <div class="wrap center-stack">
+        <div class="poster-box" style="max-width:1040px;width:100%"><img src="../media/posters/poster-live-updates.png" alt="Android 16 Live Updates" /></div>
       </div>
     </section>
 
-    <!-- 6. EIOS -->
     <section class="slide" data-title="ЭИОС">
       <div class="wrap split">
         <div>
-          <div class="eyebrow">ЭИОС и материалы</div>
-          <h2>Оценки, чаты и PDF<br />без задержек.</h2>
-          <p class="lead">Средний балл по предметам, распределение оценок, калькулятор до 4,50, диалоги с преподавателями, загрузка заданий и встроенный просмотрщик PDF.</p>
+          <div class="eyebrow">06 · ЭИОС и материалы</div>
+          <h2>Оценки, динамика и PDF.</h2>
+          <p class="lead">Средний балл по предметам, график последних оценок, калькулятор до 4,50, задания, диалоги и просмотрщик PDF.</p>
         </div>
         <div class="phones">
-          <div class="phone"><img src="../screenshots/eios-dark.png" alt="ЭИОС и аналитика" /></div>
-          <div class="phone"><img src="../screenshots/material-viewer-page1.png" alt="Просмотрщик PDF" /></div>
+          <div class="phone"><img src="../screenshots/eios-dark.png" alt="Оценки" /></div>
+          <div class="phone"><img src="../screenshots/eios-analytics-dark.png" alt="Динамика оценок" /></div>
+          <div class="phone"><img src="../screenshots/material-viewer-page1.png" alt="PDF" /></div>
         </div>
       </div>
     </section>
 
-    <!-- 7. Graphite & 3D -->
-    <section class="slide" data-title="Graphite">
-      <div class="wrap split">
-        <div>
-          <div class="eyebrow">Дизайн-система</div>
-          <h2>Тихий монохром<br />и 3D-онбординг.</h2>
-          <p class="lead">Четыре темы (Dark, Light, AMOLED, System), локальная типографика и интерактивный 3D-обзор при первом запуске с энергосберегающей политикой движения.</p>
-          <div class="swatches">
-            <span class="swatch"><i style="background:#09090b"></i>#09090B</span>
-            <span class="swatch"><i style="background:#18181b"></i>#18181B</span>
-            <span class="swatch"><i style="background:#27272a"></i>#27272A</span>
-            <span class="swatch"><i style="background:#e4e4e7"></i>#E4E4E7</span>
-          </div>
-        </div>
-        <div class="phones">
-          <div class="phone" style="width:min(280px,26vw)"><img src="../screenshots/onboarding-intro.png" alt="3D-онбординг" /></div>
+    <section class="slide" data-title="Темы">
+      <div class="wrap">
+        <div class="eyebrow">07 · Оформление</div>
+        <h2>Четыре режима Graphite и шесть палитр.</h2>
+        <div class="poster-box" style="max-width:960px;width:100%;margin:16px auto 22px"><img src="../media/posters/poster-themes.png" alt="Тёмный и светлый Графит в 3D и 6 палитр" /></div>
+        <div class="theme-grid">
+          <div class="theme-item"><img src="../screenshots/home-dark.png" alt="Graphite Dark" /><span>Graphite Dark</span></div>
+          <div class="theme-item"><img src="../screenshots/home-light.png" alt="Graphite Light" /><span>Graphite Light</span></div>
+          <div class="theme-item"><img src="../screenshots/home-amoled.png" alt="AMOLED" /><span>AMOLED</span></div>
+          <div class="theme-item"><img src="../screenshots/home-obsidian.png" alt="Obsidian" /><span>Obsidian</span></div>
         </div>
       </div>
     </section>
 
-    <!-- 8. Open Source -->
     <section class="slide" data-title="Архитектура">
       <div class="wrap">
-        <div class="eyebrow">Архитектура и лицензия</div>
+        <div class="eyebrow">08 · Архитектура</div>
         <h2>Открытый клиент. Закрытая инфраструктура.</h2>
         <div class="cols">
           <div class="col">
             <h3>Open Source Client · GPL-3.0-only</h3>
-            <p>Исходный код Android-приложения и публичный OpenAPI-контракт открыты. Поддерживаются три независимых варианта сборки (official, community, dev) и демонстрационный режим без реальных аккаунтов.</p>
+            <p>Исходный код Android-приложения и публичный OpenAPI-контракт открыты. Три варианта сборки (official, community, dev) устанавливаются рядом и поддерживают Demo Mode.</p>
           </div>
           <div class="col">
             <h3>Proprietary Backend · Безопасность</h3>
-            <p>Сервер, Telegram-бот и секреты остаются приватными. Refresh-токены защищены в Android Keystore AES-256-GCM, релизы проходят проверку apksigner, SHA-256 и SLSA Build Provenance.</p>
+            <p>Сервер, Telegram-бот и секреты остаются приватными. Refresh-токены хранятся в Android Keystore AES-256-GCM, релизы проверяются через apksigner, SHA-256 и SLSA Build Provenance.</p>
           </div>
         </div>
         <div class="links-row">
-          <a class="plain-link" href="https://github.com/meponqq/zifra42-android/releases/latest" target="_blank" rel="noopener">Скачать v0.11.0 →</a>
           <a class="plain-link" href="../../BUILDING.md">BUILDING.md</a>
           <a class="plain-link" href="../../FORKING.md">FORKING.md</a>
-          <a class="plain-link" href="../../CONTRIBUTING.md">CONTRIBUTING.md</a>
+          <a class="plain-link" href="../WIDGET.md">WIDGET.md</a>
+          <a class="plain-link" href="../SHOWCASE.md">SHOWCASE.md</a>
           <a class="plain-link" href="https://github.com/meponqq/zifra42-api-docs" target="_blank" rel="noopener">API Docs →</a>
         </div>
       </div>
@@ -604,7 +343,7 @@
     <div class="dots" id="dots"></div>
     <div class="nav-group">
       <button class="btn" id="prevBtn" type="button" aria-label="Назад">←</button>
-      <div class="counter" id="counter">1 / 8</div>
+      <div class="counter" id="counter">1 / 9</div>
       <button class="btn" id="nextBtn" type="button" aria-label="Вперёд">→</button>
     </div>
   </footer>
@@ -639,7 +378,6 @@
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
       else document.exitFullscreen?.();
     });
-
     window.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(idx + 1); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); go(idx - 1); }
@@ -648,7 +386,6 @@
         else document.exitFullscreen?.();
       }
     });
-
     let tx = null;
     window.addEventListener('touchstart', (e) => { tx = e.touches[0]?.clientX ?? null; }, { passive: true });
     window.addEventListener('touchend', (e) => {
@@ -657,7 +394,6 @@
       if (Math.abs(dx) > 48) go(idx + (dx < 0 ? 1 : -1));
       tx = null;
     }, { passive: true });
-
     go(idx);
   </script>
 </body>

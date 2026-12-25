@@ -24,8 +24,8 @@ object ZifraSpacing {
     val screenHorizontal: Dp = 16.dp
     val section: Dp = 24.dp
     val touchTarget: Dp = 48.dp
-    val floatingDockHeight: Dp = 58.dp
-    val floatingDockGap: Dp = 10.dp
+    val floatingDockHeight: Dp = 52.dp
+    val floatingDockGap: Dp = 8.dp
 }
 
 /** Радиусы: крупные поверхности 16-24dp, малые элементы 10-14dp. */
@@ -35,7 +35,7 @@ object ZifraShapes {
     val small = RoundedCornerShape(14.dp)
     val card = RoundedCornerShape(20.dp)
     val large = RoundedCornerShape(24.dp)
-    val dock = RoundedCornerShape(22.dp)
+    val dock = RoundedCornerShape(20.dp)
     val sheet = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val full = RoundedCornerShape(50)
 
@@ -57,10 +57,10 @@ object ZifraElevation {
 
 /** Длительности и пружины. Все значения короткие и без постоянного движения. */
 object ZifraMotion {
-    const val pressMs = 100
-    const val smallMs = 180
-    const val screenMs = 260
-    const val sheetMs = 300
+    const val pressMs = 90
+    const val smallMs = 140
+    const val screenMs = 180
+    const val sheetMs = 240
     const val staggerMs = 22
 
     val standardEase = CubicBezierEasing(0.2f, 0f, 0f, 1f)
@@ -74,9 +74,9 @@ object ZifraMotion {
         stiffness = Spring.StiffnessMediumLow,
     )
 
-    fun <T> bouncySpring() = spring<T>(
-        dampingRatio = Spring.DampingRatioLowBouncy,
-        stiffness = Spring.StiffnessMediumLow,
+    fun <T> snappy() = spring<T>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium,
     )
 
     fun <T> slideSpec() = tween<T>(

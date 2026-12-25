@@ -112,7 +112,7 @@ class ScheduleScreenUiTest {
     fun weekShowsRangeAndCountOfLessons() {
         show(state(mode = ScheduleViewMode.WEEK), ScheduleCallbacks())
 
-        composeRule.onNodeWithText("Неделя · 21-26 декабря").assertIsDisplayed()
+        composeRule.onNodeWithText("21-26 декабря").assertIsDisplayed()
         composeRule.onNodeWithText("21 декабря, пн").assertIsDisplayed()
         composeRule.onNodeWithText("4 пары").assertIsDisplayed()
     }

@@ -1,5 +1,13 @@
 # Состояние сессии
 
+## Mandatory Auth Gate + Fixed Group + Conditional Subgroup (26.12.2026)
+
+OBSERVED: реализованы жёсткий маршрут `Intro -> Onboarding -> AuthGate` (`defaultDemoMode=false`, удалён `Локальный вход (debug)`), полное удаление выбора/переключения группы во всех экранах, а также автоматический пост-логин выбор подгруппы только при `hasSubgroups == true` (`/api/groups` `group_meta` или `subgroup in 1..2` в парах). Проверки: `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:assembleOfficialDebugAndroidTest :app:lintOfficialDebug` (`BUILD SUCCESSFUL`), `emulator-5554` (`ZifraLiveQA36`) 5 сьютов (`OK (20 tests)` in `173.819s`), установка на `00201353Y005691` (`Success`), `graphify update` (`3707 nodes, 11076 edges`).
+
+## Phone egress tunnel (25.12.2026, до релиза)
+
+OBSERVED: реализованы `DeviceTunnelApi` (state only), `DeviceTunnelRepository`, `DeviceTunnelProtocol`, read-only `DeviceTunnelSubScreen` в профиле (статус, последний контакт, проверка, текст об обязательной связи). Пользовательский toggle и `phoneTunnelEnabled` удалены по требованию владельца; backend `enable/disable` удалены (404), смена телефона только через выход и новый вход. `phone_offline` остаётся отдельным `LoadFailureKind.PHONE_OFFLINE` с кэш-fallback и сообщением; `EiosRepository`/`EiosSnapshot` показывают баннер офлайн-телефона. Сервис на `specialUse` FGS для API 34+, network callback, 401 refresh, 409 stop, фон без `isAppStarted`, запуск из Boot/FCM/`MY_PACKAGE_REPLACED`. Проверки: JVM `168/0/0/0` (32 suites), `assembleDevDebug` ok, APK `53 733 076` Б SHA-256 `9034b78ff4a803830c78ce93a76e035bc0322d224d6207e4890b23e7777e0464`; эмулятор `emulator-5556`: вход, online, read-only экран, logout cleanup; `pm clear` выполнен. Не проверено: физический телефон (не в ADB), реальный reboot, FCM wake (dev flavor), визуальный экран `Офлайн` (серверный код проверен). Полный контекст - в корневом `docs/SESSION_HANDOFF.md` egress18.
+
 Релизная подготовка `v0.11.0` от 24.12.2026 поверх `dee29fe`.
 OBSERVED: разгружена главная (`ScheduleLiveHeroCard` без повтора дисциплины, однострочный `ScheduleChangesBanner`,
 убрано повторное `в HH:mm` в `LessonCard`), переработаны 4 адаптивных виджета Graphite (`4×1`, `4×2`, `4×3`, `2×2`:

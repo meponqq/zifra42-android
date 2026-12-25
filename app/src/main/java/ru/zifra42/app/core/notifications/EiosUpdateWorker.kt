@@ -24,6 +24,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -39,7 +40,9 @@ import ru.zifra42.app.core.data.EiosSnapshot
 import ru.zifra42.app.core.data.EiosTaskBucket
 import ru.zifra42.app.core.data.LoadResult
 import ru.zifra42.app.core.model.NotificationDeliveryMode
+import ru.zifra42.app.core.security.accountWatermarkKey
 import ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider
+import ru.zifra42.app.mayReadScheduleGroup
 import java.io.IOException
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -48,6 +51,12 @@ import java.util.concurrent.TimeUnit
 private val Context.eiosNotifDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "zifra_eios_notif_v1",
 )
+
+// Previous versions used a device-wide baseline; seed v2 instead of diffing against it.
+private val accountKeyPref = stringPreferencesKey("account_key_v2")
+private val gradesKey = stringPreferencesKey("grade_keys_v2")
+private val deadlinesKey = stringPreferencesKey("deadline_ids_v2")
+private val unreadKey = intPreferencesKey("total_unread_v2")
 
 data class EiosFingerprint(
     val gradeKeys: Set<String>,
@@ -84,6 +93,27 @@ sealed interface EiosNotice {
  * Returns empty list when [previous] is null so first sync seeds baseline without spam.
  */
 object EiosUpdateDetector {
+    fun canSeedBaseline(snapshot: EiosSnapshot): Boolean =
+        snapshot.linked && !snapshot.phoneOffline && snapshot.tasksAvailable && snapshot.chatAvailable
+
+    fun resolvePreviousFingerprint(
+        storedAccountKey: String?,
+        currentAccountKey: String?,
+        hasUnreadBaseline: Boolean,
+        gradeKeysRaw: String?,
+        deadlineIdsRaw: String?,
+        totalUnread: Int,
+    ): EiosFingerprint? {
+        if (!hasUnreadBaseline) return null
+        if (storedAccountKey.isNullOrBlank() || currentAccountKey.isNullOrBlank()) return null
+        if (storedAccountKey != currentAccountKey) return null
+        return EiosFingerprint(
+            gradeKeys = gradeKeysRaw.orEmpty().split('\n').filter(String::isNotBlank).toSet(),
+            deadlineIds = deadlineIdsRaw.orEmpty().split('\n').filter(String::isNotBlank).toSet(),
+            totalUnread = totalUnread,
+        )
+    }
+
     fun fingerprint(snapshot: EiosSnapshot): EiosFingerprint {
         val gradeKeys = snapshot.grades.map { grade ->
             "${grade.subject}:${grade.history.size}:${grade.latest.orEmpty()}"
@@ -167,9 +197,6 @@ class EiosUpdateWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-    private val gradesKey = stringPreferencesKey("grade_keys")
-    private val deadlinesKey = stringPreferencesKey("deadline_ids")
-    private val unreadKey = intPreferencesKey("total_unread")
     private val jsonParser = Json { ignoreUnknownKeys = true }
 
     override suspend fun doWork(): Result {
@@ -185,27 +212,39 @@ class EiosUpdateWorker(
         val token = container.authRepository.currentAccessToken()
             ?: container.authRepository.refreshAccessTokenSingleFlight(null)
             ?: return Result.success()
+        val auth = container.authRepository
 
         // 1. Catch up any missed server push events first.
-        catchUpServerPush(app, token, settings.lastPushEventId)
+        val accountKey = auth.session.value.accountWatermarkKey()
+        catchUpServerPush(app, token, accountKey, settings.lastPushEventIdFor(accountKey))
+        if (auth.currentAccessToken() != token) return Result.success()
 
         // 2. Check today/tomorrow schedule diffs when notifyChanges is enabled.
-        if (settings.notifyChanges && settings.group.isNotBlank()) {
+        if (settings.notifyChanges && auth.session.value.mayReadScheduleGroup(settings.group)) {
             val today = ZonedDateTime.now(ZoneId.of("Asia/Novokuznetsk")).toLocalDate()
             for (date in listOf(today, today.plusDays(1))) {
-                val previous = container.scheduleCache.getDay(settings.group, date, settings.subgroup)?.day
+                if (auth.currentAccessToken() != token) return Result.success()
+                val previous = auth.withCurrentToken(token) {
+                    if (auth.session.value.mayReadScheduleGroup(settings.group)) {
+                        container.scheduleCache.getDay(settings.group, date, settings.subgroup)?.day
+                    } else null
+                }
                 val res = container.remoteScheduleRepository.loadDay(settings.group, date, settings.subgroup, force = true)
                 val current = (res as? LoadResult.Success)?.value ?: continue
                 val diffs = ScheduleChangeDetector.diff(previous, current)
                 if (diffs.isNotEmpty()) {
-                    ScheduleChangeNotifier.notifyChanges(applicationContext, current, diffs)
+                    auth.withCurrentToken(token) {
+                        if (auth.session.value.mayReadScheduleGroup(settings.group)) {
+                            ScheduleChangeNotifier.notifyChanges(applicationContext, current, diffs)
+                        }
+                    }
                 }
             }
         }
 
         // 3. Check EIOS updates filtered by user toggles.
         val wantsEios = settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
-        if (!wantsEios) return Result.success()
+        if (!wantsEios || auth.currentAccessToken() != token) return Result.success()
 
         val result = container.eiosRepository.loadSnapshot(force = false)
         val snapshot = when (result) {
@@ -213,45 +252,50 @@ class EiosUpdateWorker(
             EiosLoadResult.NotAuthenticated -> return Result.success()
             is EiosLoadResult.Error -> return Result.retry()
         }
-        if (!snapshot.linked) return Result.success()
-
-        val prefs = try {
-            applicationContext.eiosNotifDataStore.data.first()
-        } catch (_: IOException) {
-            emptyPreferences()
+        if (!EiosUpdateDetector.canSeedBaseline(snapshot)) {
+            // Partial snapshots must not replace the baseline with empty lists and then cause
+            // false "new" notifications when unavailable endpoints recover.
+            return Result.success()
         }
-        val hasBaseline = prefs[unreadKey] != null
-        val previous = if (hasBaseline) {
-            EiosFingerprint(
-                gradeKeys = prefs[gradesKey].orEmpty().split('\n').filter(String::isNotBlank).toSet(),
-                deadlineIds = prefs[deadlinesKey].orEmpty().split('\n').filter(String::isNotBlank).toSet(),
+
+        auth.withCurrentToken(token) {
+            val prefs = try {
+                applicationContext.eiosNotifDataStore.data.first()
+            } catch (_: IOException) {
+                emptyPreferences()
+            }
+            val previous = EiosUpdateDetector.resolvePreviousFingerprint(
+                storedAccountKey = prefs[accountKeyPref],
+                currentAccountKey = accountKey,
+                hasUnreadBaseline = prefs[unreadKey] != null,
+                gradeKeysRaw = prefs[gradesKey],
+                deadlineIdsRaw = prefs[deadlinesKey],
                 totalUnread = prefs[unreadKey] ?: 0,
             )
-        } else {
-            null
-        }
 
-        val notices = EiosUpdateDetector.diff(
-            previous = previous,
-            current = snapshot,
-            includeMarks = settings.notifyMarks,
-            includeDeadlines = settings.notifyDeadlines,
-            includeChat = settings.notifyChat,
-        )
-        val currentFp = EiosUpdateDetector.fingerprint(snapshot)
-        applicationContext.eiosNotifDataStore.edit { store ->
-            store[gradesKey] = currentFp.gradeKeys.joinToString("\n")
-            store[deadlinesKey] = currentFp.deadlineIds.joinToString("\n")
-            store[unreadKey] = currentFp.totalUnread
-        }
+            val notices = EiosUpdateDetector.diff(
+                previous = previous,
+                current = snapshot,
+                includeMarks = settings.notifyMarks,
+                includeDeadlines = settings.notifyDeadlines,
+                includeChat = settings.notifyChat,
+            )
+            val currentFp = EiosUpdateDetector.fingerprint(snapshot)
+            applicationContext.eiosNotifDataStore.edit { store ->
+                store[accountKeyPref] = accountKey.orEmpty()
+                store[gradesKey] = currentFp.gradeKeys.joinToString("\n")
+                store[deadlinesKey] = currentFp.deadlineIds.joinToString("\n")
+                store[unreadKey] = currentFp.totalUnread
+            }
 
-        if (notices.isNotEmpty()) {
-            postGroupedNotification(applicationContext, notices)
+            if (notices.isNotEmpty()) {
+                postGroupedNotification(applicationContext, notices)
+            }
         }
         return Result.success()
     }
 
-    private suspend fun catchUpServerPush(app: ZifraApplication, token: String, lastId: Long) {
+    private suspend fun catchUpServerPush(app: ZifraApplication, token: String, accountKey: String?, lastId: Long) {
         val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
         val req = Request.Builder()
             .url("$baseUrl/api/app-push/pending?after=$lastId")
@@ -262,19 +306,24 @@ class EiosUpdateWorker(
                 if (!resp.isSuccessful) return
                 val root = jsonParser.parseToJsonElement(resp.body.string()).jsonObject
                 val events = root["events"]?.jsonArray.orEmpty()
-                var maxId = lastId
-                events.forEach { elem ->
-                    val parsed = PushNotificationDispatcher.parseEventObject(elem.jsonObject) ?: return@forEach
-                    if (parsed.id > maxId) maxId = parsed.id
-                    if (parsed.id > lastId) {
-                        PushNotificationDispatcher.post(applicationContext, parsed)
+                app.container.authRepository.withCurrentToken(token) {
+                    val currentLastId = app.container.settingsStore.settings.first().lastPushEventIdFor(accountKey)
+                    var maxId = currentLastId
+                    events.forEach { elem ->
+                        val parsed = PushNotificationDispatcher.parseEventObject(elem.jsonObject) ?: return@forEach
+                        if (parsed.id > maxId) maxId = parsed.id
+                        if (parsed.id > currentLastId) {
+                            PushNotificationDispatcher.post(applicationContext, parsed)
+                        }
+                    }
+                    val serverLast = root["last_id"]?.jsonPrimitive?.longOrNull ?: maxId
+                    if (serverLast > currentLastId) {
+                        app.container.settingsStore.setLastPushEventId(serverLast, accountKey)
                     }
                 }
-                val serverLast = root["last_id"]?.jsonPrimitive?.longOrNull ?: maxId
-                if (serverLast > lastId) {
-                    app.container.settingsStore.setLastPushEventId(serverLast)
-                }
             }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Throwable) {
             // Silent catch-up retry on next cycle.
         }
@@ -314,6 +363,12 @@ class EiosUpdateWorker(
     }
 
     companion object {
-        private const val NOTIFICATION_ID = 4290
+        private const val NOTIFICATION_ID = 4291
+
+        /** Called under the auth identity-transition lock, before a replacement is published. */
+        internal suspend fun clearBaseline(context: Context) {
+            context.eiosNotifDataStore.edit { it.clear() }
+            NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+        }
     }
 }

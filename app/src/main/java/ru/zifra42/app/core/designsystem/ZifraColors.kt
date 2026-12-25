@@ -7,12 +7,14 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import ru.zifra42.app.core.model.ThemeMode
 import ru.zifra42.app.core.model.ZifraPalette
 
 /**
- * Семантические цвета Zifra. Компоненты используют роли, а не сырые hex-коды:
- * так палитра и тема меняются одновременно во всём приложении.
+ * Semantic colors for Zifra 42 based on 6 curated palettes
+ * (Graphite, Stone, Sage, Ember, Rose Pine, Catppuccin).
+ * Backgrounds, surfaces, accents, and status tones stay harmonized in luminance.
  */
 @Immutable
 data class ZifraColorTokens(
@@ -32,52 +34,51 @@ data class ZifraColorTokens(
     val warning: Color,
     val error: Color,
     val onError: Color,
+    val isMonochrome: Boolean = false,
 ) {
     val scheduleAccent: Color
-        get() = if (accent == GraphiteDark.accent || accent == GraphiteLight.accent) {
-            accent
-        } else {
-            lerp(accent, textPrimary, 0.22f)
-        }
+        get() = accent
 }
 
-/** Начальная палитра Graphite из нового ТЗ. */
+/** Linear Noir (default monochrome precision). */
 val GraphiteDark = ZifraColorTokens(
     isLight = false,
-    background = Color(0xFF0A0A0D),
-    surface = Color(0xFF141418),
-    surfaceElevated = Color(0xFF1C1C21),
-    surfaceSelected = Color(0xFF29292F),
-    surfacePressed = Color(0xFF34343A),
-    border = Color(0xFF23232A),
-    divider = Color(0xFF1C1C22),
-    textPrimary = Color(0xFFF5F5F7),
+    background = Color(0xFF09090B),
+    surface = Color(0xFF131317),
+    surfaceElevated = Color(0xFF1B1B21),
+    surfaceSelected = Color(0xFF26262E),
+    surfacePressed = Color(0xFF32323C),
+    border = Color(0xFF22222A),
+    divider = Color(0xFF1E1E26),
+    textPrimary = Color(0xFFF4F4F5),
     textSecondary = Color(0xFFA1A1AA),
-    accent = Color(0xFFF2F2F5),
-    onAccent = Color(0xFF111114),
-    success = Color(0xFF34D399),
-    warning = Color(0xFFF5B942),
-    error = Color(0xFFFF788A),
-    onError = Color(0xFF21090D),
+    accent = Color(0xFFF4F4F5),
+    onAccent = Color(0xFF09090B),
+    success = Color(0xFF4CC39B),
+    warning = Color(0xFFFCD34D),
+    error = Color(0xFFFDA4AF),
+    onError = Color(0xFF2A0911),
+    isMonochrome = true,
 )
 
 val GraphiteLight = ZifraColorTokens(
     isLight = true,
-    background = Color(0xFFF4F4F6),
+    background = Color(0xFFEFEFF3),
     surface = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFF8F8FA),
-    surfaceSelected = Color(0xFFE7E7ED),
-    surfacePressed = Color(0xFFDEDEE6),
-    border = Color(0xFFD6D6DF),
-    divider = Color(0xFFE5E5EB),
-    textPrimary = Color(0xFF161619),
-    textSecondary = Color(0xFF5F5F6B),
+    surfaceElevated = Color(0xFFE7E7EE),
+    surfaceSelected = Color(0xFFDCDCE6),
+    surfacePressed = Color(0xFFCFCFD9),
+    border = Color(0xFFD4D4DF),
+    divider = Color(0xFFE2E2EC),
+    textPrimary = Color(0xFF141417),
+    textSecondary = Color(0xFF52525E),
     accent = Color(0xFF18181B),
     onAccent = Color(0xFFFFFFFF),
-    success = Color(0xFF047857),
-    warning = Color(0xFF946200),
-    error = Color(0xFFC81E3F),
+    success = Color(0xFF0F766E),
+    warning = Color(0xFF9A5B00),
+    error = Color(0xFFBE123C),
     onError = Color(0xFFFFFFFF),
+    isMonochrome = true,
 )
 
 private data class PaletteSeed(
@@ -87,159 +88,293 @@ private data class PaletteSeed(
 )
 
 private val seeds = listOf(
-    PaletteSeed(
-        palette = ZifraPalette.OBSIDIAN,
-        dark = GraphiteDark.copy(
-            background = Color(0xFF030405),
-            surface = Color(0xFF0C0E12),
-            surfaceElevated = Color(0xFF12151B),
-            surfaceSelected = Color(0xFF1E242D),
-            surfacePressed = Color(0xFF2A323E),
-            border = Color(0xFF242B35),
-            divider = Color(0xFF1A2028),
-            textPrimary = Color(0xFFF5F7FA),
-            textSecondary = Color(0xFFA6AFBC),
-            accent = Color(0xFF38BDF8),
-            onAccent = Color(0xFF041B26),
-        ),
-        light = GraphiteLight.copy(
-            background = Color(0xFFF3F7FB),
-            surface = Color(0xFFFFFFFF),
-            surfaceElevated = Color(0xFFF8FBFE),
-            surfaceSelected = Color(0xFFDCEAF5),
-            surfacePressed = Color(0xFFCEE0EF),
-            border = Color(0xFFCFDDE9),
-            divider = Color(0xFFE1EAF1),
-            textPrimary = Color(0xFF101820),
-            textSecondary = Color(0xFF506171),
-            accent = Color(0xFF0369A1),
-            onAccent = Color(0xFFFFFFFF),
-        ),
-    ),
-    PaletteSeed(
-        palette = ZifraPalette.SAPPHIRE,
-        dark = GraphiteDark.copy(
-            background = Color(0xFF070916),
-            surface = Color(0xFF101425),
-            surfaceElevated = Color(0xFF161B30),
-            surfaceSelected = Color(0xFF202843),
-            surfacePressed = Color(0xFF2B3558),
-            border = Color(0xFF27304B),
-            divider = Color(0xFF1B2138),
-            textPrimary = Color(0xFFF2F4FF),
-            textSecondary = Color(0xFFA8B0D0),
-            accent = Color(0xFF7C8CFF),
-            onAccent = Color(0xFF0B0F26),
-        ),
-        light = GraphiteLight.copy(
-            background = Color(0xFFF5F6FC),
-            surface = Color(0xFFFFFFFF),
-            surfaceElevated = Color(0xFFF9FAFF),
-            surfaceSelected = Color(0xFFE3E6FA),
-            surfacePressed = Color(0xFFD5DAF5),
-            border = Color(0xFFD2D7EC),
-            divider = Color(0xFFE4E7F3),
-            textPrimary = Color(0xFF12152B),
-            textSecondary = Color(0xFF555D7F),
-            accent = Color(0xFF4338CA),
-            onAccent = Color(0xFFFFFFFF),
-        ),
-    ),
+    // Graphite (default): crisp achromatic monochrome.
     PaletteSeed(palette = ZifraPalette.GRAPHITE, dark = GraphiteDark, light = GraphiteLight),
+    // Stone: warm charcoal monochrome with sand accent.
+    PaletteSeed(
+        palette = ZifraPalette.STONE,
+        dark = ZifraColorTokens(
+            isLight = false,
+            background = Color(0xFF0C0B0A),
+            surface = Color(0xFF161513),
+            surfaceElevated = Color(0xFF201E1B),
+            surfaceSelected = Color(0xFF2B2824),
+            surfacePressed = Color(0xFF37332E),
+            border = Color(0xFF262320),
+            divider = Color(0xFF201D1A),
+            textPrimary = Color(0xFFF5F2ED),
+            textSecondary = Color(0xFFACA69D),
+            accent = Color(0xFFE6D8C5),
+            onAccent = Color(0xFF151310),
+            success = Color(0xFF7FD1A0),
+            warning = Color(0xFFF0C76E),
+            error = Color(0xFFF296A4),
+            onError = Color(0xFF280B10),
+            isMonochrome = true,
+        ),
+        light = ZifraColorTokens(
+            isLight = true,
+            background = Color(0xFFEDE9E2),
+            surface = Color(0xFFFFFFFF),
+            surfaceElevated = Color(0xFFE8E3DB),
+            surfaceSelected = Color(0xFFDCD5CA),
+            surfacePressed = Color(0xFFCFC6B8),
+            border = Color(0xFFD3CBBF),
+            divider = Color(0xFFE2DBD0),
+            textPrimary = Color(0xFF1A1815),
+            textSecondary = Color(0xFF544E46),
+            accent = Color(0xFF4F453A),
+            onAccent = Color(0xFFFFFFFF),
+            success = Color(0xFF1D6B4F),
+            warning = Color(0xFF945800),
+            error = Color(0xFFB81D3E),
+            onError = Color(0xFFFFFFFF),
+            isMonochrome = true,
+        ),
+    ),
+    // Sage (EMERALD enum ID kept for DataStore compatibility): calm muted green on dark neutral base.
     PaletteSeed(
         palette = ZifraPalette.EMERALD,
-        dark = GraphiteDark.copy(
-            background = Color(0xFF04100D),
-            surface = Color(0xFF0B1915),
-            surfaceElevated = Color(0xFF10231D),
-            surfaceSelected = Color(0xFF18352B),
-            surfacePressed = Color(0xFF20463A),
-            border = Color(0xFF214235),
-            divider = Color(0xFF163227),
-            textPrimary = Color(0xFFF0FBF6),
-            textSecondary = Color(0xFF9FBCB1),
-            accent = Color(0xFF2DD4BF),
-            onAccent = Color(0xFF032A25),
+        dark = ZifraColorTokens(
+            isLight = false,
+            background = Color(0xFF0A0D0B),
+            surface = Color(0xFF131715),
+            surfaceElevated = Color(0xFF1B211E),
+            surfaceSelected = Color(0xFF252D29),
+            surfacePressed = Color(0xFF313B36),
+            border = Color(0xFF222925),
+            divider = Color(0xFF1C221F),
+            textPrimary = Color(0xFFF2F5F3),
+            textSecondary = Color(0xFFA3ADA7),
+            accent = Color(0xFF86CFA9),
+            onAccent = Color(0xFF0A1711),
+            success = Color(0xFF7AD9A8),
+            warning = Color(0xFFEBCB8B),
+            error = Color(0xFFF59AA8),
+            onError = Color(0xFF280B12),
         ),
-        light = GraphiteLight.copy(
-            background = Color(0xFFF2FAF7),
+        light = ZifraColorTokens(
+            isLight = true,
+            background = Color(0xFFECF1EE),
             surface = Color(0xFFFFFFFF),
-            surfaceElevated = Color(0xFFF7FDFA),
-            surfaceSelected = Color(0xFFDDF2EA),
-            surfacePressed = Color(0xFFC8E9DE),
-            border = Color(0xFFC9E3D8),
-            divider = Color(0xFFDDEBE5),
-            textPrimary = Color(0xFF0D1F19),
-            textSecondary = Color(0xFF4D6860),
-            accent = Color(0xFF0F766E),
+            surfaceElevated = Color(0xFFE4ECE7),
+            surfaceSelected = Color(0xFFD7E3DC),
+            surfacePressed = Color(0xFFC8D7CE),
+            border = Color(0xFFCBD7D0),
+            divider = Color(0xFFDDE6E0),
+            textPrimary = Color(0xFF141C18),
+            textSecondary = Color(0xFF48574F),
+            accent = Color(0xFF1D644B),
             onAccent = Color(0xFFFFFFFF),
+            success = Color(0xFF146B4E),
+            warning = Color(0xFF945800),
+            error = Color(0xFFB81D3E),
+            onError = Color(0xFFFFFFFF),
         ),
     ),
+    // Raycast Ember: warm obsidian-charcoal with coral-ember accent.
     PaletteSeed(
         palette = ZifraPalette.TERRACOTTA,
-        dark = GraphiteDark.copy(
-            background = Color(0xFF100A06),
-            surface = Color(0xFF1B130E),
-            surfaceElevated = Color(0xFF251912),
-            surfaceSelected = Color(0xFF3A2519),
-            surfacePressed = Color(0xFF4D3223),
-            border = Color(0xFF432D20),
-            divider = Color(0xFF2F2118),
-            textPrimary = Color(0xFFFFF7F0),
-            textSecondary = Color(0xFFC4AC9A),
-            accent = Color(0xFFFB923C),
-            onAccent = Color(0xFF2A1204),
+        dark = ZifraColorTokens(
+            isLight = false,
+            background = Color(0xFF121011),
+            surface = Color(0xFF1B1819),
+            surfaceElevated = Color(0xFF252022),
+            surfaceSelected = Color(0xFF322A2D),
+            surfacePressed = Color(0xFF40363A),
+            border = Color(0xFF2E272A),
+            divider = Color(0xFF272124),
+            textPrimary = Color(0xFFF6F1EE),
+            textSecondary = Color(0xFFB8ACA8),
+            accent = Color(0xFFFF917A),
+            onAccent = Color(0xFF260D09),
+            success = Color(0xFF8FD19A),
+            warning = Color(0xFFF4C97A),
+            error = Color(0xFFFF8095),
+            onError = Color(0xFF2B0B12),
         ),
-        light = GraphiteLight.copy(
-            background = Color(0xFFFCF6F1),
+        light = ZifraColorTokens(
+            isLight = true,
+            background = Color(0xFFF2ECE8),
             surface = Color(0xFFFFFFFF),
-            surfaceElevated = Color(0xFFFFF9F5),
-            surfaceSelected = Color(0xFFF8E5D8),
-            surfacePressed = Color(0xFFF1D8C6),
-            border = Color(0xFFEDD4C1),
-            divider = Color(0xFFF2E3D8),
-            textPrimary = Color(0xFF25150D),
-            textSecondary = Color(0xFF775E4E),
-            accent = Color(0xFFC2410C),
+            surfaceElevated = Color(0xFFEDE4DF),
+            surfaceSelected = Color(0xFFE4D6CF),
+            surfacePressed = Color(0xFFD8C5BC),
+            border = Color(0xFFD9C9C1),
+            divider = Color(0xFFE8DBD5),
+            textPrimary = Color(0xFF261A17),
+            textSecondary = Color(0xFF5D4C47),
+            accent = Color(0xFF962E1C),
             onAccent = Color(0xFFFFFFFF),
+            success = Color(0xFF2F6B3B),
+            warning = Color(0xFF8D5600),
+            error = Color(0xFFB31D3A),
+            onError = Color(0xFFFFFFFF),
         ),
     ),
+    // Rose Pine (Main / Dawn): low-saturation plum-velvet editorial palette.
     PaletteSeed(
         palette = ZifraPalette.RUBY,
-        dark = GraphiteDark.copy(
-            background = Color(0xFF110609),
-            surface = Color(0xFF1B0D12),
-            surfaceElevated = Color(0xFF241118),
-            surfaceSelected = Color(0xFF381B25),
-            surfacePressed = Color(0xFF4A2431),
-            border = Color(0xFF43222E),
-            divider = Color(0xFF2D1820),
-            textPrimary = Color(0xFFFFF3F5),
-            textSecondary = Color(0xFFC9A7AF),
-            accent = Color(0xFFFB7185),
-            onAccent = Color(0xFF2E0711),
+        dark = ZifraColorTokens(
+            isLight = false,
+            background = Color(0xFF191724),
+            surface = Color(0xFF221F32),
+            surfaceElevated = Color(0xFF2B273F),
+            surfaceSelected = Color(0xFF383250),
+            surfacePressed = Color(0xFF453E61),
+            border = Color(0xFF322D48),
+            divider = Color(0xFF2C2740),
+            textPrimary = Color(0xFFE8E4F3),
+            textSecondary = Color(0xFFABA4C4),
+            accent = Color(0xFFEBBCBA),
+            onAccent = Color(0xFF24161D),
+            success = Color(0xFF9CCFD8),
+            warning = Color(0xFFF6C177),
+            error = Color(0xFFF08CA8),
+            onError = Color(0xFF280C16),
         ),
-        light = GraphiteLight.copy(
-            background = Color(0xFFFDF4F5),
-            surface = Color(0xFFFFFFFF),
-            surfaceElevated = Color(0xFFFFF8F9),
-            surfaceSelected = Color(0xFFF8DFE4),
-            surfacePressed = Color(0xFFF1D1D8),
-            border = Color(0xFFEECBD2),
-            divider = Color(0xFFF3E0E4),
-            textPrimary = Color(0xFF261014),
-            textSecondary = Color(0xFF775761),
-            accent = Color(0xFFBE123C),
+        light = ZifraColorTokens(
+            isLight = true,
+            background = Color(0xFFFAF4ED),
+            surface = Color(0xFFFFFCF8),
+            surfaceElevated = Color(0xFFF4ECE5),
+            surfaceSelected = Color(0xFFEBDFD7),
+            surfacePressed = Color(0xFFE0CFC5),
+            border = Color(0xFFE6D9D0),
+            divider = Color(0xFFEDE3DC),
+            textPrimary = Color(0xFF3A344E),
+            textSecondary = Color(0xFF5F5873),
+            accent = Color(0xFF883640),
             onAccent = Color(0xFFFFFFFF),
+            success = Color(0xFF24667A),
+            warning = Color(0xFF8C5A08),
+            error = Color(0xFFA82C4C),
+            onError = Color(0xFFFFFFFF),
+        ),
+    ),
+    // Catppuccin Mocha / Latte: velvety espresso-purple base, pastel mauve accent.
+    PaletteSeed(
+        palette = ZifraPalette.SAPPHIRE,
+        dark = ZifraColorTokens(
+            isLight = false,
+            background = Color(0xFF181825),
+            surface = Color(0xFF212132),
+            surfaceElevated = Color(0xFF2A2A3F),
+            surfaceSelected = Color(0xFF363650),
+            surfacePressed = Color(0xFF424260),
+            border = Color(0xFF303048),
+            divider = Color(0xFF2B2B40),
+            textPrimary = Color(0xFFCDD6F4),
+            textSecondary = Color(0xFFA4ACC9),
+            accent = Color(0xFFCFAFF8),
+            onAccent = Color(0xFF191326),
+            success = Color(0xFFA6E3A1),
+            warning = Color(0xFFF9E2AF),
+            error = Color(0xFFF38BA8),
+            onError = Color(0xFF280D17),
+        ),
+        light = ZifraColorTokens(
+            isLight = true,
+            background = Color(0xFFEAECEF),
+            surface = Color(0xFFFFFFFF),
+            surfaceElevated = Color(0xFFECE9F3),
+            surfaceSelected = Color(0xFFDFD8EC),
+            surfacePressed = Color(0xFFD2C8E6),
+            border = Color(0xFFD2CCE0),
+            divider = Color(0xFFE1DCEB),
+            textPrimary = Color(0xFF282538),
+            textSecondary = Color(0xFF534F6B),
+            accent = Color(0xFF6A32B3),
+            onAccent = Color(0xFFFFFFFF),
+            success = Color(0xFF2E6F2B),
+            warning = Color(0xFF8C5500),
+            error = Color(0xFFB52248),
+            onError = Color(0xFFFFFFFF),
         ),
     ),
 )
 
 object ZifraColors {
+    private val hexRegex = Regex("^#[0-9A-Fa-f]{6}$")
+
+    fun parseHexColor(hex: String?): Color? {
+        val clean = hex?.trim() ?: return null
+        if (!hexRegex.matches(clean)) return null
+        val rgb = clean.substring(1).toLongOrNull(16) ?: return null
+        return Color((0xFF000000L or rgb).toInt())
+    }
+
+    /** Relative WCAG contrast ratio between [fg] and [bg]. */
+    fun contrastRatio(fg: Color, bg: Color): Float {
+        val l1 = fg.luminance()
+        val l2 = bg.luminance()
+        return (maxOf(l1, l2) + 0.05f) / (minOf(l1, l2) + 0.05f)
+    }
+
+    /**
+     * Harmonizes a user-picked custom accent color onto [base] while guaranteeing readable
+     * `onAccent` and >= 3:1 contrast against `surface`.
+     */
+    fun applyCustomAccent(base: ZifraColorTokens, accentHex: String?): ZifraColorTokens {
+        val raw = parseHexColor(accentHex) ?: return base
+        // Nudge lightness toward readable range for dark/light surfaces without mutating hue.
+        var adjusted = raw
+        val target = if (base.isLight) Color(0xFF101318) else Color(0xFFF4F4F5)
+        repeat(6) {
+            if (contrastRatio(adjusted, base.surface) < 3.4f) {
+                adjusted = lerp(adjusted, target, 0.16f)
+            }
+        }
+        val darkInk = Color(0xFF0D0F14)
+        val onAccent = if (contrastRatio(darkInk, adjusted) >= contrastRatio(Color.White, adjusted)) {
+            darkInk
+        } else {
+            Color.White
+        }
+        return base.copy(
+            accent = adjusted,
+            onAccent = onAccent,
+            isMonochrome = false,
+        )
+    }
+
+    fun fromDynamicScheme(
+        scheme: ColorScheme,
+        isLight: Boolean,
+        amoled: Boolean,
+        customAccentHex: String? = null,
+    ): ZifraColorTokens {
+        val statusBase = if (isLight) GraphiteLight else GraphiteDark
+        val bg = if (amoled && !isLight) Color.Black else scheme.background
+        val surface = if (amoled && !isLight) lerp(Color.Black, scheme.surfaceContainerLow, 0.72f) else scheme.surfaceContainerLow
+        val elevated = if (amoled && !isLight) lerp(Color.Black, scheme.surfaceContainer, 0.80f) else scheme.surfaceContainer
+        val selected = if (amoled && !isLight) lerp(Color.Black, scheme.surfaceContainerHigh, 0.84f) else scheme.surfaceContainerHigh
+        val base = ZifraColorTokens(
+            isLight = isLight,
+            background = bg,
+            surface = surface,
+            surfaceElevated = elevated,
+            surfaceSelected = selected,
+            surfacePressed = scheme.surfaceContainerHighest,
+            border = scheme.outlineVariant,
+            divider = lerp(surface, scheme.outlineVariant, 0.65f),
+            textPrimary = scheme.onBackground,
+            textSecondary = scheme.onSurfaceVariant,
+            accent = scheme.primary,
+            onAccent = scheme.onPrimary,
+            success = statusBase.success,
+            warning = statusBase.warning,
+            error = statusBase.error,
+            onError = statusBase.onError,
+        )
+        return applyCustomAccent(base, customAccentHex)
+    }
+
     fun tokens(
         palette: ZifraPalette,
         mode: ThemeMode,
         systemDark: Boolean = false,
+        customAccentHex: String? = null,
     ): ZifraColorTokens {
         val seed = seeds.first { it.palette == palette }
         val dark = when (mode) {
@@ -248,11 +383,19 @@ object ZifraColors {
             ThemeMode.DARK, ThemeMode.AMOLED -> true
         }
         val base = if (dark) seed.dark else seed.light
-        return if (mode == ThemeMode.AMOLED) {
-            base.copy(background = Color.Black)
+        val sized = if (mode == ThemeMode.AMOLED) {
+            base.copy(
+                background = Color.Black,
+                surface = lerp(Color.Black, base.surface, 0.68f),
+                surfaceElevated = lerp(Color.Black, base.surfaceElevated, 0.76f),
+                surfaceSelected = lerp(Color.Black, base.surfaceSelected, 0.80f),
+                border = lerp(Color.Black, base.border, 0.55f),
+                divider = lerp(Color.Black, base.divider, 0.55f),
+            )
         } else {
             base
         }
+        return applyCustomAccent(sized, customAccentHex)
     }
 
     fun materialScheme(tokens: ZifraColorTokens): ColorScheme =
@@ -262,11 +405,11 @@ object ZifraColors {
                 onPrimary = tokens.onAccent,
                 primaryContainer = tokens.surfaceSelected,
                 onPrimaryContainer = tokens.textPrimary,
-                secondary = tokens.accent,
-                onSecondary = tokens.onAccent,
-                secondaryContainer = tokens.surfaceSelected,
+                secondary = tokens.surfaceSelected,
+                onSecondary = tokens.textPrimary,
+                secondaryContainer = tokens.surfaceElevated,
                 onSecondaryContainer = tokens.textPrimary,
-                tertiary = tokens.accent,
+                tertiary = tokens.scheduleAccent,
                 onTertiary = tokens.onAccent,
                 background = tokens.background,
                 onBackground = tokens.textPrimary,
@@ -297,11 +440,11 @@ object ZifraColors {
                 onPrimary = tokens.onAccent,
                 primaryContainer = tokens.surfaceSelected,
                 onPrimaryContainer = tokens.textPrimary,
-                secondary = tokens.accent,
-                onSecondary = tokens.onAccent,
-                secondaryContainer = tokens.surfaceSelected,
+                secondary = tokens.surfaceSelected,
+                onSecondary = tokens.textPrimary,
+                secondaryContainer = tokens.surfaceElevated,
                 onSecondaryContainer = tokens.textPrimary,
-                tertiary = tokens.accent,
+                tertiary = tokens.scheduleAccent,
                 onTertiary = tokens.onAccent,
                 background = tokens.background,
                 onBackground = tokens.textPrimary,

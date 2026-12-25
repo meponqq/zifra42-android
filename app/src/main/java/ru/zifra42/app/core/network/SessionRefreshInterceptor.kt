@@ -3,6 +3,7 @@ package ru.zifra42.app.core.network
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 /**
  * Single-retry OkHttp interceptor that refreshes an expired `X-Session-Token`
@@ -21,8 +22,9 @@ class SessionRefreshInterceptor(
         } else {
             original
         }
-        val response = chain.proceed(sanitizedRequest)
+        val response = stripChallengeDocument(chain.proceed(sanitizedRequest))
         if (response.code != 401 ||
+            response.headers.isChallengePage() ||
             alreadyRetried ||
             staleToken.isNullOrBlank() ||
             sanitizedRequest.url.encodedPath.contains("/api/app-auth/")
@@ -39,7 +41,21 @@ class SessionRefreshInterceptor(
         val retryRequest = sanitizedRequest.newBuilder()
             .header(SESSION_HEADER, freshToken)
             .build()
-        return chain.proceed(retryRequest)
+        return stripChallengeDocument(chain.proceed(retryRequest))
+    }
+
+    private fun stripChallengeDocument(response: Response): Response {
+        if (!response.headers.isChallengePage()) return response
+        // Never feed an interactive HTML document to a typed API converter or replay it as
+        // an expired credential. Keep the challenge header so the caller can explain the stop.
+        response.close()
+        return response.newBuilder()
+            .code(if (response.isSuccessful) 403 else response.code)
+            .removeHeader("Content-Type")
+            .removeHeader("Content-Encoding")
+            .header("Content-Length", "0")
+            .body(ByteArray(0).toResponseBody())
+            .build()
     }
 
     companion object {

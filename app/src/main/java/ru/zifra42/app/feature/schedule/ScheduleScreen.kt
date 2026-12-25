@@ -57,6 +57,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -106,6 +107,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -118,18 +120,18 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.data.LoadFailureKind
 import ru.zifra42.app.core.data.userMessage
 import ru.zifra42.app.core.calendar.ScheduleIcs
 import ru.zifra42.app.core.datastore.LessonNotesStore
 import ru.zifra42.app.core.datastore.lessonNoteKey
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.LocalZifraBackground
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBrandLogo
 import ru.zifra42.app.core.designsystem.ZifraButton
@@ -143,7 +145,6 @@ import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSkeleton
 import ru.zifra42.app.core.designsystem.ZifraSpacing
-import ru.zifra42.app.core.designsystem.ZifraToolbarButton
 import ru.zifra42.app.core.designsystem.ZifraTypography
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
 import ru.zifra42.app.core.designsystem.zifraPressScale
@@ -195,7 +196,7 @@ fun ScheduleRoute(
     autoDayReminders: Boolean = false,
     favoriteGroups: List<String> = emptyList(),
     onToggleFavoriteGroup: ((String) -> Unit)? = null,
-    allowGroupSelection: Boolean = true,
+    allowGroupSelection: Boolean = false,
     lessonNotesStore: LessonNotesStore? = null,
     initialOpenBells: Boolean = false,
     onOpenBellsConsumed: () -> Unit = {},
@@ -408,16 +409,28 @@ fun ScheduleRoute(
     )
 
     when (sheet) {
-        ScheduleSheet.BELLS -> BellsSheet(
-            nowMinutes = currentCollegeMinute(),
-            lessons = state.day?.lessons.orEmpty().filter {
-                !it.isCancelled && (state.subgroup == 0 || it.subgroup == 0 || it.subgroup == state.subgroup)
-            },
-            group = state.group,
-            subgroup = state.subgroup,
-            isToday = state.selectedDate == CollegeTime.now().toLocalDate(),
-            onDismiss = { sheet = null },
-        )
+        ScheduleSheet.BELLS -> {
+            val today = CollegeTime.now().toLocalDate()
+            val sourceDay = when (state.viewMode) {
+                ScheduleViewMode.DAY -> state.day
+                ScheduleViewMode.WEEK -> state.week?.days?.firstOrNull { it.date == today }
+            }?.takeIf {
+                it.date == today && it.group == state.group && it.subgroup == state.subgroup &&
+                    it.dataAvailable && !it.eiosRequired && !it.pendingConfirmation
+            }
+            val currentLoadError = if (state.viewMode == ScheduleViewMode.DAY) state.dayError else state.weekError
+            val knownToday = sourceDay != null && (currentLoadError == null || sourceDay.isOffline)
+            BellsSheet(
+                nowMinutes = currentCollegeMinute(),
+                lessons = sourceDay?.lessons.orEmpty(),
+                group = state.group,
+                subgroup = state.subgroup,
+                isToday = state.selectedDate == today,
+                personalScheduleAvailable = knownToday,
+                cachedSchedule = sourceDay?.isOffline == true,
+                onDismiss = { sheet = null },
+            )
+        }
         ScheduleSheet.SEARCH -> {
             LaunchedEffect(Unit) { viewModel.ensureWeekLoaded() }
             ScheduleSearchSheet(
@@ -451,6 +464,12 @@ fun ScheduleRoute(
                     sheet = null
                 },
                 onDismiss = { sheet = null },
+                onOpenWeek = if (state.viewMode == ScheduleViewMode.DAY) {
+                    {
+                        viewModel.setViewMode(ScheduleViewMode.WEEK)
+                        sheet = null
+                    }
+                } else null,
                 onExportIcs = if (canExport) {
                     {
                         sheet = null
@@ -554,23 +573,11 @@ fun ScheduleScreenContent(
     val latestCallbacks by rememberUpdatedState(callbacks)
     val latestAnimationsEnabled by rememberUpdatedState(animationsEnabled)
     val latestHaptics by rememberUpdatedState(haptics)
-    val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
-        colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
-    val topGlowEndPx = with(LocalDensity.current) { 220.dp.toPx() }
-    val accentGlow = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.11f)
+    val effectiveToday = if (nowMinutesOverride != null) state.selectedDate else CollegeTime.now().toLocalDate()
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.background)
-            .drawWithCache {
-                val glowBrush = if (accentGlow.alpha > 0f) {
-                    Brush.verticalGradient(listOf(accentGlow, Color.Transparent), endY = topGlowEndPx)
-                } else {
-                    null
-                }
-                onDrawBehind { if (glowBrush != null) drawRect(glowBrush) }
-            }
             .pointerInput(Unit) {
                 val threshold = 64.dp.toPx()
                 val flickVelocityThreshold = 650f
@@ -613,7 +620,7 @@ fun ScheduleScreenContent(
                             } else if (!isPast && crossedThreshold) {
                                 crossedThreshold = false
                             }
-                            val damped = 96f * kotlin.math.tanh(totalX / 220f)
+                            val damped = 56f * kotlin.math.tanh(totalX / 220f)
                             scope.launch { swipeOffsetX.snapTo(damped) }
                         }
                     }
@@ -631,7 +638,7 @@ fun ScheduleScreenContent(
                             if (latestAnimationsEnabled) {
                                 swipeOffsetX.animateTo(
                                     0f,
-                                    spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
+                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
                                 )
                             } else {
                                 swipeOffsetX.snapTo(0f)
@@ -665,37 +672,57 @@ fun ScheduleScreenContent(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         item(key = "header", contentType = "header") {
+                            val dayForSummary = when (state.viewMode) {
+                                ScheduleViewMode.DAY -> state.day
+                                ScheduleViewMode.WEEK -> state.week?.days?.firstOrNull { it.date == state.selectedDate }
+                            }
                             TopBrandRow(
                                 state = state,
+                                today = effectiveToday,
+                                canShare = dayForSummary?.dataAvailable == true,
                                 onGroupClick = callbacks.onGroupClick,
                                 onToday = callbacks.onToday,
                                 onSearchClick = callbacks.onSearchClick,
                                 onBellsClick = callbacks.onBellsClick,
+                                onShareClick = callbacks.onShareDay,
                             )
                         }
                         item(key = "date", contentType = "date") {
-                            ScheduleControlsRow(state.selectedDate, state.viewMode, callbacks.onCalendarClick, callbacks.onModeChange)
-                        }
-                        item(key = "strip", contentType = "strip") {
-                            WeekCalendar(
+                            val weekLabel = state.week?.days?.takeIf { state.viewMode == ScheduleViewMode.WEEK && it.isNotEmpty() }?.let { days ->
+                                val first = days.first().date
+                                val last = days.last().date
+                                if (first.month == last.month) {
+                                    "${first.dayOfMonth}-${last.dayOfMonth} ${CollegeTime.formatDayMonth(last).substringAfter(' ')}"
+                                } else {
+                                    "${CollegeTime.formatDayMonth(first)}-${CollegeTime.formatDayMonth(last)}"
+                                }
+                            }
+                            val (summaryText, updateLabel) = rememberScheduleSummary(state, refreshing)
+                            ScheduleControlsRow(
                                 selectedDate = state.selectedDate,
-                                onDateSelected = callbacks.onDateSelected,
-                                modifier = Modifier.tourTarget("tour_schedule"),
+                                viewMode = state.viewMode,
+                                onCalendarClick = callbacks.onCalendarClick,
+                                onModeChange = callbacks.onModeChange,
+                                weekLabel = weekLabel,
+                                summaryText = summaryText,
+                                updateLabel = updateLabel,
+                                refreshing = refreshing,
                             )
                         }
-                        item(key = "summary", contentType = "summary") {
-                            ScheduleSummaryRow(
-                                state = state,
-                                refreshing = refreshing,
-                                onPreviousDay = callbacks.onPreviousDay,
-                                onNextDay = callbacks.onNextDay,
-                                onShareDay = callbacks.onShareDay,
-                            )
+                        if (state.viewMode == ScheduleViewMode.DAY) {
+                            item(key = "strip", contentType = "strip") {
+                                WeekCalendar(
+                                    selectedDate = state.selectedDate,
+                                    today = effectiveToday,
+                                    onDateSelected = callbacks.onDateSelected,
+                                    modifier = Modifier.tourTarget("tour_schedule"),
+                                )
+                            }
                         }
                         if (state.viewMode == ScheduleViewMode.DAY) {
                             dayContent(
                                 state = state,
-                                today = if (nowMinutesOverride != null) state.selectedDate else CollegeTime.now().toLocalDate(),
+                                today = effectiveToday,
                                 nowMinutes = nowMinutes,
                                 nowSecondsOverride = nowMinutesOverride?.times(60),
                                 density = density,
@@ -706,6 +733,7 @@ fun ScheduleScreenContent(
                         } else {
                             weekContent(
                                 state = state,
+                                today = effectiveToday,
                                 swipeOffsetProvider = { swipeOffsetX.value },
                                 callbacks = callbacks,
                             )
@@ -735,16 +763,10 @@ private fun SwipeDayPeekIndicator(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZifraColors.current
-    val animationsEnabled = LocalZifraAnimationsEnabled.current
     val visible by remember { derivedStateOf { kotlin.math.abs(offsetProvider()) / 64f > 0.08f } }
     if (!visible) return
     val goingPrev by remember { derivedStateOf { offsetProvider() > 0f } }
     val committed by remember { derivedStateOf { (kotlin.math.abs(offsetProvider()) / 64f).coerceIn(0f, 1f) >= 0.85f } }
-    val commitPop by animateFloatAsState(
-        targetValue = if (committed && animationsEnabled) 1.12f else 1f,
-        animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
-        label = "swipeCommitPop",
-    )
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -753,7 +775,7 @@ private fun SwipeDayPeekIndicator(
                 .graphicsLayer {
                     val progress = (kotlin.math.abs(offsetProvider()) / 64f).coerceIn(0f, 1f)
                     alpha = progress
-                    val s = (0.78f + 0.22f * progress) * commitPop
+                    val s = 0.86f + 0.14f * progress
                     scaleX = s
                     scaleY = s
                 }
@@ -802,133 +824,77 @@ private fun currentCollegeMinute(): Int {
 @Composable
 private fun TopBrandRow(
     state: ScheduleUiState,
+    canShare: Boolean,
     onGroupClick: () -> Unit,
     onToday: () -> Unit,
     onSearchClick: () -> Unit,
     onBellsClick: () -> Unit,
+    onShareClick: () -> Unit,
+    today: LocalDate = CollegeTime.now().toLocalDate(),
 ) {
     val colors = LocalZifraColors.current
     val density = LocalDensity.current
     val isWide = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
-    val isToday = state.selectedDate == CollegeTime.now().toLocalDate()
+    val isToday = state.selectedDate == today
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         // На планшете тот же знак уже стоит в навигационном рельсе слева.
         if (!isWide) {
             ZifraBrandLogo(size = 30.dp, cornerRadius = 8.dp)
-            Spacer(Modifier.width(2.dp))
+            Spacer(Modifier.width(4.dp))
         }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp),
-            contentAlignment = Alignment.CenterStart,
+        val canOpenSubgroups = state.hasSubgroups && state.group.isNotBlank()
+        Row(
+            modifier = Modifier.weight(1f)
+                .clip(ZifraShapes.small)
+                .then(
+                    if (canOpenSubgroups) {
+                        Modifier.clickable(role = Role.Button, onClick = onGroupClick)
+                    } else {
+                        Modifier
+                    },
+                )
+                .heightIn(min = 48.dp)
+                .padding(start = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Surface(
-                modifier = Modifier
-                    .clip(ZifraShapes.full)
-                    .clickable(role = Role.Button, onClick = onGroupClick),
-                shape = ZifraShapes.full,
-                color = colors.surface,
-                contentColor = colors.textPrimary,
-                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                state.group.ifBlank { "Выбрать группу" },
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (state.group.isNotBlank() && density.fontScale < 1.3f && !state.isDemo) {
-                                Text(
-                                    subgroupLabel(state.subgroup),
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (state.isDemo) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(ZifraShapes.full)
-                                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        "демо",
-                                        color = colors.scheduleAccent,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                        if (state.group.isNotBlank() && density.fontScale >= 1.3f && !state.isDemo) {
-                            Text(
-                                subgroupLabel(state.subgroup),
-                                color = colors.textSecondary,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Icon(
-                        ZifraIcons.Expand,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = colors.textSecondary,
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(
+                    state.group.ifBlank { "Загрузка…" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (canOpenSubgroups) {
+                    Text(
+                        subgroupLabel(state.subgroup),
+                        color = colors.textSecondary, style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (canOpenSubgroups) {
+                Icon(ZifraIcons.Expand, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.textSecondary)
             }
         }
         if (!isToday) {
             Box(
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(ZifraShapes.full)
+                modifier = Modifier.clip(ZifraShapes.small)
                     .clickable(role = Role.Button, onClick = onToday)
-                    .semantics { contentDescription = "Сегодня" },
+                    .semantics { contentDescription = "Сегодня" }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    shape = ZifraShapes.full,
-                    color = colors.scheduleAccent.copy(alpha = 0.14f),
-                    contentColor = colors.scheduleAccent,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.scheduleAccent.copy(alpha = 0.35f)),
-                ) {
-                    Text(
-                        text = "Сегодня",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.scheduleAccent,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                }
+                Text("Сегодня", style = MaterialTheme.typography.labelLarge, color = colors.scheduleAccent)
             }
         }
-        ZifraToolbarButton(
+        ZifraIconButton(
             icon = ZifraIcons.Clock,
             contentDescription = "Расписание звонков",
             onClick = onBellsClick,
@@ -936,10 +902,18 @@ private fun TopBrandRow(
             modifier = Modifier.tourTarget("tour_bells"),
         )
         if (state.day != null || state.week != null) {
-            ZifraToolbarButton(
+            ZifraIconButton(
                 icon = ZifraIcons.Search,
                 contentDescription = "Поиск по расписанию",
                 onClick = onSearchClick,
+                tint = colors.textSecondary,
+            )
+        }
+        if (canShare) {
+            ZifraIconButton(
+                icon = ZifraIcons.Share,
+                contentDescription = "Поделиться расписанием",
+                onClick = onShareClick,
                 tint = colors.textSecondary,
             )
         }
@@ -957,19 +931,64 @@ fun DateSelector(
     selectedDate: LocalDate,
     onCalendarClick: () -> Unit,
     modifier: Modifier = Modifier,
+    overrideLabel: String? = null,
+    summaryText: String? = null,
+    updateLabel: String = "",
+    refreshing: Boolean = false,
 ) {
     val colors = LocalZifraColors.current
-    Row(
-        modifier = modifier.clip(ZifraShapes.small)
-            .clickable(role = Role.Button, onClick = onCalendarClick).heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    Column(
+        modifier = modifier
+            .clip(ZifraShapes.small)
+            .clickable(role = Role.Button, onClickLabel = "Открыть календарь", onClick = onCalendarClick)
+            .heightIn(min = 48.dp)
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
-        Text(CollegeTime.formatDayMonth(selectedDate), style = MaterialTheme.typography.titleLarge,
-            color = colors.textPrimary, fontWeight = FontWeight.Bold)
-        Text(CollegeTime.weekdayShortCapital(selectedDate), style = MaterialTheme.typography.labelMedium,
-            color = colors.textSecondary)
-        Icon(ZifraIcons.Expand, null, Modifier.size(16.dp), tint = colors.textSecondary)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                overrideLabel ?: CollegeTime.formatDayMonth(selectedDate),
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (overrideLabel == null) {
+                Text(
+                    CollegeTime.weekdayShortCapital(selectedDate),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textSecondary,
+                )
+            }
+            Icon(ZifraIcons.Expand, null, Modifier.size(16.dp), tint = colors.textSecondary)
+        }
+        val meta = listOfNotNull(summaryText?.takeIf { it.isNotBlank() }, updateLabel.takeIf { it.isNotBlank() }).joinToString(" · ")
+        if (meta.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (refreshing && updateLabel.isNotEmpty()) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(9.dp),
+                        strokeWidth = 1.5.dp,
+                        color = colors.textSecondary,
+                    )
+                }
+                Text(
+                    text = meta,
+                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -979,6 +998,10 @@ private fun ScheduleControlsRow(
     viewMode: ScheduleViewMode,
     onCalendarClick: () -> Unit,
     onModeChange: (ScheduleViewMode) -> Unit,
+    weekLabel: String? = null,
+    summaryText: String? = null,
+    updateLabel: String = "",
+    refreshing: Boolean = false,
 ) {
     val modes: @Composable (Modifier) -> Unit = { modifier ->
         ZifraSegmentedControl(
@@ -991,14 +1014,14 @@ private fun ScheduleControlsRow(
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth < 328.dp || LocalDensity.current.fontScale > 1.15f) {
-            Column {
-                DateSelector(selectedDate, onCalendarClick)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DateSelector(selectedDate, onCalendarClick, overrideLabel = weekLabel, summaryText = summaryText, updateLabel = updateLabel, refreshing = refreshing)
                 modes(Modifier.fillMaxWidth())
             }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                DateSelector(selectedDate, onCalendarClick, Modifier.weight(1f))
-                modes(Modifier.width(148.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DateSelector(selectedDate, onCalendarClick, Modifier.weight(1f), overrideLabel = weekLabel, summaryText = summaryText, updateLabel = updateLabel, refreshing = refreshing)
+                modes(Modifier.width(140.dp))
             }
         }
     }
@@ -1009,57 +1032,45 @@ fun WeekCalendar(
     selectedDate: LocalDate,
     onDateSelected: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    today: LocalDate = CollegeTime.now().toLocalDate(),
 ) {
     val colors = LocalZifraColors.current
-    val animationsEnabled = LocalZifraAnimationsEnabled.current
-    val fullWeek = CollegeTime.calendarWeek(selectedDate)
-    val today = CollegeTime.now().toLocalDate()
-    val startIdx = if (fullWeek.indexOf(selectedDate) == 6) 1 else 0
-    val days = fullWeek.subList(startIdx, (startIdx + 6).coerceAtMost(fullWeek.size))
-    val selectedIdx = days.indexOf(selectedDate).coerceAtLeast(0)
-    val slidePos by animateFloatAsState(
-        targetValue = selectedIdx.toFloat(),
-        animationSpec = if (animationsEnabled) ZifraMotion.bouncySpring() else snap(),
-        label = "weekStripPill",
-    )
-    val gap = 4.dp
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val count = days.size.coerceAtLeast(1)
-        val cellWidth = (maxWidth - gap * (count - 1)) / count
-        Box(
-            modifier = Modifier
-                .width(cellWidth)
-                .height(54.dp)
-                .graphicsLayer {
-                    val gapPx = gap.toPx()
-                    translationX = slidePos * (size.width + gapPx)
-                }
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.scheduleAccent.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(bottom = 6.dp)
-                    .fillMaxWidth(0.54f)
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(colors.scheduleAccent),
-            )
+    val days = remember(selectedDate) {
+        val week = CollegeTime.calendarWeek(selectedDate)
+        if (selectedDate == week.last()) week.takeLast(6) else week.take(6)
+    }
+    val shape = RoundedCornerShape(16.dp)
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surface)
+            .border(1.dp, colors.border, shape)
+            .padding(4.dp),
+    ) {
+        // Keep six tap targets without clipping numbers in split-screen or at large font scales.
+        val minCellWidth = maxOf(48.dp, with(LocalDensity.current) { 31.sp.toDp() })
+        val columns = (maxWidth / minCellWidth).toInt().coerceIn(1, days.size).let {
+            when {
+                it >= days.size -> days.size
+                it >= 3 -> 3
+                else -> it
+            }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-        ) {
-            days.forEach { date ->
-                WeekDayCell(
-                    date = date,
-                    selected = date == selectedDate,
-                    isToday = date == today,
-                    colors = colors,
-                    onClick = { if (date != selectedDate) onDateSelected(date) },
-                    modifier = Modifier.weight(1f),
-                )
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            days.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { date ->
+                        WeekDayCell(
+                            date = date,
+                            selected = date == selectedDate,
+                            isToday = date == today,
+                            colors = colors,
+                            onClick = { if (date != selectedDate) onDateSelected(date) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
     }
@@ -1074,48 +1085,52 @@ private fun WeekDayCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val ink = if (selected) colors.onAccent else colors.textPrimary
+    val description = remember(date, isToday) {
+        val full = CollegeTime.formatFull(date)
+        if (isToday) "Сегодня, $full" else full
+    }
     Column(
         modifier = modifier
-            .heightIn(min = 54.dp)
             .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) colors.scheduleAccent else Color.Transparent)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .semantics { contentDescription = description }
+            .heightIn(min = 52.dp)
+            .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.Center,
     ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            if (isToday) {
+                Box(Modifier.size(4.dp).clip(CircleShape).background(ink))
+            }
+            Text(
+                CollegeTime.weekdayShortCapital(date),
+                modifier = Modifier.clearAndSetSemantics {},
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) ink else colors.textSecondary,
+                maxLines = 1,
+            )
+        }
         Text(
-            text = CollegeTime.weekdayShortCapital(date),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isToday || selected) colors.textPrimary else colors.textSecondary,
+            date.dayOfMonth.toString(),
+            modifier = Modifier.clearAndSetSemantics {},
+            style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
+            fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Medium,
+            color = ink,
             maxLines = 1,
-        )
-        Text(
-            text = date.dayOfMonth.toString(),
-            style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium).copy(
-                fontWeight = if (selected || isToday) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = if (selected || isToday) colors.textPrimary else colors.textSecondary,
-            maxLines = 1,
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.24f)
-                .height(3.dp)
-                .clip(CircleShape)
-                .background(if (!selected && isToday) colors.textSecondary else Color.Transparent),
         )
     }
 }
 
-@Composable
-private fun ScheduleSummaryRow(
+private fun rememberScheduleSummary(
     state: ScheduleUiState,
     refreshing: Boolean,
-    onPreviousDay: () -> Unit,
-    onNextDay: () -> Unit,
-    onShareDay: () -> Unit,
-) {
-    val colors = LocalZifraColors.current
+): Pair<String, String> {
     val dayForSummary = when (state.viewMode) {
         ScheduleViewMode.DAY -> state.day
         ScheduleViewMode.WEEK -> state.week?.days?.firstOrNull { it.date == state.selectedDate }
@@ -1126,18 +1141,12 @@ private fun ScheduleSummaryRow(
     val summary = when {
         state.viewMode == ScheduleViewMode.WEEK && state.week != null -> {
             val days = state.week.days
+            val studyDays = days.count { it.dataAvailable && it.lessons.isNotEmpty() }
+            val totalPairs = days.sumOf { d -> d.lessons.filter { !it.isCancelled }.map { it.pairNumber }.distinct().size }
             if (days.isEmpty()) "Неделя"
-            else {
-                val first = days.first().date
-                val last = days.last().date
-                if (first.month == last.month) {
-                    "Неделя · ${first.dayOfMonth}-${last.dayOfMonth} ${CollegeTime.formatDayMonth(last).substringAfter(' ')}"
-                } else {
-                    "Неделя · ${CollegeTime.formatDayMonth(first)} - ${CollegeTime.formatDayMonth(last)}"
-                }
-            }
+            else "$studyDays дн. · $totalPairs ${pairWord(totalPairs)}"
         }
-        dayForSummary == null -> if (state.dayError != null || state.weekError != null) "Расписание недоступно" else "Загружаем расписание"
+        dayForSummary == null -> if (state.dayError != null || state.weekError != null) "Недоступно" else "Загрузка…"
         lessons.isEmpty() -> "Пар нет"
         else -> {
             val start = active.minOfOrNull { it.startMinutes } ?: 0
@@ -1146,64 +1155,14 @@ private fun ScheduleSummaryRow(
             "$pairCount ${pairWord(pairCount)}$range"
         }
     }
-    val lastUpdated = if (state.viewMode == ScheduleViewMode.DAY) state.dayUpdatedAt else state.weekUpdatedAt
     val updateLabel = when {
-        dayForSummary == null -> if (state.isDemo) "Демо-режим" else "Расписание колледжа"
+        dayForSummary == null -> ""
         refreshing -> "Обновляем…"
-        state.viewMode == ScheduleViewMode.DAY && state.dayError != null -> "Показаны сохранённые данные"
-        state.viewMode == ScheduleViewMode.WEEK && state.weekError != null -> "Показаны сохранённые данные"
-        state.isDemo -> ""
-        lastUpdated != null -> "Обновлено в $lastUpdated"
-        else -> "Расписание колледжа"
+        state.viewMode == ScheduleViewMode.DAY && state.dayError != null -> "Кэш"
+        state.viewMode == ScheduleViewMode.WEEK && state.weekError != null -> "Кэш"
+        else -> ""
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        SummaryText(summary, updateLabel, refreshing, Modifier.weight(1f))
-        if (dayForSummary?.dataAvailable == true) {
-            ZifraToolbarButton(
-                icon = ZifraIcons.Share,
-                contentDescription = "Поделиться расписанием",
-                onClick = onShareDay,
-                tint = colors.textSecondary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SummaryText(
-    summary: String,
-    updateLabel: String,
-    refreshing: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalZifraColors.current
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = if (LocalDensity.current.fontScale >= 1.5f) summary.replace(" · ", "\n") else summary,
-            style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge).copy(fontWeight = FontWeight.SemiBold),
-            color = colors.textPrimary,
-        )
-        if (updateLabel.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (refreshing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(10.dp),
-                    strokeWidth = 1.5.dp,
-                    color = colors.textSecondary,
-                )
-            }
-            Text(
-                text = updateLabel,
-                style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                color = colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+    return summary to updateLabel
 }
 
 private fun LazyListScope.dayContent(
@@ -1239,13 +1198,14 @@ private fun LazyListScope.dayContent(
     } else if (day.isOffline) {
         item(key = "day-offline", contentType = "notice") {
             InlineNotice(
-                text = "Показаны сохранённые данные. Обновите расписание, когда появится сеть.",
+                text = "Показаны сохранённые данные. Нажмите «Обновить», чтобы запросить свежее расписание.",
                 actionLabel = "Обновить",
                 onAction = callbacks.onRefresh,
             )
         }
     }
-    if (day.isChanged) {
+    val dayIsLiveHero = day.date == today && day.lessons.any { !it.isCancelled && it.startMinutes > 0 }
+    if (day.isChanged && !dayIsLiveHero) {
         item(key = "day-changed", contentType = "notice") {
             ScheduleChangesBanner(
                 day = day,
@@ -1276,7 +1236,6 @@ private fun LazyListScope.dayContent(
         return
     }
     item(key = "timeline-day-host", contentType = "timeline") {
-        val colors = LocalZifraColors.current
         val animationsEnabled = LocalZifraAnimationsEnabled.current
         val inspection = LocalInspectionMode.current
         AnimatedContent(
@@ -1288,102 +1247,62 @@ private fun LazyListScope.dayContent(
                     fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                 } else {
                     val forward = targetState.date >= initialState.date
-                    (slideInHorizontally(ZifraMotion.settle()) { w -> if (forward) w / 5 else -w / 5 } +
-                        scaleIn(ZifraMotion.quick(), initialScale = 0.985f) +
-                        fadeIn(tween(170))) togetherWith
-                        (slideOutHorizontally(tween(130)) { w -> if (forward) -w / 6 else w / 6 } +
-                            fadeOut(tween(110)))
+                    (slideInHorizontally(tween(160, easing = ZifraMotion.standardEase)) { w -> if (forward) w / 14 else -w / 14 } +
+                        fadeIn(tween(150, easing = ZifraMotion.standardEase))) togetherWith
+                        fadeOut(tween(90, easing = ZifraMotion.standardEase))
                 }
             },
             label = "dayTimelineTransition",
         ) { targetDay ->
             var expanded by rememberSaveable(targetDay.date, targetDay.group, targetDay.subgroup) { mutableStateOf(false) }
             val targetMinute = scheduleMinute(targetDay.date, today, nowMinutes)
-            val pastLessons = if (targetDay.date == today) targetDay.lessons.takeWhile {
-                !it.isCancelled && it.endMinutes in 1..targetMinute
-            } else emptyList()
-            val pastCount = pastLessons.size
-            val fold = pastCount in 1 until targetDay.lessons.size
-            val chevronRotation by animateFloatAsState(
-                targetValue = if (expanded) 180f else 0f,
-                animationSpec = if (animationsEnabled) ZifraMotion.settle() else snap(),
-                label = "pastChevron",
-            )
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-            ) {
-                if (targetDay.date == today && targetDay.lessons.any { !it.isCancelled && it.startMinutes > 0 }) {
-                    ScheduleLiveHeroCard(
-                        lessons = targetDay.lessons,
-                        onOpenBells = callbacks.onBellsClick,
-                        nowSecondsOverride = nowSecondsOverride,
-                    )
-                }
-                ScheduleTimeline(
-                    lessons = if (fold) targetDay.lessons.drop(pastCount) else targetDay.lessons,
-                    nowMinutes = targetMinute,
-                    density = density,
-                    embedded = false,
-                    date = targetDay.date,
-                    notesByKey = notesByKey,
-                    onLessonClick = { callbacks.onLessonClick(it, targetDay.date) },
-                )
-                if (fold) {
-                    AnimatedVisibility(
-                        visible = expanded,
-                        enter = if (animationsEnabled) {
-                            fadeIn(tween(180)) + expandVertically(tween(220))
-                        } else {
-                            EnterTransition.None
-                        },
-                        exit = if (animationsEnabled) {
-                            fadeOut(tween(120)) + shrinkVertically(tween(180))
-                        } else {
-                            ExitTransition.None
-                        },
-                    ) {
-                        Column(modifier = Modifier.padding(top = 2.dp)) {
-                            ScheduleTimeline(
-                                lessons = pastLessons,
-                                nowMinutes = targetMinute,
-                                density = density,
-                                embedded = false,
-                                date = targetDay.date,
-                                notesByKey = notesByKey,
-                                onLessonClick = { callbacks.onLessonClick(it, targetDay.date) },
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(ZifraShapes.control)
-                            .background(colors.surface)
-                            .border(1.dp, colors.border, ZifraShapes.control)
-                            .clickable(role = Role.Button) { expanded = !expanded }
-                            .heightIn(min = 48.dp).padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            if (expanded) "Скрыть прошедшие пары" else "Прошедшие пары · $pastCount",
-                            modifier = Modifier.weight(1f),
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Icon(
-                            ZifraIcons.Expand,
-                            null,
-                            Modifier.graphicsLayer { rotationZ = chevronRotation },
-                            tint = colors.textSecondary,
-                        )
-                    }
-                }
+            val isToday = targetDay.date == today
+            val allSlots = remember(targetDay.lessons) { groupSubgroupLessons(targetDay.lessons) }
+            val (pastSlots, activeAndUpcoming) = allSlots.partition { isToday && it.hasEnded(targetMinute) }
+            val nextKey = if (isToday) {
+                ru.zifra42.app.core.model.nextLessonKey(targetDay.lessons, targetMinute)
+            } else {
+                null
             }
+            val heroSlot = if (isToday) activeAndUpcoming.firstOrNull { !it.primary.isCancelled } else null
+            val listSlots = when {
+                heroSlot != null -> activeAndUpcoming.filterNot { it === heroSlot }
+                else -> activeAndUpcoming
+            }
+            val noteKeyFn: (Lesson) -> String = { item ->
+                lessonNoteKey(targetDay.date, item.pairNumber, item.discipline)
+            }
+            val tomorrowFirst = state.week?.days
+                ?.firstOrNull { it.date == targetDay.date.plusDays(1) && it.dataAvailable }
+                ?.lessons
+                ?.filterNot { it.isCancelled }
+                ?.minByOrNull { it.startMinutes }
+
+            val heroTimeline = heroSlot?.let {
+                ru.zifra42.app.core.model.timelineFor(it.primary, targetMinute, nextKey)
+            }
+            ScheduleDayPanel(
+                heroSlot = heroSlot,
+                heroTimeline = heroTimeline,
+                listSlots = listSlots,
+                pastSlots = pastSlots,
+                pastExpanded = expanded,
+                onTogglePast = { expanded = !expanded },
+                notesByKey = notesByKey,
+                onLessonClick = { callbacks.onLessonClick(it, targetDay.date) },
+                tomorrowFirst = tomorrowFirst,
+                isFinishedToday = isToday && heroSlot == null && pastSlots.any { !it.primary.isCancelled },
+                onTomorrowClick = callbacks.onNextDay,
+                liveProgress = nowSecondsOverride == null,
+                noteKeyProvider = noteKeyFn,
+            )
         }
     }
 }
 
 private fun LazyListScope.weekContent(
     state: ScheduleUiState,
+    today: LocalDate = CollegeTime.now().toLocalDate(),
     swipeOffsetProvider: () -> Float,
     callbacks: ScheduleCallbacks,
 ) {
@@ -1416,7 +1335,7 @@ private fun LazyListScope.weekContent(
         Box(modifier = Modifier.graphicsLayer { translationX = swipeOffsetProvider() }) {
             ZifraWeekDayCard(
                 day = day,
-                isToday = day.date == CollegeTime.now().toLocalDate(),
+                isToday = day.date == today,
                 onLessonClick = { callbacks.onLessonClick(it, day.date) },
             )
         }
@@ -1484,8 +1403,8 @@ private fun ScheduleChangesBanner(
     val allCancelled = changed.isNotEmpty() && changed.all { it.isCancelled }
     val tone = if (allCancelled) colors.error else colors.warning
     val icon = if (allCancelled) ZifraIcons.Warning else ZifraIcons.Refresh
-    val cardColor = lerp(colors.surface, tone, if (colors.isLight) 0.05f else 0.06f)
-    val borderColor = tone.copy(alpha = if (colors.isLight) 0.28f else 0.30f)
+    val cardColor = lerp(colors.surface, tone, if (colors.isLight) 0.03f else 0.04f)
+    val borderColor = tone.copy(alpha = if (colors.isLight) 0.22f else 0.22f)
     val interactionSource = remember { MutableInteractionSource() }
     var expanded by rememberSaveable(day.date) { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
@@ -1760,7 +1679,7 @@ private fun WeekSkeleton() {
 }
 
 private fun dayShareText(day: ScheduleDay): String = buildString {
-    appendLine("Расписание · ${day.group.ifBlank { "группа не выбрана" }}")
+    appendLine("Расписание · ${day.group.ifBlank { "Zifra 42" }}")
     appendLine(CollegeTime.formatDayMonthWeekday(day.date).replaceFirstChar(Char::titlecase))
     if (day.lessons.isEmpty()) {
         append("Пар нет - свободный день")

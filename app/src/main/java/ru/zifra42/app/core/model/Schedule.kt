@@ -180,6 +180,7 @@ data class ScheduleDayDto(
     val is_offline: Boolean = false,
     val data_available: Boolean = false,
     val eios_required: Boolean = false,
+    val phone_offline: Boolean = false,
     val is_changed: Boolean = false,
     val cache_time: String? = null,
     val rate_limited: Boolean = false,
@@ -199,6 +200,7 @@ data class WeekDto(
     val monday: String? = null,
     val rate_limited: Boolean = false,
     val cooldown_seconds: Int? = null,
+    val phone_offline: Boolean = false,
     val days: List<ScheduleDayDto> = emptyList(),
 )
 
@@ -215,10 +217,21 @@ data class BellDto(
 )
 
 @Serializable
+data class GroupSubgroupsDto(
+    val ids: List<Int> = emptyList(),
+)
+
+@Serializable
+data class GroupMetaDto(
+    val subgroups: GroupSubgroupsDto? = null,
+)
+
+@Serializable
 data class GroupsResponse(
     val all_groups: List<String> = emptyList(),
     val default_group: String? = null,
     val schedule_access_required: Boolean = false,
+    val group_meta: Map<String, GroupMetaDto> = emptyMap(),
 )
 
 @Serializable

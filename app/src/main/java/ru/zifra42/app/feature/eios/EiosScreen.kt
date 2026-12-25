@@ -58,6 +58,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.semantics.heading
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -100,12 +105,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.zifra42.app.core.data.EiosActionResult
 import ru.zifra42.app.core.data.EiosAttachment
-import ru.zifra42.app.core.data.EiosChatMessage
 import ru.zifra42.app.core.data.EiosChatPeer
 import ru.zifra42.app.core.data.EiosChatThread
 import ru.zifra42.app.core.data.EiosCourse
@@ -122,6 +130,7 @@ import ru.zifra42.app.core.data.EiosTask
 import ru.zifra42.app.core.data.EiosTaskBucket
 import ru.zifra42.app.core.designsystem.ZifraColorTokens
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.LocalZifraBackground
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
 import ru.zifra42.app.core.designsystem.ZifraButton
@@ -264,6 +273,7 @@ fun EiosScreen(
     isAuthenticated: Boolean = false,
     hasAccessToken: Boolean = false,
     eiosRepository: EiosRepository? = null,
+    viewModel: EiosViewModel? = null,
     onOpenAuth: () -> Unit = {},
 ) {
     val colors = LocalZifraColors.current
@@ -291,72 +301,116 @@ fun EiosScreen(
     }
 
     val useRealData = !isDemo && isAuthenticated && hasAccessToken && eiosRepository != null
-    var realLoading by remember { mutableStateOf(false) }
-    var realError by remember { mutableStateOf<String?>(null) }
-    var realSnapshot by remember {
-        mutableStateOf<EiosSnapshot?>(if (useRealData) eiosRepository.cachedSnapshotOrNull() else null)
+    val vmState = viewModel?.state?.collectAsStateWithLifecycle()?.value
+    var localLoading by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+    var localSnapshot by remember {
+        mutableStateOf<EiosSnapshot?>(if (useRealData && viewModel == null) eiosRepository.cachedSnapshotOrNull() else null)
     }
     var realRefreshKey by remember { mutableIntStateOf(0) }
-    var tasksStageLoading by remember { mutableStateOf(false) }
-    var coursesStageLoading by remember { mutableStateOf(false) }
-    var chatStageLoading by remember { mutableStateOf(false) }
+    var localDeadlinesLoading by remember { mutableStateOf(false) }
+    var localRoomsLoading by remember { mutableStateOf(false) }
+    var localCoursesLoading by remember { mutableStateOf(false) }
+    var localChatLoading by remember { mutableStateOf(false) }
     var chatRefreshKey by remember { mutableIntStateOf(0) }
     var pendingTeacherQuery by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(useRealData, realRefreshKey) {
+    val realLoading = if (viewModel != null) vmState?.loading ?: false else localLoading
+    val realError = if (viewModel != null) vmState?.error else localError
+    val realSnapshot = if (viewModel != null) vmState?.snapshot else localSnapshot
+    val deadlinesStageLoading = if (viewModel != null) vmState?.deadlinesLoading ?: false else localDeadlinesLoading
+    val roomsStageLoading = if (viewModel != null) vmState?.roomsLoading ?: false else localRoomsLoading
+    val tasksStageLoading = deadlinesStageLoading || roomsStageLoading
+    val coursesStageLoading = if (viewModel != null) vmState?.coursesLoading ?: false else localCoursesLoading
+    val chatStageLoading = if (viewModel != null) vmState?.chatLoading ?: false else localChatLoading
+
+    LaunchedEffect(viewModel, useRealData, realRefreshKey) {
+        if (viewModel != null) return@LaunchedEffect
         if (!useRealData) {
-            realLoading = false
-            realError = null
-            realSnapshot = null
-            tasksStageLoading = false
-            coursesStageLoading = false
-            chatStageLoading = false
+            localLoading = false
+            localError = null
+            localSnapshot = null
+            localDeadlinesLoading = false
+            localRoomsLoading = false
+            localCoursesLoading = false
+            localChatLoading = false
             return@LaunchedEffect
         }
         val force = realRefreshKey > 0
-        if (realSnapshot == null) {
-            eiosRepository.cachedSnapshotOrNull()?.let { realSnapshot = it }
+        if (localSnapshot == null) {
+            eiosRepository.cachedSnapshotOrNull()?.let { localSnapshot = it }
         }
-        realLoading = realSnapshot == null
-        realError = null
+        localLoading = localSnapshot == null
+        // All secondary sections are pending until their own actual response arrives.
+        // Do not infer an empty list from the initial journal-only snapshot.
+        localDeadlinesLoading = true
+        localRoomsLoading = true
+        localCoursesLoading = true
+        localChatLoading = true
         // Stage 1: fetch grades first so UI opens almost immediately.
         when (val result = eiosRepository.loadGradesStage(force = force)) {
             is EiosLoadResult.Success -> {
-                realSnapshot = result.snapshot
-                realLoading = false
-                if (!result.snapshot.linked) return@LaunchedEffect
+                localError = null
+                localSnapshot = result.snapshot
+                localLoading = false
+                if (!result.snapshot.linked) {
+                    localDeadlinesLoading = false
+                    localRoomsLoading = false
+                    localCoursesLoading = false
+                    localChatLoading = false
+                    return@LaunchedEffect
+                }
             }
             EiosLoadResult.NotAuthenticated -> {
-                realSnapshot = null
-                realError = "Сессия истекла. Войдите снова."
-                realLoading = false
+                localSnapshot = null
+                localError = "Сессия истекла. Войдите снова."
+                localLoading = false
+                localDeadlinesLoading = false
+                localRoomsLoading = false
+                localCoursesLoading = false
+                localChatLoading = false
                 return@LaunchedEffect
             }
             is EiosLoadResult.Error -> {
-                if (realSnapshot == null) realError = result.message
-                realLoading = false
+                // Keep the cached journal visible, but do not imply this refresh succeeded.
+                localError = result.message
+                localLoading = false
+                localDeadlinesLoading = false
+                localRoomsLoading = false
+                localCoursesLoading = false
+                localChatLoading = false
                 return@LaunchedEffect
             }
         }
-        // Stage 2: load tasks + rooms right after grades for the urgent card.
-        tasksStageLoading = true
-        eiosRepository.loadTasksAndRoomsStage()?.let { realSnapshot = it }
-        tasksStageLoading = false
-        // Stage 3: gently warm courses & chat in background without blocking grades.
-        coursesStageLoading = true
-        eiosRepository.loadCoursesStage()?.let { realSnapshot = it }
-        coursesStageLoading = false
-        delay(250L)
-        chatStageLoading = true
-        eiosRepository.loadChatThreadsStage(sync = force)?.let { realSnapshot = it }
-        chatStageLoading = false
+        // Stage 2: run secondary sections independently so a slow/503 endpoint
+        // never freezes Courses or Chat spinners forever.
+        coroutineScope {
+            launch {
+                eiosRepository.loadDeadlinesStage()?.let { localSnapshot = it }
+                localDeadlinesLoading = false
+            }
+            launch {
+                eiosRepository.loadRoomsStage()?.let { localSnapshot = it }
+                localRoomsLoading = false
+            }
+            launch {
+                delay(200L)
+                eiosRepository.loadCoursesStage()?.let { localSnapshot = it }
+                localCoursesLoading = false
+            }
+            launch {
+                delay(400L)
+                eiosRepository.loadChatThreadsStage(sync = force)?.let { localSnapshot = it }
+                localChatLoading = false
+            }
+        }
     }
 
-    LaunchedEffect(useRealData, chatRefreshKey) {
-        if (!useRealData || chatRefreshKey == 0) return@LaunchedEffect
-        chatStageLoading = true
-        eiosRepository.loadChatThreadsStage(sync = true)?.let { realSnapshot = it }
-        chatStageLoading = false
+    LaunchedEffect(viewModel, useRealData, chatRefreshKey) {
+        if (viewModel != null || !useRealData || chatRefreshKey == 0) return@LaunchedEffect
+        localChatLoading = true
+        eiosRepository.loadChatThreadsStage(sync = true)?.let { localSnapshot = it }
+        localChatLoading = false
     }
 
     fun selectTab(target: EiosTab) {
@@ -382,81 +436,56 @@ fun EiosScreen(
         )
     }
 
-    val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
-        colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
-    val topGlowEndPx = with(LocalDensity.current) { 200.dp.toPx() }
-    val glowColor = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.08f)
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .drawWithCache {
-                val glowBrush = if (glowColor.alpha > 0f) {
-                    Brush.verticalGradient(colors = listOf(glowColor, Color.Transparent), endY = topGlowEndPx)
-                } else {
-                    null
-                }
-                onDrawBehind { if (glowBrush != null) drawRect(glowBrush) }
-            },
+        modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        LazyColumn(
-            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = ZifraSpacing.screenHorizontal,
-                end = ZifraSpacing.screenHorizontal,
-                top = ZifraSpacing.md,
-                bottom = ZifraSpacing.xxl,
-            ),
-            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .padding(top = ZifraSpacing.md),
         ) {
-            item(key = "title", contentType = "title") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("ЭИОС", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
-                            if (isDemo) {
-                                Spacer(Modifier.width(ZifraSpacing.sm))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(ZifraShapes.tiny)
-                                        .background(colors.scheduleAccent.copy(alpha = 0.14f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        "демо",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.scheduleAccent,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ZifraSpacing.screenHorizontal),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "ЭИОС",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = colors.textPrimary,
+                    )
+                    realSnapshot?.group?.takeIf(String::isNotBlank)?.let { group ->
                         Text(
-                            text = when {
-                                isDemo -> "Примеры данных, курсов и материалов"
-                                realSnapshot?.group != null -> "Журнал · ${realSnapshot?.group}"
-                                else -> "Учёба, задания и материалы"
-                            },
+                            text = "Журнал · $group",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                         )
                     }
-                    if (useRealData) {
-                        ZifraToolbarButton(
-                            icon = ZifraIcons.Refresh,
-                            contentDescription = "Обновить данные ЭИОС",
-                            onClick = { if (!realLoading) realRefreshKey += 1 },
-                            tint = colors.textSecondary,
-                        )
-                    }
+                }
+                if (useRealData) {
+                    val updating = realLoading || tasksStageLoading || coursesStageLoading || chatStageLoading
+                    ZifraToolbarButton(
+                        icon = ZifraIcons.Refresh,
+                        contentDescription = if (updating) "Обновляем данные ЭИОС" else "Обновить данные ЭИОС",
+                        onClick = {
+                            if (!updating) {
+                                if (viewModel != null) viewModel.refreshAll() else realRefreshKey += 1
+                            }
+                        },
+                        enabled = !updating,
+                        tint = colors.textSecondary,
+                    )
                 }
             }
+            Spacer(Modifier.height(ZifraSpacing.md))
+
             if (!isDemo && !useRealData) {
-                item(key = "locked", contentType = "locked") {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ZifraSpacing.screenHorizontal)) {
                     ZifraEmptyState(
                         icon = ZifraIcons.Lock,
                         title = if (isAuthenticated) "ЭИОС пока не привязан" else "Войдите для доступа к ЭИОС",
@@ -466,32 +495,38 @@ fun EiosScreen(
                     )
                 }
             } else if (useRealData && realLoading && realSnapshot == null) {
-                item(key = "real-loading", contentType = "real-loading") {
-                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
-                        repeat(3) {
-                            ZifraCard {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(84.dp)
-                                        .background(colors.surfaceSelected.copy(alpha = 0.4f)),
-                                )
-                            }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = ZifraSpacing.screenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                ) {
+                    repeat(3) {
+                        ZifraCard {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(84.dp)
+                                    .background(colors.surfaceSelected.copy(alpha = 0.4f)),
+                            )
                         }
                     }
                 }
-            } else if (useRealData && realError != null && realSnapshot == null) {
-                item(key = "real-error", contentType = "real-error") {
+            } else if (useRealData && realError != null && realSnapshot?.linked != true) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ZifraSpacing.screenHorizontal)) {
                     ZifraEmptyState(
                         icon = ZifraIcons.Warning,
                         title = "Не удалось загрузить ЭИОС",
                         message = realError ?: "Проверьте соединение и повторите.",
                         actionLabel = "Повторить",
-                        onAction = { realRefreshKey += 1 },
+                        onAction = {
+                            if (viewModel != null) viewModel.refreshAll() else realRefreshKey += 1
+                        },
                     )
                 }
             } else if (useRealData && realSnapshot?.linked == false) {
-                item(key = "real-unlinked", contentType = "real-unlinked") {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ZifraSpacing.screenHorizontal)) {
                     ZifraEmptyState(
                         icon = ZifraIcons.Lock,
                         title = "ЭИОС пока не привязан",
@@ -501,18 +536,54 @@ fun EiosScreen(
                     )
                 }
             } else {
-                item(key = "tabs", contentType = "tabs") {
-                    val unreadTotal = realSnapshot?.threads?.sumOf { it.unread.coerceAtLeast(0) } ?: 0
-                    val pendingTasksCount = realSnapshot?.tasks?.count {
-                        !it.completed && (it.bucket == EiosTaskBucket.OVERDUE || it.bucket == EiosTaskBucket.SOON)
-                    } ?: 0
-                    val tabLabel: (EiosTab) -> String = { item ->
-                        when {
-                            item == EiosTab.TASKS && pendingTasksCount > 0 -> "${item.label} · $pendingTasksCount"
-                            item == EiosTab.CHAT && unreadTotal > 0 -> "${item.label} · $unreadTotal"
-                            else -> item.label
+                val staleReason = realError?.takeIf { useRealData && realSnapshot?.linked == true }
+                val staleMessage = staleReason?.let { "Показаны сохранённые данные. $it" }
+                    ?: if (realSnapshot?.phoneOffline == true) {
+                        "Телефон с ЭИОС офлайн. Показаны сохранённые данные; новые появятся после восстановления связи."
+                    } else {
+                        null
+                    }
+                if (staleMessage != null) {
+                    ZifraCard(
+                        color = colors.warning.copy(alpha = 0.10f),
+                        borderColor = colors.warning.copy(alpha = 0.35f),
+                        modifier = Modifier.padding(horizontal = ZifraSpacing.screenHorizontal),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                        ) {
+                            Icon(
+                                imageVector = if (staleReason != null) ZifraIcons.Warning else ZifraIcons.WifiOff,
+                                contentDescription = null,
+                                tint = colors.warning,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = staleMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
                         }
                     }
+                    Spacer(Modifier.height(ZifraSpacing.md))
+                }
+                val unreadTotal = realSnapshot?.threads?.sumOf { it.unread.coerceAtLeast(0) } ?: 0
+                val pendingTasksCount = remember(realSnapshot?.tasks) {
+                    buildEiosStudyPlan(realSnapshot?.tasks.orEmpty()).items.count {
+                        it.state == StudyTaskState.OVERDUE || it.state == StudyTaskState.UPCOMING ||
+                            it.state == StudyTaskState.REVIEW
+                    }
+                }
+                val tabLabel: (EiosTab) -> String = { item ->
+                    when {
+                        item == EiosTab.TASKS && pendingTasksCount > 0 -> "${item.label} · $pendingTasksCount"
+                        item == EiosTab.CHAT && unreadTotal > 0 -> "${item.label} · $unreadTotal"
+                        else -> item.label
+                    }
+                }
+                Box(modifier = Modifier.padding(horizontal = ZifraSpacing.screenHorizontal)) {
                     if (largeText) {
                         ScrollableChipRow(
                             options = EiosTab.entries,
@@ -534,63 +605,142 @@ fun EiosScreen(
                         )
                     }
                 }
-                item(key = "tab-content", contentType = "tab-content") {
-                    HorizontalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 1,
-                        verticalAlignment = Alignment.Top,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { page ->
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
-                        ) {
-                            val snap = realSnapshot
-                            if (snap != null) {
-                                when (EiosTab.entries[page]) {
-                                    EiosTab.GRADES -> RealGradesSection(
-                                        snapshot = snap,
-                                        onOpenTasks = { selectTab(EiosTab.TASKS) },
-                                        onTaskClick = { activeRealTask = it },
-                                        onMessageTeacher = { teacher ->
-                                            pendingTeacherQuery = teacher
-                                            selectTab(EiosTab.CHAT)
-                                        },
-                                    )
-                                    EiosTab.TASKS -> {
-                                        if (tasksStageLoading && snap.tasks.isEmpty() && snap.rooms.isEmpty()) {
-                                            StageInlineLoader("Загрузка заданий и комнат...")
-                                        }
-                                        RealTasksSection(
+                Spacer(Modifier.height(ZifraSpacing.md))
+
+                // HorizontalPager owns viewport height; each tab has its own independent LazyColumn.
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) { page ->
+                    val pageListState = rememberLazyListState()
+                    val snap = realSnapshot
+                    LazyColumn(
+                        state = pageListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = ZifraSpacing.screenHorizontal,
+                            end = ZifraSpacing.screenHorizontal,
+                            bottom = ZifraSpacing.xxl,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                    ) {
+                        if (snap != null) {
+                            when (EiosTab.entries[page]) {
+                                EiosTab.GRADES -> item(key = "real-grades") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
+                                        RealGradesSection(
                                             snapshot = snap,
-                                            filter = taskFilter,
-                                            onFilterChange = { taskFilter = it },
+                                            tasksLoading = tasksStageLoading,
+                                            stale = realError != null || snap.phoneOffline,
+                                            onOpenTasks = { taskFilter = TaskFilter.ALL; selectTab(EiosTab.TASKS) },
                                             onTaskClick = { activeRealTask = it },
-                                            onRoomClick = { activeRealRoom = it },
+                                            onMessageTeacher = { teacher ->
+                                                pendingTeacherQuery = teacher
+                                                selectTab(EiosTab.CHAT)
+                                            },
                                         )
                                     }
-                                    EiosTab.COURSES -> {
-                                        if (coursesStageLoading && snap.courses.isEmpty()) {
-                                            StageInlineLoader("Загрузка онлайн-курсов...")
-                                        }
-                                        RealCoursesSection(snap, onCourseClick = { activeRealCourse = it })
-                                    }
-                                    EiosTab.CHAT -> RealChatSection(
-                                        snapshot = snap,
-                                        repository = eiosRepository,
-                                        loadingThreads = chatStageLoading,
-                                        initialPeerQuery = pendingTeacherQuery,
-                                        onConsumeInitialPeerQuery = { pendingTeacherQuery = null },
-                                        onRefreshThreads = { chatRefreshKey += 1 },
-                                        onThreadClick = { activeRealThread = it },
-                                    )
                                 }
-                            } else {
-                                when (EiosTab.entries[page]) {
-                                    EiosTab.GRADES -> GradesSection(onOpenTasks = { selectTab(EiosTab.TASKS) })
-                                    EiosTab.TASKS -> TasksSection(taskFilter) { taskFilter = it }
-                                    EiosTab.COURSES -> CoursesSection(onOpenMaterial = openDemoPdf)
-                                    EiosTab.CHAT -> ChatSection(onOpenChat = { activeChat = it })
+                                EiosTab.TASKS -> {
+                                    item(key = "real-tasks") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
+                                            RealTasksSection(
+                                                snapshot = snap,
+                                                deadlinesLoading = deadlinesStageLoading,
+                                                roomsLoading = roomsStageLoading,
+                                                stale = realError != null || snap.phoneOffline,
+                                                filter = taskFilter,
+                                                onFilterChange = { taskFilter = it },
+                                                onTaskClick = { activeRealTask = it },
+                                                onRoomClick = { activeRealRoom = it },
+                                                onRetryDeadlines = if (deadlinesStageLoading) null else ({
+                                                    if (viewModel != null) viewModel.retryDeadlines()
+                                                    else if (!tasksStageLoading) realRefreshKey += 1
+                                                }),
+                                                onRetryRooms = if (roomsStageLoading) null else ({
+                                                    if (viewModel != null) viewModel.retryRooms()
+                                                    else if (!tasksStageLoading) realRefreshKey += 1
+                                                }),
+                                            )
+                                        }
+                                    }
+                                }
+                                EiosTab.COURSES -> {
+                                    if (coursesStageLoading && snap.courses.isEmpty()) {
+                                        item(key = "courses-loader") { StageInlineLoader("Загрузка онлайн-курсов...") }
+                                    } else if (!snap.coursesAvailable) {
+                                        item(key = "courses-unavailable") {
+                                            ZifraEmptyState(
+                                                icon = ZifraIcons.Warning,
+                                                title = "Курсы временно недоступны",
+                                                message = "Не удалось загрузить онлайн-курсы ЭИОС.",
+                                                actionLabel = if (!coursesStageLoading) "Повторить обновление" else null,
+                                                onAction = {
+                                                    if (viewModel != null) viewModel.retryCourses()
+                                                    else if (!coursesStageLoading) realRefreshKey += 1
+                                                },
+                                            )
+                                        }
+                                    } else if (snap.courses.isEmpty()) {
+                                        item(key = "courses-empty") {
+                                            ZifraEmptyState(
+                                                icon = ZifraIcons.Eios,
+                                                title = if (realError != null || snap.phoneOffline) "Нет сохранённых курсов" else "Курсов пока нет",
+                                                message = if (realError != null || snap.phoneOffline) "Список онлайн-курсов не обновился."
+                                                    else "Список онлайн-курсов появится после назначения в ЭИОС.",
+                                            )
+                                        }
+                                    } else {
+                                        items(
+                                            items = snap.courses,
+                                            key = { "course-${it.id}-${it.title}" },
+                                            contentType = { "course-card" },
+                                        ) { course ->
+                                            RealCourseCard(course = course, onClick = { activeRealCourse = course })
+                                        }
+                                    }
+                                }
+                                EiosTab.CHAT -> item(key = "real-chat") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
+                                        RealChatSection(
+                                            snapshot = snap,
+                                            repository = eiosRepository,
+                                            loadingThreads = chatStageLoading,
+                                            stale = realError != null || snap.phoneOffline,
+                                            initialPeerQuery = pendingTeacherQuery,
+                                            onConsumeInitialPeerQuery = { pendingTeacherQuery = null },
+                                            onRefreshThreads = {
+                                                if (viewModel != null) viewModel.refreshChat(sync = true)
+                                                else if (!chatStageLoading) chatRefreshKey += 1
+                                            },
+                                            onThreadClick = { activeRealThread = it },
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            when (EiosTab.entries[page]) {
+                                EiosTab.GRADES -> item(key = "demo-grades") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
+                                        GradesSection(onOpenTasks = { selectTab(EiosTab.TASKS) })
+                                    }
+                                }
+                                EiosTab.TASKS -> item(key = "demo-tasks") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
+                                        TasksSection(taskFilter) { taskFilter = it }
+                                    }
+                                }
+                                EiosTab.COURSES -> items(
+                                    items = demoCourses,
+                                    key = { "demo-course-${it.title}" },
+                                    contentType = { "course-card" },
+                                ) { course ->
+                                    DemoCourseCard(course = course, onOpenMaterial = openDemoPdf)
+                                }
+                                EiosTab.CHAT -> item(key = "demo-chat") {
+                                    ChatSection(onOpenChat = { activeChat = it })
                                 }
                             }
                         }
@@ -608,7 +758,7 @@ fun EiosScreen(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(chat.title, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-                    Text("Демо-переписка (только чтение)", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                    Text("Только чтение", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
                 }
                 ZifraIconButton(
                     icon = ZifraIcons.Close,
@@ -707,18 +857,23 @@ private fun <T> ScrollableChipRow(
             val active = option == selected
             Surface(
                 onClick = { if (!active) onSelect(option) },
+                modifier = Modifier.heightIn(min = 44.dp),
                 shape = ZifraShapes.control,
-                color = if (active) colors.surfaceSelected else colors.surface,
-                border = BorderStroke(1.dp, if (active) colors.scheduleAccent.copy(alpha = 0.6f) else colors.border),
+                color = if (active) colors.surfaceSelected else colors.surfaceElevated,
+                border = if (active) BorderStroke(0.75.dp, colors.border) else null,
             ) {
-                Text(
-                    text = label(option),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (active) colors.textPrimary else colors.textSecondary,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                )
+                ) {
+                    Text(
+                        text = label(option),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) colors.textPrimary else colors.textSecondary,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -736,132 +891,79 @@ private fun EiosUrgentTaskCard(
     onClick: () -> Unit,
 ) {
     val colors = LocalZifraColors.current
-    val borderBrush = remember(dueTone, colors.border, colors.isLight) {
-        Brush.verticalGradient(
-            colors = listOf(
-                dueTone.copy(alpha = if (colors.isLight) 0.28f else 0.34f),
-                colors.border,
-            ),
-        )
-    }
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        interactionSource = interaction,
+        modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.985f),
         shape = ZifraShapes.card,
-        color = lerp(colors.surface, dueTone, if (colors.isLight) 0.04f else 0.06f),
-        border = BorderStroke(1.dp, borderBrush),
+        color = colors.surface,
+        border = BorderStroke(if (colors.isLight) 0.75.dp else 0.5.dp, colors.border),
+        shadowElevation = if (colors.isLight) 2.dp else 0.dp,
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawWithCache {
-                    val barW = 3.dp.toPx()
-                    val vPad = 14.dp.toPx()
-                    val barR = CornerRadius(barW / 2f, barW / 2f)
-                    onDrawBehind {
-                        val barH = (size.height - vPad * 2f).coerceAtLeast(12f)
-                        drawRoundRect(
-                            color = dueTone,
-                            topLeft = Offset(1.dp.toPx(), vPad),
-                            size = Size(barW, barH),
-                            cornerRadius = barR,
-                        )
-                    }
-                },
+                .padding(horizontal = ZifraSpacing.lg, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 13.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(dueTone.copy(alpha = 0.14f))
-                        .border(1.dp, dueTone.copy(alpha = 0.26f), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
+                Text(
+                    text = eyebrow,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = dueLabel.replaceFirstChar(Char::titlecase),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = dueTone,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = subjectMeta,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (trailingActionLabel != null && onTrailingAction != null) {
+                    Text(
+                        text = trailingActionLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = colors.accent,
+                        modifier = Modifier
+                            .clip(ZifraShapes.tiny)
+                            .clickable(onClick = onTrailingAction)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                } else {
                     Icon(
-                        imageVector = ZifraIcons.Task,
+                        imageVector = ZifraIcons.ChevronRight,
                         contentDescription = null,
-                        tint = dueTone,
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(18.dp),
                     )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = eyebrow,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (trailingActionLabel != null && onTrailingAction != null) {
-                            Text(
-                                text = trailingActionLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.scheduleAccent,
-                                modifier = Modifier
-                                    .clip(ZifraShapes.tiny)
-                                    .clickable(onClick = onTrailingAction)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = ZifraIcons.ChevronRight,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = subjectMeta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                    ) {
-                        Text(
-                            text = title,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(ZifraShapes.tiny)
-                                .background(dueTone.copy(alpha = 0.14f))
-                                .border(1.dp, dueTone.copy(alpha = 0.28f), ZifraShapes.tiny)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = dueLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = dueTone,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -885,149 +987,170 @@ private fun EiosKpiHeroCard(
         attendancePct >= 70 -> colors.warning
         else -> colors.error
     }
+    val customBgActive = LocalZifraBackground.current.active
     val gpaBadgeLabel = if (gpaNumeric >= 4.5) "Отлично" else "Цель 4,50"
-    val gpaBadgeTone = if (gpaNumeric >= 4.5) colors.success else colors.scheduleAccent
-    val heroBorder = remember(colors.isLight, colors.border) {
-        Brush.verticalGradient(
-            colors = listOf(
-                if (colors.isLight) colors.border else Color.White.copy(alpha = 0.11f),
-                colors.border,
-            ),
-        )
-    }
+    val gpaBadgeTone = if (gpaNumeric >= 4.5) colors.success else colors.textSecondary
+    val gpaBadgeBg = if (gpaNumeric >= 4.5) colors.success.copy(alpha = 0.14f) else colors.surfaceSelected
+    val gpaBarTone = if (gpaNumeric >= 4.5) colors.success else colors.scheduleAccent
     val clampedGpa = gpaProgress.coerceIn(0.04f, 1f)
     val clampedAtt = (attendancePct / 100f).coerceIn(0.04f, 1f)
     val trackColor = colors.surfaceSelected
-    val markerColor = colors.textSecondary.copy(alpha = 0.55f)
-    val gpaFillStart = gpaBadgeTone.copy(alpha = 0.72f)
-    val gpaFillEnd = gpaBadgeTone
+    val stackVertically = LocalDensity.current.fontScale >= 1.3f
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = ZifraShapes.card,
-        color = colors.surface,
-        border = BorderStroke(1.dp, heroBorder),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "Средний балл",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(ZifraShapes.tiny)
-                            .background(gpaBadgeTone.copy(alpha = 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = gpaBadgeLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = gpaBadgeTone,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = gpaText,
-                        style = ZifraTypography.tabular(MaterialTheme.typography.headlineLarge),
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "из 5,0",
-                        modifier = Modifier.padding(bottom = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                    )
-                }
+    val gpaColumn: @Composable (Modifier) -> Unit = { colMod ->
+        Column(modifier = colMod, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Средний балл",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .drawWithCache {
-                            val r = CornerRadius(size.height / 2f, size.height / 2f)
-                            val fillBrush = Brush.horizontalGradient(listOf(gpaFillStart, gpaFillEnd))
-                            val targetX = size.width * (4.5f / 5.0f)
-                            val dash = PathEffect.dashPathEffect(floatArrayOf(3f, 3f), 0f)
-                            onDrawBehind {
-                                drawRoundRect(color = trackColor, size = size, cornerRadius = r)
-                                drawRoundRect(
-                                    brush = fillBrush,
-                                    size = Size(size.width * clampedGpa, size.height),
-                                    cornerRadius = r,
-                                )
-                                drawLine(
-                                    color = markerColor,
-                                    start = Offset(targetX, -1.dp.toPx()),
-                                    end = Offset(targetX, size.height + 1.dp.toPx()),
-                                    strokeWidth = 1.5.dp.toPx(),
-                                    pathEffect = dash,
-                                )
-                            }
-                        },
-                )
-                if (groupRank != null && groupTotal != null) {
+                        .clip(ZifraShapes.tiny)
+                        .background(gpaBadgeBg)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
                     Text(
-                        text = "Место в группе: $groupRank из $groupTotal",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
+                        text = gpaBadgeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = gpaBadgeTone,
                         maxLines = 1,
                     )
                 }
             }
-            VerticalDivider(modifier = Modifier.height(78.dp), color = colors.divider)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Посещаемость",
+                    text = gpaText,
+                    style = ZifraTypography.tabular(MaterialTheme.typography.headlineLarge),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "из 5,0",
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
+            val kpiMarkerColor = colors.textSecondary.copy(alpha = 0.72f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .drawWithCache {
+                        val barH = 4.dp.toPx()
+                        val barTop = (size.height - barH) / 2f
+                        val r = CornerRadius(barH / 2f, barH / 2f)
+                        val targetX = size.width * (4.5f / 5.0f)
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(2.5.dp.toPx(), 2.dp.toPx()), 0f)
+                        onDrawBehind {
+                            drawRoundRect(
+                                color = trackColor,
+                                topLeft = Offset(0f, barTop),
+                                size = Size(size.width, barH),
+                                cornerRadius = r,
+                            )
+                            drawRoundRect(
+                                color = gpaBarTone,
+                                topLeft = Offset(0f, barTop),
+                                size = Size(size.width * clampedGpa, barH),
+                                cornerRadius = r,
+                            )
+                            drawLine(
+                                color = kpiMarkerColor,
+                                start = Offset(targetX, 0f),
+                                end = Offset(targetX, size.height),
+                                strokeWidth = 1.5.dp.toPx(),
+                                pathEffect = dash,
+                            )
+                        }
+                    },
+            )
+            if (groupRank != null && groupTotal != null) {
+                Text(
+                    text = "Место в группе: $groupRank из $groupTotal",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textSecondary,
                     maxLines = 1,
                 )
-                Text(
-                    text = "$attendancePct%",
-                    style = ZifraTypography.tabular(MaterialTheme.typography.headlineLarge),
-                    color = attendanceColor,
-                    fontWeight = FontWeight.Bold,
-                )
+            }
+        }
+    }
+
+    val attendanceColumn: @Composable (Modifier) -> Unit = { colMod ->
+        Column(modifier = colMod, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Посещаемость",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+            )
+            Text(
+                text = "$attendancePct%",
+                style = ZifraTypography.tabular(MaterialTheme.typography.headlineLarge),
+                color = if (attendancePct < 70) colors.error else colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(ZifraShapes.full)
+                    .background(trackColor),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            scaleX = clampedAtt
+                        }
                         .clip(ZifraShapes.full)
-                        .background(trackColor),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = clampedAtt
-                            }
-                            .clip(ZifraShapes.full)
-                            .background(attendanceColor),
-                    )
-                }
-                Text(
-                    text = "$missedHours ч проп. · $subjectsCount предм.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
+                        .background(attendanceColor),
                 )
+            }
+            Text(
+                text = "$missedHours ч проп. · $subjectsCount предм.",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+            )
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = ZifraShapes.card,
+        color = if (customBgActive) colors.surface.copy(alpha = if (colors.isLight) 0.90f else 0.88f) else colors.surface,
+        border = BorderStroke(if (colors.isLight) 0.75.dp else 0.5.dp, colors.border.copy(alpha = if (customBgActive) 0.72f else if (colors.isLight) 1f else 0.52f)),
+        shadowElevation = if (colors.isLight && !customBgActive) 2.dp else 0.dp,
+    ) {
+        if (stackVertically) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+            ) {
+                gpaColumn(Modifier.fillMaxWidth())
+                HorizontalDivider(color = colors.divider)
+                attendanceColumn(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+            ) {
+                gpaColumn(Modifier.weight(1f))
+                VerticalDivider(modifier = Modifier.height(78.dp), color = colors.divider)
+                attendanceColumn(Modifier.weight(1f))
             }
         }
     }
@@ -1041,8 +1164,7 @@ private fun GradeMarkPill(label: String, modifier: Modifier = Modifier) {
         modifier = modifier
             .defaultMinSize(minWidth = 28.dp)
             .clip(ZifraShapes.tiny)
-            .background(tone.copy(alpha = 0.15f))
-            .border(1.dp, tone.copy(alpha = 0.32f), ZifraShapes.tiny)
+            .background(tone.copy(alpha = 0.14f))
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1082,6 +1204,8 @@ private fun GradesSection(onOpenTasks: () -> Unit) {
         )
     }
 
+    var analyticsExpanded by rememberSaveable { mutableStateOf(false) }
+
     EiosUrgentTaskCard(
         eyebrow = "Что делать сегодня",
         subjectMeta = "Компьютерные сети · Задание",
@@ -1093,6 +1217,55 @@ private fun GradesSection(onOpenTasks: () -> Unit) {
         onClick = onOpenTasks,
     )
 
+    // Compact recent grades immediately after urgent work.
+    ZifraCard {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ZifraSpacing.lg, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Последние оценки",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            demoRecentGrades.take(3).forEachIndexed { idx, item ->
+                if (idx > 0) {
+                    HorizontalDivider(color = colors.divider, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ZifraSpacing.lg, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = item.subject,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${item.type} · ${item.dateShort}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    GradeMarkPill(item.grade)
+                }
+            }
+        }
+    }
+
     EiosKpiHeroCard(
         gpaText = "4,47",
         gpaNumeric = 4.47,
@@ -1102,29 +1275,70 @@ private fun GradesSection(onOpenTasks: () -> Unit) {
         subjectsCount = demoGrades.size,
     )
 
-    EiosAnalyticsCard(
-        grades = demoEiosGrades,
-        recentGrades = demoRecentGrades,
-        selectedSubject = selectedDemoSubject,
-        onSelectSubject = { subject ->
-            selectedDemoSubject = if (selectedDemoSubject == subject) null else subject
-        },
-    )
+    // Single expandable card containing header + divider + segmented analytics chart.
+    ZifraCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { analyticsExpanded = !analyticsExpanded }
+                .heightIn(min = 50.dp)
+                .padding(horizontal = ZifraSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Аналитика успеваемости",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            val chevronRot by animateFloatAsState(
+                targetValue = if (analyticsExpanded) 180f else 0f,
+                animationSpec = if (LocalZifraAnimationsEnabled.current) ZifraMotion.settle() else snap(),
+                label = "analyticsChevron",
+            )
+            Icon(
+                imageVector = ZifraIcons.Expand,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.graphicsLayer { rotationZ = chevronRot },
+            )
+        }
+        AnimatedVisibility(visible = analyticsExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = ZifraSpacing.lg, end = ZifraSpacing.lg, bottom = ZifraSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+            ) {
+                HorizontalDivider(color = colors.divider)
+                EiosAnalyticsCard(
+                    grades = demoEiosGrades,
+                    recentGrades = demoRecentGrades,
+                    selectedSubject = selectedDemoSubject,
+                    onSelectSubject = { subject ->
+                        selectedDemoSubject = if (selectedDemoSubject == subject) null else subject
+                    },
+                )
+            }
+        }
+    }
 
     demoGrades.forEach { grade ->
         val numericAvg = grade.average.replace(',', '.').toDoubleOrNull() ?: 0.0
         val gradeColor = subjectGpaColor(numericAvg, colors)
         val isSelected = selectedDemoSubject == grade.subject
+        val customBgActive = LocalZifraBackground.current.active
+        val baseGradeColor = if (isSelected) lerp(colors.surface, colors.scheduleAccent, 0.07f) else colors.surface
         Surface(
             onClick = { selectedDemoSubject = if (isSelected) null else grade.subject },
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics { stateDescription = "Средний балл ${grade.average}" },
             shape = ZifraShapes.card,
-            color = if (isSelected) lerp(colors.surface, colors.scheduleAccent, 0.08f) else colors.surface,
+            color = if (customBgActive) baseGradeColor.copy(alpha = if (colors.isLight) 0.90f else 0.88f) else baseGradeColor,
             border = BorderStroke(
-                width = 1.dp,
-                color = if (isSelected) colors.scheduleAccent.copy(alpha = 0.45f) else colors.border,
+                width = if (isSelected) 0.9.dp else 0.5.dp,
+                color = if (isSelected) colors.scheduleAccent.copy(alpha = 0.45f) else colors.border.copy(alpha = if (customBgActive) 0.72f else if (colors.isLight) 0.90f else 0.52f),
             ),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1156,7 +1370,6 @@ private fun GradesSection(onOpenTasks: () -> Unit) {
                                         .defaultMinSize(minWidth = 56.dp)
                                         .clip(ZifraShapes.control)
                                         .background(gradeColor.copy(alpha = 0.14f))
-                                        .border(1.dp, gradeColor.copy(alpha = 0.30f), ZifraShapes.control)
                                         .padding(horizontal = 10.dp, vertical = 5.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -1177,23 +1390,6 @@ private fun GradesSection(onOpenTasks: () -> Unit) {
                             }
                         }
                     }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(colors.surfaceElevated),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = (numericAvg / 5.0).toFloat().coerceIn(0.04f, 1f)
-                            }
-                            .background(gradeColor.copy(alpha = 0.78f)),
-                    )
                 }
             }
         }
@@ -1246,8 +1442,8 @@ private fun TasksSection(
             if (!animationsEnabled) {
                 fadeIn(tween(0)) togetherWith fadeOut(tween(0))
             } else {
-                (fadeIn(tween(180)) + slideInVertically(ZifraMotion.settle()) { it / 12 }) togetherWith
-                    fadeOut(tween(110))
+                fadeIn(tween(130, easing = ZifraMotion.standardEase)) togetherWith
+                    fadeOut(tween(80, easing = ZifraMotion.standardEase))
             }
         },
         label = "eiosTaskFilter",
@@ -1260,10 +1456,20 @@ private fun TasksSection(
                     message = "В этой выборке пока ничего нет. Выберите другой фильтр.",
                 )
             } else {
-                list.forEach { task ->
-                    val colors = LocalZifraColors.current
-                    ZifraCard {
-                        Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val colors = LocalZifraColors.current
+                ZifraCard {
+                    list.forEachIndexed { idx, task ->
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                color = colors.divider,
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(horizontal = ZifraSpacing.lg),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             Text(
                                 text = task.title.replace("№ ", "№\u00A0"),
                                 style = MaterialTheme.typography.titleMedium,
@@ -1301,64 +1507,63 @@ private fun TasksSection(
 }
 
 @Composable
-private fun CoursesSection(onOpenMaterial: (String) -> Unit) {
-    demoCourses.forEach { course ->
-        val colors = LocalZifraColors.current
-        val interaction = remember { MutableInteractionSource() }
-        Surface(
-            onClick = { onOpenMaterial(course.sampleFile) },
-            interactionSource = interaction,
-            modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.982f),
-            shape = ZifraShapes.card,
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.border),
-        ) {
-            Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Text(
-                        course.title,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = "${(course.progress * 100).toInt()}%",
-                        style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
-                        color = colors.scheduleAccent,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Text(course.meta, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+private fun DemoCourseCard(course: DemoCourse, onOpenMaterial: (String) -> Unit) {
+    val colors = LocalZifraColors.current
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = { onOpenMaterial(course.sampleFile) },
+        interactionSource = interaction,
+        modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.982f),
+        shape = ZifraShapes.card,
+        color = colors.surface,
+        border = BorderStroke(if (colors.isLight) 0.75.dp else 0.5.dp, colors.border.copy(alpha = if (colors.isLight) 1f else 0.52f)),
+        shadowElevation = if (colors.isLight) 2.dp else 0.dp,
+    ) {
+        Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    course.title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "${(course.progress * 100).toInt()}%",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
+                    color = colors.scheduleAccent,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(course.meta, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(ZifraShapes.full)
+                    .background(colors.surfaceSelected),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            scaleX = course.progress
+                        }
                         .clip(ZifraShapes.full)
-                        .background(colors.surfaceSelected),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = course.progress
-                            }
-                            .clip(ZifraShapes.full)
-                            .background(colors.scheduleAccent),
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(ZifraIcons.Eios, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = "Открыть пример материала (${course.sampleFile})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.scheduleAccent,
-                    )
-                }
+                        .background(colors.scheduleAccent),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(ZifraIcons.Eios, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                Text(
+                    text = "Открыть материал (${course.sampleFile})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.scheduleAccent,
+                )
             }
         }
     }
@@ -1367,12 +1572,13 @@ private fun CoursesSection(onOpenMaterial: (String) -> Unit) {
 @Composable
 private fun ChatSection(onOpenChat: (DemoChat) -> Unit) {
     val colors = LocalZifraColors.current
+    val customBgActive = LocalZifraBackground.current.active
     if (demoChats.isEmpty()) return
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = ZifraShapes.card,
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
+        color = if (customBgActive) colors.surface.copy(alpha = if (colors.isLight) 0.90f else 0.88f) else colors.surface,
+        border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (customBgActive) 0.72f else if (colors.isLight) 0.90f else 0.52f)),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             demoChats.forEachIndexed { index, chat ->
@@ -1496,6 +1702,17 @@ private fun CompactSearchBox(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZifraColors.current
+    val textState = rememberTextFieldState(initialText = value)
+    LaunchedEffect(value) {
+        if (textState.text.toString() != value) {
+            textState.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+    LaunchedEffect(textState) {
+        snapshotFlow { textState.text.toString() }.collect { current ->
+            if (current != value) onValueChange(current)
+        }
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = ZifraShapes.control,
@@ -1503,7 +1720,7 @@ private fun CompactSearchBox(
         border = BorderStroke(1.dp, colors.border),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1513,8 +1730,8 @@ private fun CompactSearchBox(
                 tint = colors.textSecondary,
                 modifier = Modifier.size(16.dp),
             )
-            Box(modifier = Modifier.weight(1f)) {
-                if (value.isEmpty()) {
+            Box(modifier = Modifier.weight(1f).padding(vertical = 10.dp)) {
+                if (textState.text.isEmpty()) {
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodySmall,
@@ -1524,24 +1741,31 @@ private fun CompactSearchBox(
                     )
                 }
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
+                    state = textState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
                     cursorBrush = SolidColor(colors.scheduleAccent),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (value.isNotEmpty()) {
-                Icon(
-                    imageVector = ZifraIcons.Close,
-                    contentDescription = "Очистить поиск",
-                    tint = colors.textSecondary,
+            if (textState.text.isNotEmpty()) {
+                Box(
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .clickable { onValueChange("") },
-                )
+                        .clickable(role = Role.Button) {
+                            textState.setTextAndPlaceCursorAtEnd("")
+                            onValueChange("")
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ZifraIcons.Close,
+                        contentDescription = "Очистить поиск",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
     }
@@ -1568,8 +1792,96 @@ private fun singleMarkColor(label: String, colors: ZifraColorTokens): Color {
 }
 
 @Composable
+private fun studyTaskTone(state: StudyTaskState): Color {
+    val colors = LocalZifraColors.current
+    return when (state) {
+        StudyTaskState.REVIEW, StudyTaskState.UPCOMING -> colors.warning
+        StudyTaskState.OVERDUE -> colors.error
+        StudyTaskState.COMPLETED -> colors.success
+        StudyTaskState.OPEN -> colors.textSecondary
+    }
+}
+
+@Composable
+private fun StudyPlanPreview(
+    plan: EiosStudyPlan,
+    available: Boolean,
+    loading: Boolean,
+    stale: Boolean,
+    onOpenTasks: () -> Unit,
+    onTaskClick: (EiosTask) -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    val pending = plan.pending
+    ZifraCard {
+        Column(Modifier.fillMaxWidth().padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Учебный план", Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+            when {
+                loading -> Text("Обновляем сроки", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                stale || !available -> Text("Не все сроки подтверждены", style = MaterialTheme.typography.bodySmall, color = colors.warning)
+                pending.isEmpty() -> Text("В доступном списке нет дел, требующих внимания.",
+                    style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            }
+            if (plan.items.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (state in StudyTaskState.entries) {
+                        val count = plan.count(state)
+                        if (count > 0) Text("${state.label} · $count",
+                            style = MaterialTheme.typography.labelMedium, color = studyTaskTone(state))
+                    }
+                }
+            }
+        }
+        pending.take(3).forEach { entry ->
+            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(enabled = entry.state != StudyTaskState.REVIEW, role = Role.Button) {
+                    onTaskClick(entry.task)
+                }
+                    .heightIn(min = 48.dp).padding(horizontal = ZifraSpacing.lg, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(resolveReadableTaskTitle(entry.task.title, entry.task.description, entry.task.subject),
+                        style = MaterialTheme.typography.titleSmall, color = colors.textPrimary,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(buildString {
+                        append(entry.task.subject)
+                        if (entry.state != StudyTaskState.REVIEW) {
+                            append(" · ")
+                            append(entry.task.dueLabel)
+                        }
+                    }, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (entry.state == StudyTaskState.REVIEW) "Сведения расходятся. Проверьте в предмете." else entry.state.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = studyTaskTone(entry.state))
+                }
+                if (entry.state != StudyTaskState.REVIEW) {
+                    Icon(ZifraIcons.ChevronRight, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenTasks)
+                .heightIn(min = 48.dp).padding(horizontal = ZifraSpacing.lg, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Все задания и предметы", Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)
+            Icon(ZifraIcons.ChevronRight, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
 private fun RealGradesSection(
     snapshot: EiosSnapshot,
+    tasksLoading: Boolean = false,
+    stale: Boolean = false,
     onOpenTasks: () -> Unit,
     onTaskClick: (EiosTask) -> Unit,
     onMessageTeacher: (String) -> Unit = {},
@@ -1582,38 +1894,16 @@ private fun RealGradesSection(
     var expandedSubject by rememberSaveable { mutableStateOf<String?>(null) }
     var showHistorySheet by remember { mutableStateOf(false) }
 
-    val urgentTask = remember(snapshot.tasks) {
-        snapshot.tasks
-            .filter { !it.completed }
-            .sortedWith(
-                compareBy<EiosTask>(
-                    {
-                        when (it.bucket) {
-                            EiosTaskBucket.OVERDUE -> 0
-                            EiosTaskBucket.SOON -> 1
-                            EiosTaskBucket.ACTIVE -> 2
-                        }
-                    },
-                    { if (it.dueLabel.contains("Без срока", ignoreCase = true)) 1 else 0 },
-                ),
-            )
-            .firstOrNull()
-    }
-    if (urgentTask != null) {
-        val dueTone = when (urgentTask.bucket) {
-            EiosTaskBucket.OVERDUE -> colors.error
-            EiosTaskBucket.SOON -> colors.warning
-            EiosTaskBucket.ACTIVE -> colors.scheduleAccent
-        }
-        EiosUrgentTaskCard(
-            eyebrow = "Что делать сегодня",
-            subjectMeta = urgentTask.subject,
-            title = resolveReadableTaskTitle(urgentTask.title, urgentTask.description, urgentTask.subject),
-            dueLabel = urgentTask.dueLabel,
-            dueTone = dueTone,
-            trailingActionLabel = "Все задания",
-            onTrailingAction = onOpenTasks,
-            onClick = { onTaskClick(urgentTask) },
+    val plan = remember(snapshot.tasks) { buildEiosStudyPlan(snapshot.tasks) }
+    StudyPlanPreview(plan = plan, available = snapshot.tasksAvailable, loading = tasksLoading,
+        stale = stale, onOpenTasks = onOpenTasks, onTaskClick = onTaskClick)
+
+    var analyticsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    if (snapshot.recentGrades.isNotEmpty()) {
+        RecentGradesCard(
+            grades = snapshot.recentGrades,
+            onOpenAll = { showHistorySheet = true },
         )
     }
 
@@ -1628,13 +1918,6 @@ private fun RealGradesSection(
         groupTotal = snapshot.groupTotal,
     )
 
-    if (snapshot.recentGrades.isNotEmpty()) {
-        RecentGradesCard(
-            grades = snapshot.recentGrades,
-            onOpenAll = { showHistorySheet = true },
-        )
-    }
-
     if (snapshot.grades.isEmpty()) {
         ZifraEmptyState(
             icon = ZifraIcons.Eios,
@@ -1644,15 +1927,53 @@ private fun RealGradesSection(
         return
     }
 
-    EiosAnalyticsCard(
-        grades = snapshot.grades,
-        recentGrades = snapshot.recentGrades,
-        selectedSubject = expandedSubject,
-        onSelectSubject = { subject ->
-            subTab = GradesSubTab.ALL
-            expandedSubject = if (expandedSubject == subject) null else subject
-        },
-    )
+    ZifraCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { analyticsExpanded = !analyticsExpanded }
+                .heightIn(min = 50.dp)
+                .padding(horizontal = ZifraSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Аналитика успеваемости",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            val chevronRot by animateFloatAsState(
+                targetValue = if (analyticsExpanded) 180f else 0f,
+                animationSpec = if (LocalZifraAnimationsEnabled.current) ZifraMotion.settle() else snap(),
+                label = "realAnalyticsChevron",
+            )
+            Icon(
+                imageVector = ZifraIcons.Expand,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.graphicsLayer { rotationZ = chevronRot },
+            )
+        }
+        AnimatedVisibility(visible = analyticsExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = ZifraSpacing.lg, end = ZifraSpacing.lg, bottom = ZifraSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+            ) {
+                HorizontalDivider(color = colors.divider)
+                EiosAnalyticsCard(
+                    grades = snapshot.grades,
+                    recentGrades = snapshot.recentGrades,
+                    selectedSubject = expandedSubject,
+                    onSelectSubject = { subject ->
+                        subTab = GradesSubTab.ALL
+                        expandedSubject = if (expandedSubject == subject) null else subject
+                    },
+                )
+            }
+        }
+    }
 
     val debtCount = snapshot.debts.size.takeIf { it > 0 } ?: snapshot.grades.count { it.hasDebts }
     Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
@@ -1979,7 +2300,7 @@ private fun AllGradesHistorySheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = ZifraShapes.small,
                                 color = colors.surfaceElevated,
-                                border = BorderStroke(1.dp, colors.border),
+                                border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2085,7 +2406,6 @@ private fun ExpandableSubjectCard(
                         .defaultMinSize(minWidth = 50.dp)
                         .clip(ZifraShapes.control)
                         .background(gradeColor.copy(alpha = 0.14f))
-                        .border(1.dp, gradeColor.copy(alpha = 0.30f), ZifraShapes.control)
                         .padding(horizontal = 9.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -2103,25 +2423,6 @@ private fun ExpandableSubjectCard(
                         .size(20.dp)
                         .graphicsLayer { rotationZ = chevronRotation },
                 )
-            }
-            if ((grade.numericAverage ?: 0.0) > 0.0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(colors.surfaceElevated),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = ((grade.numericAverage ?: 0.0) / 5.0).toFloat().coerceIn(0.04f, 1f)
-                            }
-                            .background(gradeColor.copy(alpha = 0.78f)),
-                    )
-                }
             }
 
             AnimatedVisibility(
@@ -2216,7 +2517,7 @@ private fun ExpandableSubjectCard(
                                     color = colors.scheduleAccent.copy(alpha = 0.14f),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
@@ -2253,55 +2554,82 @@ private enum class RoomPostFilter(val label: String) {
 @Composable
 private fun RealTasksSection(
     snapshot: EiosSnapshot,
+    deadlinesLoading: Boolean,
+    roomsLoading: Boolean,
+    stale: Boolean,
     filter: TaskFilter,
     onFilterChange: (TaskFilter) -> Unit,
     onTaskClick: (EiosTask) -> Unit,
     onRoomClick: (EiosRoom) -> Unit,
+    onRetryDeadlines: (() -> Unit)?,
+    onRetryRooms: (() -> Unit)?,
 ) {
     val colors = LocalZifraColors.current
     var roomQuery by rememberSaveable { mutableStateOf("") }
+    val plan = remember(snapshot.tasks) { buildEiosStudyPlan(snapshot.tasks) }
 
-    if (!snapshot.tasksAvailable && snapshot.rooms.isEmpty()) {
+    if (deadlinesLoading && snapshot.tasks.isEmpty()) {
+        StageInlineLoader("Загрузка сроков...")
+    } else if (!snapshot.tasksAvailable && snapshot.tasks.isEmpty()) {
         ZifraEmptyState(
             icon = ZifraIcons.Warning,
-            title = "Задания временно недоступны",
-            message = "Сервер ЭИОС не вернул список дедлайнов и комнат. Попробуйте обновить позже.",
+            title = "Сроки недоступны",
+            message = "Не удалось получить список дедлайнов. Это не означает, что заданий нет.",
+            actionLabel = if (onRetryDeadlines != null) "Повторить обновление" else null,
+            onAction = onRetryDeadlines,
         )
-        return
-    }
-    if (snapshot.tasksAvailable) {
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("Сроки и задания", Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+            Text(
+                "${plan.pending.size} требуют внимания · ${plan.completedCount} отмечено выполненными",
+                style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+            )
+            if (deadlinesLoading) Text("Обновляем сроки. Показаны последние записи.",
+                style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        }
         ScrollableChipRow(
             options = TaskFilter.entries,
             selected = filter,
             label = { it.label },
             onSelect = onFilterChange,
         )
-        val visible = snapshot.tasks.filter { task ->
+        val visible = plan.items.filter { entry ->
             when (filter) {
                 TaskFilter.ALL -> true
-                TaskFilter.ACTIVE -> task.bucket == EiosTaskBucket.ACTIVE
-                TaskFilter.SOON -> task.bucket == EiosTaskBucket.SOON
-                TaskFilter.OVERDUE -> task.bucket == EiosTaskBucket.OVERDUE
+                TaskFilter.ACTIVE -> entry.state == StudyTaskState.OPEN || entry.state == StudyTaskState.REVIEW
+                TaskFilter.SOON -> entry.state == StudyTaskState.UPCOMING
+                TaskFilter.OVERDUE -> entry.state == StudyTaskState.OVERDUE
             }
         }
         if (visible.isEmpty()) {
             ZifraEmptyState(
                 icon = ZifraIcons.Task,
-                title = "Срочных дедлайнов нет",
-                message = "В выбранном фильтре пока нет активных дедлайнов. Все материалы предметов ниже.",
+                title = if (stale) "Нет сохранённых записей" else "В этом разделе пока пусто",
+                message = if (stale) "Сроки не обновились." else "В доступном списке нет записей по выбранному фильтру.",
             )
         } else {
-            visible.forEach { task ->
-                val interaction = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = { onTaskClick(task) },
-                    interactionSource = interaction,
-                    modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.985f),
-                    shape = ZifraShapes.card,
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.border),
-                ) {
-                    Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ZifraCard {
+                visible.forEachIndexed { idx, entry ->
+                    val task = entry.task
+                    if (idx > 0) {
+                        HorizontalDivider(
+                            color = colors.divider,
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = ZifraSpacing.lg),
+                        )
+                    }
+                    val interaction = remember { MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zifraPressScale(interaction, pressedScale = 0.99f)
+                            .clickable(interactionSource = interaction, indication = null,
+                                enabled = entry.state != StudyTaskState.REVIEW, role = Role.Button) { onTaskClick(task) }
+                            .padding(ZifraSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Text(
                             text = resolveReadableTaskTitle(task.title, task.description, task.subject),
                             style = MaterialTheme.typography.titleMedium,
@@ -2315,19 +2643,14 @@ private fun RealTasksSection(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
                         ) {
-                            Text(task.dueLabel, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
                             Text(
-                                text = when (task.bucket) {
-                                    EiosTaskBucket.OVERDUE -> "Просрочено"
-                                    EiosTaskBucket.SOON -> "Скоро"
-                                    EiosTaskBucket.ACTIVE -> "Активно"
-                                },
+                                if (entry.state == StudyTaskState.REVIEW) "Сведения расходятся. Проверьте в предмете." else task.dueLabel,
+                                style = MaterialTheme.typography.labelSmall, color = colors.textSecondary,
+                            )
+                            Text(
+                                text = entry.state.label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = when (task.bucket) {
-                                    EiosTaskBucket.OVERDUE -> colors.error
-                                    EiosTaskBucket.SOON -> colors.warning
-                                    EiosTaskBucket.ACTIVE -> colors.scheduleAccent
-                                },
+                                color = studyTaskTone(entry.state),
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -2337,18 +2660,30 @@ private fun RealTasksSection(
         }
     }
 
-    if (snapshot.rooms.isNotEmpty()) {
+    if (roomsLoading && snapshot.rooms.isEmpty()) {
+        StageInlineLoader("Загрузка предметов...")
+    } else if (!snapshot.roomsAvailable && snapshot.rooms.isEmpty()) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Warning,
+            title = "Предметы недоступны",
+            message = "Список комнат не загрузился. Это не означает, что комнат нет.",
+            actionLabel = if (onRetryRooms != null) "Повторить обновление" else null,
+            onAction = onRetryRooms,
+        )
+    } else if (snapshot.rooms.isEmpty()) {
+        Text(if (stale) "Нет сохранённого списка предметов" else "В доступном списке пока нет предметов.",
+            style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+    } else {
         Spacer(Modifier.height(ZifraSpacing.md))
         Text(
             text = "Комнаты и предметы (${snapshot.rooms.size})",
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = colors.textPrimary,
         )
-        ZifraTextField(
+        CompactSearchBox(
             value = roomQuery,
             onValueChange = { roomQuery = it },
-            label = "Поиск предмета или преподавателя",
-            singleLine = true,
+            placeholder = "Поиск предмета или преподавателя",
         )
         val filteredRooms = remember(snapshot.rooms, roomQuery) {
             val q = roomQuery.trim().lowercase()
@@ -2372,7 +2707,7 @@ private fun RealTasksSection(
                     modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.985f),
                     shape = ZifraShapes.card,
                     color = colors.surface,
-                    border = BorderStroke(1.dp, colors.border),
+                    border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
@@ -2550,7 +2885,7 @@ private fun RealRoomPostsDialog(
                             modifier = Modifier.fillMaxWidth(),
                             shape = ZifraShapes.card,
                             color = colors.surface,
-                            border = BorderStroke(1.dp, colors.border),
+                            border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
@@ -2649,75 +2984,58 @@ private fun RealRoomPostsDialog(
 }
 
 @Composable
-private fun RealCoursesSection(
-    snapshot: EiosSnapshot,
-    onCourseClick: (EiosCourse) -> Unit,
+private fun RealCourseCard(
+    course: EiosCourse,
+    onClick: () -> Unit,
 ) {
-    if (!snapshot.coursesAvailable) {
-        ZifraEmptyState(
-            icon = ZifraIcons.Warning,
-            title = "Курсы временно недоступны",
-            message = "Не удалось загрузить онлайн-курсы ЭИОС.",
-        )
-        return
-    }
-    if (snapshot.courses.isEmpty()) {
-        ZifraEmptyState(
-            icon = ZifraIcons.Eios,
-            title = "Курсов пока нет",
-            message = "Список онлайн-курсов появится после назначения в ЭИОС.",
-        )
-        return
-    }
     val colors = LocalZifraColors.current
-    snapshot.courses.forEach { course ->
-        val interaction = remember { MutableInteractionSource() }
-        Surface(
-            onClick = { onCourseClick(course) },
-            interactionSource = interaction,
-            modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.985f),
-            shape = ZifraShapes.card,
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.border),
-        ) {
-            Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                    Text(course.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                    if (course.progress >= 0.999f) {
-                        Icon(
-                            imageVector = ZifraIcons.Done,
-                            contentDescription = "Завершён",
-                            tint = colors.success,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Text(
-                        text = "${(course.progress * 100).toInt()}%",
-                        style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
-                        color = if (course.progress >= 0.999f) colors.success else colors.scheduleAccent,
-                        fontWeight = FontWeight.SemiBold,
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = Modifier.fillMaxWidth().zifraPressScale(interaction, pressedScale = 0.985f),
+        shape = ZifraShapes.card,
+        color = colors.surface,
+        border = BorderStroke(if (colors.isLight) 0.75.dp else 0.5.dp, colors.border.copy(alpha = if (colors.isLight) 1f else 0.52f)),
+        shadowElevation = if (colors.isLight) 2.dp else 0.dp,
+    ) {
+        Column(modifier = Modifier.padding(ZifraSpacing.lg), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                Text(course.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                if (course.progress >= 0.999f) {
+                    Icon(
+                        imageVector = ZifraIcons.Done,
+                        contentDescription = "Завершён",
+                        tint = colors.success,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
-                Text(course.meta, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                Text(
+                    text = "${(course.progress * 100).toInt()}%",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
+                    color = if (course.progress >= 0.999f) colors.success else colors.scheduleAccent,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(course.meta, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(ZifraShapes.full)
+                    .background(colors.surfaceSelected),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            scaleX = course.progress
+                        }
                         .clip(ZifraShapes.full)
-                        .background(colors.surfaceSelected),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = course.progress
-                            }
-                            .clip(ZifraShapes.full)
-                            .background(if (course.progress >= 0.999f) colors.success else colors.scheduleAccent),
-                    )
-                }
+                        .background(if (course.progress >= 0.999f) colors.success else colors.scheduleAccent),
+                )
             }
         }
     }
@@ -2734,6 +3052,7 @@ private fun RealChatSection(
     snapshot: EiosSnapshot,
     repository: EiosRepository?,
     loadingThreads: Boolean = false,
+    stale: Boolean = false,
     initialPeerQuery: String? = null,
     onConsumeInitialPeerQuery: () -> Unit = {},
     onRefreshThreads: () -> Unit = {},
@@ -2742,7 +3061,9 @@ private fun RealChatSection(
     val colors = LocalZifraColors.current
     val scope = rememberCoroutineScope()
     var threadSearch by rememberSaveable { mutableStateOf("") }
-    var showPeers by rememberSaveable { mutableStateOf(snapshot.threads.isEmpty()) }
+    // Empty or unavailable data is not a request to search the people directory.
+    // Open it only after the learner taps Write or a deliberate teacher shortcut.
+    var showPeers by rememberSaveable { mutableStateOf(false) }
     var peerQuery by rememberSaveable { mutableStateOf("") }
     var peerRoleFilter by rememberSaveable { mutableStateOf(PeerRoleFilter.ALL) }
     var peers by remember { mutableStateOf<List<EiosChatPeer>>(emptyList()) }
@@ -2791,7 +3112,12 @@ private fun RealChatSection(
                 color = colors.textPrimary,
             )
             Text(
-                text = "${snapshot.threads.size} диалогов",
+                text = when {
+                    loadingThreads -> "Обновление"
+                    stale -> "Сохранённые диалоги: ${snapshot.threads.size}"
+                    !snapshot.chatAvailable -> "Список недоступен"
+                    else -> "Диалогов: ${snapshot.threads.size}"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
             )
@@ -2800,7 +3126,7 @@ private fun RealChatSection(
             onClick = { showPeers = !showPeers },
             shape = ZifraShapes.full,
             color = if (showPeers) colors.surfaceSelected else colors.surfaceElevated,
-            border = BorderStroke(1.dp, colors.border),
+            border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -2824,6 +3150,7 @@ private fun RealChatSection(
             icon = ZifraIcons.Refresh,
             contentDescription = "Обновить чаты",
             onClick = onRefreshThreads,
+            enabled = !loadingThreads,
         )
     }
 
@@ -2857,7 +3184,7 @@ private fun RealChatSection(
             modifier = Modifier.fillMaxWidth(),
             shape = ZifraShapes.card,
             color = colors.surface,
-            border = BorderStroke(1.dp, colors.border),
+            border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -3027,7 +3354,7 @@ private fun RealChatSection(
         ZifraEmptyState(
             icon = ZifraIcons.Warning,
             title = "Чаты временно недоступны",
-            message = "Не удалось загрузить переписки ЭИОС. Попробуйте обновить или написать через каталог выше.",
+            message = "Не удалось загрузить переписки ЭИОС. Повторите обновление позже.",
             actionLabel = "Повторить",
             onAction = onRefreshThreads,
         )
@@ -3035,9 +3362,11 @@ private fun RealChatSection(
     }
     if (snapshot.threads.isEmpty() && !loadingThreads) {
         ZifraEmptyState(
-            icon = ZifraIcons.Chat,
-            title = "Переписок пока нет",
-            message = "Выберите преподавателя или одногруппника в блоке выше, чтобы начать диалог.",
+            icon = if (stale) ZifraIcons.Warning else ZifraIcons.Chat,
+            title = if (stale) "Нет сохранённых переписок" else "Переписок пока нет",
+            message = if (stale) "Список диалогов не обновился." else "Откройте каталог, чтобы выбрать преподавателя или одногруппника.",
+            actionLabel = if (!stale && !showPeers) "Начать диалог" else null,
+            onAction = { showPeers = true },
         )
         return
     }
@@ -3048,12 +3377,18 @@ private fun RealChatSection(
             it.title.contains(q, ignoreCase = true) || it.preview.contains(q, ignoreCase = true)
         }
     }
-    if (visibleThreads.isNotEmpty()) {
+    if (visibleThreads.isEmpty() && threadSearch.isNotBlank() && snapshot.threads.isNotEmpty()) {
+        ZifraEmptyState(
+            icon = ZifraIcons.Chat, title = "Ничего не найдено",
+            message = "Измените запрос или вернитесь к списку диалогов.",
+            actionLabel = "Сбросить поиск", onAction = { threadSearch = "" },
+        )
+    } else if (visibleThreads.isNotEmpty()) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = ZifraShapes.card,
             color = colors.surface,
-            border = BorderStroke(1.dp, colors.border),
+            border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 visibleThreads.forEachIndexed { index, chat ->
@@ -3148,8 +3483,12 @@ private fun RealChatDialog(
     val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
     val threadId = thread.numericId
-    var messages by remember(thread.id) { mutableStateOf<List<EiosChatMessage>>(emptyList()) }
+    val pageMutex = remember(thread.id) { Mutex() }
+    var history by remember(thread.id) { mutableStateOf(ChatHistory()) }
+    val messages = history.messages
     var loading by remember(thread.id) { mutableStateOf(threadId != null) }
+    var olderLoading by remember(thread.id) { mutableStateOf(false) }
+    var olderError by remember(thread.id) { mutableStateOf<String?>(null) }
     var error by remember(thread.id) { mutableStateOf<String?>(null) }
     var draft by remember(thread.id) { mutableStateOf("") }
     var sending by remember(thread.id) { mutableStateOf(false) }
@@ -3163,20 +3502,23 @@ private fun RealChatDialog(
         repository.markChatRead(threadId)
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                when (val res = repository.loadChatMessages(threadId)) {
-                    is EiosActionResult.Success -> {
-                        val grew = res.value.size > messages.size
-                        messages = res.value
-                        error = null
-                        if (grew && messages.isNotEmpty()) {
-                            listState.scrollToItem(messages.lastIndex)
+                pageMutex.withLock {
+                    when (val res = repository.loadChatPage(threadId)) {
+                        is EiosActionResult.Success -> {
+                            val previousNewest = history.messages.lastOrNull()?.id
+                            val atEnd = !listState.canScrollForward && !listState.isScrollInProgress
+                            history = history.withLatest(res.value)
+                            error = null
+                            if (shouldFollowLatest(previousNewest, history.messages.lastOrNull()?.id, atEnd)) {
+                                listState.requestScrollToItem(history.messages.lastIndex + if (history.hasMore) 1 else 0)
+                            }
+                        }
+                        is EiosActionResult.Error -> {
+                            if (history.messages.isEmpty()) error = res.message
                         }
                     }
-                    is EiosActionResult.Error -> {
-                        if (messages.isEmpty()) error = res.message
-                    }
+                    loading = false
                 }
-                loading = false
                 delay(12_000L)
             }
         }
@@ -3228,6 +3570,28 @@ private fun RealChatDialog(
                 }
             }
             HorizontalDivider(color = colors.divider)
+            history.pinned?.let { pinned ->
+                Surface(color = colors.surfaceElevated) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.width(3.dp).height(36.dp).background(colors.scheduleAccent, CircleShape))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Закреплено", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                            Text(
+                                pinned.text.ifBlank { pinned.files.firstOrNull()?.name ?: "Сообщение" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = colors.divider)
+            }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -3245,6 +3609,44 @@ private fun RealChatDialog(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = ZifraSpacing.md),
                         verticalArrangement = Arrangement.Top,
                     ) {
+                        if (history.hasMore && threadId != null) {
+                            item(key = "chat-older") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = ZifraSpacing.sm),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.xs),
+                                ) {
+                                    ZifraButton(
+                                        text = "Показать раньше",
+                                        enabled = !olderLoading,
+                                        loading = olderLoading,
+                                        style = ZifraButtonStyle.GHOST,
+                                        onClick = {
+                                            if (olderLoading) return@ZifraButton
+                                            olderLoading = true
+                                            olderError = null
+                                            scope.launch {
+                                                try {
+                                                    pageMutex.withLock {
+                                                        val cursor = history.before ?: return@withLock
+                                                        if (!history.hasMore) return@withLock
+                                                        when (val result = repository.loadChatPage(threadId, before = cursor)) {
+                                                            is EiosActionResult.Success -> history = history.withOlder(result.value)
+                                                            is EiosActionResult.Error -> olderError = result.message
+                                                        }
+                                                    }
+                                                } finally {
+                                                    olderLoading = false
+                                                }
+                                            }
+                                        },
+                                    )
+                                    olderError?.let {
+                                        Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
                         itemsIndexed(messages, key = { _, it -> it.id }) { index, msg ->
                             val prev = messages.getOrNull(index - 1)
                             val next = messages.getOrNull(index + 1)
@@ -3342,25 +3744,35 @@ private fun RealChatDialog(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val draftState = rememberTextFieldState(initialText = draft)
+                        LaunchedEffect(draft) {
+                            if (draftState.text.toString() != draft) {
+                                draftState.setTextAndPlaceCursorAtEnd(draft)
+                            }
+                        }
+                        LaunchedEffect(draftState) {
+                            snapshotFlow { draftState.text.toString() }.collect { current ->
+                                if (current != draft) draft = current
+                            }
+                        }
                         Surface(
                             shape = RoundedCornerShape(22.dp),
                             color = colors.surfaceElevated,
-                            border = BorderStroke(1.dp, colors.border),
+                            border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
                             modifier = Modifier.weight(1f),
                         ) {
                             Box(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
-                                if (draft.isEmpty()) {
+                                if (draftState.text.isEmpty()) {
                                     Text("Сообщение…", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
                                 }
                                 BasicTextField(
-                                    value = draft,
-                                    onValueChange = { draft = it },
+                                    state = draftState,
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
                                     cursorBrush = SolidColor(colors.scheduleAccent),
-                                    maxLines = 4,
+                                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -3376,12 +3788,16 @@ private fun RealChatDialog(
                                         is EiosActionResult.Success -> {
                                             draft = ""
                                             error = null
-                                            when (val reload = repository.loadChatMessages(threadId)) {
-                                                is EiosActionResult.Success -> {
-                                                    messages = reload.value
-                                                    if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                                            pageMutex.withLock {
+                                                when (val reload = repository.loadChatPage(threadId)) {
+                                                    is EiosActionResult.Success -> {
+                                                        history = history.withLatest(reload.value)
+                                                        if (history.messages.isNotEmpty()) {
+                                                            listState.requestScrollToItem(history.messages.lastIndex + if (history.hasMore) 1 else 0)
+                                                        }
+                                                    }
+                                                    is EiosActionResult.Error -> Unit
                                                 }
-                                                is EiosActionResult.Error -> Unit
                                             }
                                         }
                                         is EiosActionResult.Error -> error = res.message
@@ -3576,7 +3992,7 @@ private fun RealTaskSheet(
                                 onClick = { attachedFiles = attachedFiles.filterNot { it.id == uploaded.id } },
                                 shape = ZifraShapes.full,
                                 color = colors.surfaceElevated,
-                                border = BorderStroke(1.dp, colors.border),
+                                border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

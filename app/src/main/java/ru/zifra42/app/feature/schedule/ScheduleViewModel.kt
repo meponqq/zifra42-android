@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,7 +12,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.zifra42.app.BuildConfig
@@ -20,11 +20,14 @@ import ru.zifra42.app.core.data.DemoScheduleRepository
 import ru.zifra42.app.core.data.LoadFailureKind
 import ru.zifra42.app.core.data.LoadResult
 import ru.zifra42.app.core.data.RemoteScheduleRepository
+import ru.zifra42.app.core.data.SCHEDULE_ACCESS_FAILURES
 import ru.zifra42.app.core.data.ScheduleRepository
 import ru.zifra42.app.core.datastore.SettingsStore
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.ScheduleDay
 import ru.zifra42.app.core.model.ScheduleWeek
+import ru.zifra42.app.core.model.UserSettings
+import ru.zifra42.app.core.security.AuthSession
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -35,6 +38,7 @@ data class ScheduleUiState(
     val viewMode: ScheduleViewMode = ScheduleViewMode.DAY,
     val group: String = "",
     val subgroup: Int = 0,
+    val hasSubgroups: Boolean = false,
     val groups: List<String> = emptyList(),
     val isDemo: Boolean = false,
     val day: ScheduleDay? = null,
@@ -62,13 +66,31 @@ private data class Selection(
  * загрузкой и ошибками; Compose только отображает состояние и отправляет
  * события. Тяжёлые или сетевые операции идут в viewModelScope.
  */
-class ScheduleViewModel(
-    private val settingsStore: SettingsStore,
-    private val demoRepository: DemoScheduleRepository,
-    private val remoteRepository: RemoteScheduleRepository,
+class ScheduleViewModel internal constructor(
+    settingsFlow: Flow<UserSettings>,
+    authFlow: Flow<AuthSession>,
+    private val demoRepository: ScheduleRepository,
+    private val remoteRepository: ScheduleRepository,
+    private val writeGroup: suspend (String) -> Unit,
+    private val writeSubgroup: suspend (Int) -> Unit,
     private val demoAllowed: Boolean = BuildConfig.DEBUG,
-    private val authRepository: AuthRepository? = null,
 ) : ViewModel() {
+    constructor(
+        settingsStore: SettingsStore,
+        demoRepository: DemoScheduleRepository,
+        remoteRepository: RemoteScheduleRepository,
+        demoAllowed: Boolean = BuildConfig.DEBUG,
+        authRepository: AuthRepository? = null,
+    ) : this(
+        settingsFlow = settingsStore.settings,
+        authFlow = authRepository?.session ?: flowOf(AuthSession()),
+        demoRepository = demoRepository,
+        remoteRepository = remoteRepository,
+        writeGroup = { settingsStore.selectGroup(it) },
+        writeSubgroup = { settingsStore.setSubgroup(it) },
+        demoAllowed = demoAllowed,
+    )
+
     private val _state = MutableStateFlow(
         ScheduleUiState(selectedDate = CollegeTime.smartDefaultDate(CollegeTime.now())),
     )
@@ -80,20 +102,20 @@ class ScheduleViewModel(
     private var weekRequest = 0
     private var dayLoadJob: Job? = null
     private var weekLoadJob: Job? = null
+    private var groupRequest = 0
+    private var groupLoadJob: Job? = null
 
     init {
         viewModelScope.launch {
-            val authFlow = authRepository?.session
-                ?.map { it.isAuthenticated to it.accessToken }
-                ?.distinctUntilChanged()
-                ?: flowOf(false to null)
-            combine(settingsStore.settings, authFlow) { settings, auth ->
+            combine(settingsFlow, authFlow) { settings, auth ->
+                val demo = settings.demoMode && demoAllowed && !auth.isAuthenticated
+                val accountGroup = auth.group?.takeIf { it.isNotBlank() && auth.isAuthenticated }
                 Selection(
-                    demo = settings.demoMode && demoAllowed,
-                    group = settings.group,
+                    demo = demo,
+                    group = accountGroup ?: settings.group.ifBlank { if (demo) "ИС-251" else "" },
                     subgroup = settings.subgroup,
-                    authenticated = auth.first,
-                    tokenKey = auth.second,
+                    authenticated = auth.isAuthenticated,
+                    tokenKey = auth.accessToken,
                 )
             }
                 .distinctUntilChanged()
@@ -103,23 +125,20 @@ class ScheduleViewModel(
 
     private fun activateSelection(selection: Selection) {
         if (selection == activeSelection) return
-        val changed = activeSelection != null
         val repository = if (selection.demo) demoRepository else remoteRepository
         activeRepository = repository
-        val effectiveGroup = selection.group.ifBlank { if (selection.demo) "ИС-251" else "" }
-        val effective = selection.copy(group = effectiveGroup)
-        activeSelection = effective
-        if (changed) {
-            dayRequest += 1
-            weekRequest += 1
-            dayLoadJob?.cancel()
-            weekLoadJob?.cancel()
-        }
+        activeSelection = selection
+        invalidateDateLoads()
+        groupRequest += 1
+        groupLoadJob?.cancel()
         _state.update { old ->
+            val groupChanged = !old.group.equals(selection.group, ignoreCase = true)
             old.copy(
-                group = effectiveGroup,
+                group = selection.group,
                 subgroup = selection.subgroup,
+                hasSubgroups = if (groupChanged) false else old.hasSubgroups,
                 isDemo = selection.demo,
+                groups = emptyList(),
                 day = null,
                 week = null,
                 dayError = null,
@@ -132,7 +151,7 @@ class ScheduleViewModel(
                 weekRefreshing = false,
             )
         }
-        loadGroups(repository, selection.demo)
+        loadGroups(repository, selection.group)
         if (_state.value.viewMode == ScheduleViewMode.WEEK) {
             loadWeek(force = false)
         } else {
@@ -140,16 +159,52 @@ class ScheduleViewModel(
         }
     }
 
-    private fun loadGroups(repository: ScheduleRepository, demo: Boolean) {
-        viewModelScope.launch {
+    private fun loadGroups(repository: ScheduleRepository, group: String) {
+        val request = groupRequest
+        groupLoadJob = viewModelScope.launch {
             val groups = repository.availableGroups()
-            if (_state.value.isDemo != demo) return@launch
-            _state.update { it.copy(groups = groups.distinct()) }
+            if (request != groupRequest) return@launch
+            val metaHasSubgroups = if (group.isNotBlank()) repository.hasSubgroups(group) else false
+            if (request != groupRequest) return@launch
+            _state.update {
+                it.copy(
+                    groups = groups.distinct(),
+                    hasSubgroups = it.hasSubgroups || metaHasSubgroups,
+                )
+            }
+        }
+    }
+
+    private fun invalidateDateLoads() {
+        dayRequest += 1
+        weekRequest += 1
+        dayLoadJob?.cancel()
+        weekLoadJob?.cancel()
+    }
+
+    private fun discardVisibleSchedule(kind: LoadFailureKind, fromDay: Boolean) {
+        dayRequest += 1
+        weekRequest += 1
+        if (fromDay) weekLoadJob?.cancel() else dayLoadJob?.cancel()
+        _state.update {
+            it.copy(
+                day = null,
+                week = null,
+                dayUpdatedAt = null,
+                weekUpdatedAt = null,
+                dayError = kind,
+                weekError = kind,
+                dayLoading = false,
+                weekLoading = false,
+                dayRefreshing = false,
+                weekRefreshing = false,
+            )
         }
     }
 
     fun selectDate(date: LocalDate) {
         if (date == _state.value.selectedDate) return
+        invalidateDateLoads()
         _state.update {
             it.copy(
                 selectedDate = date,
@@ -193,15 +248,17 @@ class ScheduleViewModel(
     }
 
     fun selectGroup(group: String) {
+        // Group is bound strictly to the authenticated EIOS account.
+        if (activeSelection?.authenticated == true) return
         val clean = group.trim()
         if (clean.isEmpty() || clean == _state.value.group) return
-        viewModelScope.launch { settingsStore.selectGroup(clean) }
+        viewModelScope.launch { writeGroup(clean) }
     }
 
     fun selectSubgroup(subgroup: Int) {
         val safe = subgroup.coerceIn(0, 2)
         if (safe == _state.value.subgroup) return
-        viewModelScope.launch { settingsStore.setSubgroup(safe) }
+        viewModelScope.launch { writeSubgroup(safe) }
     }
 
     fun ensureWeekLoaded() {
@@ -247,9 +304,11 @@ class ScheduleViewModel(
                     )
                 ) {
                     is LoadResult.Success -> if (request == dayRequest) {
+                        val hasSubs = result.value.lessons.any { l -> l.subgroup in 1..2 }
                         _state.update {
                             it.copy(
                                 day = result.value,
+                                hasSubgroups = it.hasSubgroups || hasSubs,
                                 dayLoading = false,
                                 dayRefreshing = false,
                                 dayError = null,
@@ -258,6 +317,10 @@ class ScheduleViewModel(
                         }
                     }
                     is LoadResult.Failure -> if (request == dayRequest) {
+                        if (result.kind in SCHEDULE_ACCESS_FAILURES) {
+                            discardVisibleSchedule(result.kind, fromDay = true)
+                            return@launch
+                        }
                         _state.update {
                             it.copy(
                                 dayLoading = false,
@@ -312,9 +375,11 @@ class ScheduleViewModel(
                     )
                 ) {
                     is LoadResult.Success -> if (request == weekRequest) {
+                        val hasSubs = result.value.days.any { d -> d.lessons.any { l -> l.subgroup in 1..2 } }
                         _state.update {
                             it.copy(
                                 week = result.value,
+                                hasSubgroups = it.hasSubgroups || hasSubs,
                                 weekLoading = false,
                                 weekRefreshing = false,
                                 weekError = null,
@@ -323,6 +388,10 @@ class ScheduleViewModel(
                         }
                     }
                     is LoadResult.Failure -> if (request == weekRequest) {
+                        if (result.kind in SCHEDULE_ACCESS_FAILURES) {
+                            discardVisibleSchedule(result.kind, fromDay = false)
+                            return@launch
+                        }
                         _state.update {
                             it.copy(
                                 weekLoading = false,

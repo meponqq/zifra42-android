@@ -1,6 +1,8 @@
 package ru.zifra42.app.core.notifications
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.zifra42.app.core.data.EiosChatThread
@@ -81,5 +83,47 @@ class EiosUpdateDetectorTest {
         )
         assertEquals(1, onlyChat.size)
         assertTrue(onlyChat[0] is EiosNotice.UnreadMessages)
+    }
+
+    @Test
+    fun resolvePreviousFingerprintMatchesSameAccount() {
+        val fp = EiosUpdateDetector.resolvePreviousFingerprint(
+            storedAccountKey = "acct_alpha_1234",
+            currentAccountKey = "acct_alpha_1234",
+            hasUnreadBaseline = true,
+            gradeKeysRaw = "БД:1:5\nСети:2:4",
+            deadlineIdsRaw = "t1\nt2",
+            totalUnread = 3,
+        )
+        assertNotNull(fp)
+        assertEquals(setOf("БД:1:5", "Сети:2:4"), fp!!.gradeKeys)
+        assertEquals(setOf("t1", "t2"), fp.deadlineIds)
+        assertEquals(3, fp.totalUnread)
+    }
+
+    @Test
+    fun resolvePreviousFingerprintReturnsNullOnAccountSwitch() {
+        val fp = EiosUpdateDetector.resolvePreviousFingerprint(
+            storedAccountKey = "acct_alpha_1234",
+            currentAccountKey = "acct_beta_5678",
+            hasUnreadBaseline = true,
+            gradeKeysRaw = "БД:1:5",
+            deadlineIdsRaw = "t1",
+            totalUnread = 3,
+        )
+        assertNull(fp)
+    }
+
+    @Test
+    fun resolvePreviousFingerprintReturnsNullWhenStoredAccountKeyMissing() {
+        val fp = EiosUpdateDetector.resolvePreviousFingerprint(
+            storedAccountKey = null,
+            currentAccountKey = "acct_alpha_1234",
+            hasUnreadBaseline = true,
+            gradeKeysRaw = "БД:1:5",
+            deadlineIdsRaw = "t1",
+            totalUnread = 3,
+        )
+        assertNull(fp)
     }
 }

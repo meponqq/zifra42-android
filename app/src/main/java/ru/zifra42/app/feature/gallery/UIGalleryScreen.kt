@@ -70,10 +70,7 @@ import ru.zifra42.app.feature.eios.GradeCard
 import ru.zifra42.app.feature.eios.NotificationCard
 import ru.zifra42.app.feature.eios.SettingsItem
 import ru.zifra42.app.feature.schedule.BreakIndicator
-import ru.zifra42.app.feature.schedule.CurrentLessonCard
 import ru.zifra42.app.feature.schedule.DateSelector
-import ru.zifra42.app.feature.schedule.LessonCard
-import ru.zifra42.app.feature.schedule.NextLessonCard
 import ru.zifra42.app.feature.schedule.ScheduleTimeline
 import ru.zifra42.app.feature.schedule.WeekCalendar
 import ru.zifra42.app.feature.materials.MaterialSource
@@ -321,35 +318,18 @@ private fun ScheduleShowcase() {
         originalTeacher = "Зайцев П.А.",
     )
     Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-        SectionHeading("Расписание", "Все состояния LessonCard и переиспользуемые обёртки")
-        CurrentLessonCard(lesson = current, onClick = {}, progress = 0.46f, minutesLeft = 40)
-        NextLessonCard(lesson = next, onClick = {}, minutesLeft = 28)
-        LessonCard(
-            lesson = upcoming.copy(key = "gallery-past"),
-            timeline = LessonTimeline(LessonState.PAST),
-            onClick = {},
-        )
-        LessonCard(
-            lesson = upcoming.copy(key = "gallery-cancelled", isCancelled = true),
-            timeline = LessonTimeline(LessonState.CANCELLED),
-            onClick = {},
-        )
-        LessonCard(
-            lesson = longLesson,
-            timeline = LessonTimeline(LessonState.UPCOMING),
-            onClick = {},
+        SectionHeading("Расписание", "Актуальный ScheduleDayPanel, перемены и календарь")
+        ScheduleTimeline(
+            lessons = day.lessons + longLesson.copy(pairNumber = 6, startMinutes = 16 * 60 + 35, endMinutes = 17 * 60 + 50),
+            nowMinutes = 615,
+            density = CardDensity.COMFORTABLE,
+            liveProgress = false,
         )
         BreakIndicator(
             gapMinutes = 40,
             nextPair = 3,
             nowMinutes = 680,
             breakEndMinutes = 710,
-        )
-        SectionHeading("ScheduleTimeline", "Компактная лента с переменой и обратным отсчётом")
-        ScheduleTimeline(
-            lessons = day.lessons.take(2),
-            nowMinutes = 680,
-            density = CardDensity.COMFORTABLE,
         )
         SectionHeading("DateSelector и WeekCalendar")
         ZifraCard {

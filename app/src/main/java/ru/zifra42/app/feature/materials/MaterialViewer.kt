@@ -20,6 +20,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +87,7 @@ import ru.zifra42.app.core.designsystem.ZifraEmptyState
 import ru.zifra42.app.core.designsystem.ZifraIconButton
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraSpacing
+import ru.zifra42.app.core.designsystem.ZifraTypography
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -181,7 +184,10 @@ private class PdfDocumentSession(
 private sealed interface LoadedMaterial : Closeable {
     val pageCount: Int
 
-    class Pdf(val session: PdfDocumentSession) : LoadedMaterial {
+    class Pdf(
+        val session: PdfDocumentSession,
+        val initialPage: ImageBitmap? = null,
+    ) : LoadedMaterial {
         override val pageCount: Int get() = session.pageCount
         override fun close() = session.close()
     }
@@ -274,8 +280,15 @@ fun MaterialViewerScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (state is MaterialViewerState.Ready) "Просмотр материала" else "Открываем…",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = when (val current = state) {
+                        is MaterialViewerState.Ready -> when (current.material) {
+                            is LoadedMaterial.Pdf -> "PDF · ${current.material.pageCount} стр."
+                            is LoadedMaterial.SingleImage -> "Изображение"
+                        }
+                        is MaterialViewerState.Error -> "Ошибка открытия"
+                        MaterialViewerState.Loading -> "Открываем…"
+                    },
+                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
                     color = colors.textSecondary,
                 )
             }
@@ -337,15 +350,30 @@ fun MaterialViewerScreen(
                 val totalPages = material.pageCount
                 var pageIndex by remember(source) { mutableIntStateOf(0) }
                 var renderedPage by remember(material, pageIndex) {
-                    mutableStateOf((material as? LoadedMaterial.SingleImage)?.image)
+                    mutableStateOf(
+                        when {
+                            material is LoadedMaterial.SingleImage -> material.image
+                            material is LoadedMaterial.Pdf && pageIndex == 0 -> material.initialPage
+                            else -> null
+                        },
+                    )
                 }
                 var pageError by remember(material, pageIndex) { mutableStateOf<String?>(null) }
 
                 if (material is LoadedMaterial.Pdf && totalPages > 0) {
                     LaunchedEffect(material, pageIndex) {
                         pageError = null
+                        if (pageIndex == 0 && material.initialPage != null && renderedPage != null) {
+                            if (totalPages > 1) {
+                                runCatching { material.session.renderPage(1) }
+                            }
+                            return@LaunchedEffect
+                        }
                         try {
                             renderedPage = material.session.renderPage(pageIndex)
+                            if (pageIndex + 1 < totalPages) {
+                                runCatching { material.session.renderPage(pageIndex + 1) }
+                            }
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: Throwable) {
@@ -380,6 +408,13 @@ fun MaterialViewerScreen(
                     key(pageIndex) {
                         ZoomablePage(
                             page = currentBitmap,
+                            pageDescription = "Страница документа ${pageIndex + 1} из $totalPages",
+                            onSwipePrev = if (pageIndex > 0) {
+                                { pageIndex = (pageIndex - 1).coerceAtLeast(0) }
+                            } else null,
+                            onSwipeNext = if (pageIndex < totalPages - 1) {
+                                { pageIndex = (pageIndex + 1).coerceAtMost(totalPages - 1) }
+                            } else null,
                             modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
                         )
                     }
@@ -400,7 +435,7 @@ fun MaterialViewerScreen(
                         Text(
                             text = "${pageIndex + 1} / $totalPages",
                             modifier = Modifier.padding(horizontal = ZifraSpacing.lg),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
                             color = colors.textSecondary,
                         )
                         ZifraIconButton(
@@ -422,8 +457,12 @@ fun MaterialViewerScreen(
 @Composable
 private fun ZoomablePage(
     page: ImageBitmap,
+    pageDescription: String,
     modifier: Modifier = Modifier,
+    onSwipePrev: (() -> Unit)? = null,
+    onSwipeNext: (() -> Unit)? = null,
 ) {
+    val colors = LocalZifraColors.current
     val animationsEnabled = LocalZifraAnimationsEnabled.current
     val scope = rememberCoroutineScope()
     val scale = remember(page) { Animatable(1f) }
@@ -442,6 +481,27 @@ private fun ZoomablePage(
         modifier = modifier
             .clipToBounds()
             .onSizeChanged { viewportSize = it }
+            .pointerInput(page, onSwipePrev, onSwipeNext) {
+                var totalDrag = 0f
+                val threshold = 72.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDrag = 0f },
+                    onDragCancel = { totalDrag = 0f },
+                    onDragEnd = {
+                        if (scale.value <= 1.02f) {
+                            when {
+                                totalDrag > threshold -> onSwipePrev?.invoke()
+                                totalDrag < -threshold -> onSwipeNext?.invoke()
+                            }
+                        }
+                        totalDrag = 0f
+                    },
+                ) { _, dragAmount ->
+                    if (scale.value <= 1.02f) {
+                        totalDrag += dragAmount
+                    }
+                }
+            }
             .pointerInput(page, animationsEnabled) {
                 detectTapGestures(
                     onDoubleTap = { tapOffset ->
@@ -499,7 +559,7 @@ private fun ZoomablePage(
     ) {
         Image(
             bitmap = page,
-            contentDescription = "Страница документа. Двойное нажатие меняет масштаб.",
+            contentDescription = pageDescription,
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
@@ -510,7 +570,8 @@ private fun ZoomablePage(
                     translationX = offsetX.value
                     translationY = offsetY.value
                 }
-                .padding(8.dp),
+                .padding(8.dp)
+                .border(0.5.dp, colors.border),
         )
     }
 }
@@ -520,9 +581,15 @@ private suspend fun loadMaterial(context: Context, source: MaterialSource): Load
         val name = source.displayName.lowercase()
         val mime = source.mimeType?.lowercase().orEmpty()
         when {
-            mime.contains("pdf") || name.endsWith(".pdf") -> LoadedMaterial.Pdf(
-                session = openPdfSession(context, source),
-            )
+            mime.contains("pdf") || name.endsWith(".pdf") -> {
+                val session = openPdfSession(context, source)
+                val firstPage = if (session.pageCount > 0) {
+                    runCatching { session.renderPage(0) }.getOrNull()
+                } else {
+                    null
+                }
+                LoadedMaterial.Pdf(session = session, initialPage = firstPage)
+            }
             mime.startsWith("image/") ||
                 name.endsWith(".png") ||
                 name.endsWith(".jpg") ||
@@ -591,7 +658,7 @@ private fun materialRemoteFile(context: Context, source: MaterialSource.Remote):
             if (!response.isSuccessful) {
                 throw IOException("Material download failed: HTTP ${response.code}")
             }
-            val body = response.body ?: throw IOException("Empty material response")
+            val body = response.body
             val contentLength = body.contentLength()
             if (contentLength > MAX_REMOTE_BYTES) {
                 throw IOException("Material exceeds 25 MB limit")

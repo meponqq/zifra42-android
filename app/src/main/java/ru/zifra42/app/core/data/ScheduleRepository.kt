@@ -2,6 +2,8 @@ package ru.zifra42.app.core.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.zifra42.app.core.model.CollegeBells
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.model.ScheduleBell
@@ -11,6 +13,11 @@ import ru.zifra42.app.core.model.ScheduleWeek
 import ru.zifra42.app.core.model.WeekDto
 import ru.zifra42.app.core.model.toDomain
 import ru.zifra42.app.core.network.ZifraApi
+import ru.zifra42.app.core.network.ApiProblem
+import ru.zifra42.app.core.network.EDGE_CHECK_MESSAGE
+import ru.zifra42.app.core.network.EIOS_CHECK_MESSAGE
+import ru.zifra42.app.core.network.PHONE_OFFLINE_HINT
+import ru.zifra42.app.core.network.apiProblem
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.time.Instant
@@ -22,6 +29,10 @@ enum class LoadFailureKind {
     NOT_AUTHENTICATED,
     EIOS_REQUIRED,
     GROUP_FORBIDDEN,
+    ACCESS_DENIED,
+    EDGE_CHECK_REQUIRED,
+    EIOS_CHECK_REQUIRED,
+    PHONE_OFFLINE,
     NETWORK,
     TIMEOUT,
     RATE_LIMITED,
@@ -40,10 +51,17 @@ sealed interface LoadResult<out T> {
 
 internal const val MAX_CACHE_AGE_MILLIS = 30L * 24 * 60 * 60 * 1000
 private val CACHE_FALLBACK_KINDS = setOf(
+    LoadFailureKind.PHONE_OFFLINE,
     LoadFailureKind.NETWORK,
     LoadFailureKind.TIMEOUT,
     LoadFailureKind.RATE_LIMITED,
     LoadFailureKind.SERVER,
+)
+internal val SCHEDULE_ACCESS_FAILURES = setOf(
+    LoadFailureKind.NOT_AUTHENTICATED,
+    LoadFailureKind.EIOS_REQUIRED,
+    LoadFailureKind.GROUP_FORBIDDEN,
+    LoadFailureKind.ACCESS_DENIED,
 )
 private val cacheClockFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm").withZone(CollegeTime.zone)
@@ -58,6 +76,10 @@ fun LoadFailureKind.userMessage(): String = when (this) {
         "Чтобы видеть расписание своей группы, войдите в ЭИОС."
     LoadFailureKind.GROUP_FORBIDDEN ->
         "Доступно только расписание вашей группы из ЭИОС."
+    LoadFailureKind.ACCESS_DENIED -> "Сервис запретил доступ. Уточните причину у администратора."
+    LoadFailureKind.EDGE_CHECK_REQUIRED -> EDGE_CHECK_MESSAGE
+    LoadFailureKind.EIOS_CHECK_REQUIRED -> EIOS_CHECK_MESSAGE
+    LoadFailureKind.PHONE_OFFLINE -> PHONE_OFFLINE_HINT
     LoadFailureKind.NETWORK ->
         "Нет соединения с сервером. Проверьте интернет и попробуйте снова."
     LoadFailureKind.TIMEOUT ->
@@ -72,6 +94,7 @@ fun LoadFailureKind.userMessage(): String = when (this) {
 
 interface ScheduleRepository {
     suspend fun availableGroups(): List<String>
+    suspend fun hasSubgroups(group: String): Boolean = false
     suspend fun loadDay(
         group: String,
         date: LocalDate,
@@ -97,8 +120,56 @@ class RemoteScheduleRepository(
     private val cache: ScheduleCache? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val onDayUpdated: ((previous: ScheduleDay?, current: ScheduleDay) -> Unit)? = null,
+    private val mayReadGroup: (String) -> Boolean = { true },
     private val tokenProvider: () -> String?,
 ) : ScheduleRepository {
+    private data class RequestScope(val generation: Long, val token: String)
+
+    // Network requests never hold this lock. Account invalidation and all
+    // response-side cache reads/writes share it, so late replies cannot
+    // repopulate Room after a logout or replacement has completed.
+    private val cacheMutex = Mutex()
+    private var generation = 0L
+
+    suspend fun clearSessionCache() = cacheMutex.withLock {
+        generation += 1
+        refreshAfterMillis = 0
+        bells = CollegeBells.official
+        cache?.clear()
+        Unit
+    }
+
+    private suspend fun beginScope(): RequestScope? = cacheMutex.withLock {
+        tokenProvider()?.let { RequestScope(generation, it) }
+    }
+
+    private fun scopeFailureLocked(scope: RequestScope, group: String? = null): LoadFailureKind? = when {
+        scope.generation != generation || scope.token != tokenProvider() -> LoadFailureKind.NOT_AUTHENTICATED
+        group != null && !mayReadGroup(group) -> LoadFailureKind.GROUP_FORBIDDEN
+        else -> null
+    }
+
+    private suspend fun scopeFailure(scope: RequestScope, group: String? = null): LoadFailureKind? =
+        cacheMutex.withLock { scopeFailureLocked(scope, group) }
+
+    private suspend fun <T> finishScoped(
+        scope: RequestScope,
+        group: String,
+        block: suspend () -> LoadResult<T>,
+    ): LoadResult<T> = cacheMutex.withLock {
+        scopeFailureLocked(scope, group)?.let { return@withLock LoadResult.Failure(it) }
+        val result = block()
+        scopeFailureLocked(scope, group)?.let { return@withLock LoadResult.Failure(it) }
+        // A confirmed denial is not an ordinary offline/network failure. Also
+        // remove previously stored data (including caches used by widgets).
+        // Room currently offers a whole-cache clear, not a per-group purge.
+        if (result is LoadResult.Failure && result.kind in SCHEDULE_ACCESS_FAILURES) {
+            generation += 1
+            cache?.clear()
+        }
+        result
+    }
+
     @Volatile
     private var bells: List<ScheduleBell> = CollegeBells.official
 
@@ -113,17 +184,33 @@ class RemoteScheduleRepository(
     }
 
     override suspend fun availableGroups(): List<String> {
-        val token = tokenProvider() ?: return emptyList()
-        return runCatching { api.groups(token).all_groups }
+        val scope = beginScope() ?: return emptyList()
+        val groups = runCatching { api.groups(scope.token).all_groups }
             .getOrElse { if (it is CancellationException) throw it else emptyList() }
+        return cacheMutex.withLock {
+            if (scopeFailureLocked(scope) == null) groups.filter(mayReadGroup) else emptyList()
+        }
     }
 
-    private suspend fun refreshBellsIfPossible(token: String) {
+    override suspend fun hasSubgroups(group: String): Boolean {
+        val clean = group.trim()
+        if (clean.isEmpty()) return false
+        val scope = beginScope() ?: return false
+        val resp = runCatching { api.groups(scope.token) }
+            .getOrElse { if (it is CancellationException) throw it else return false }
+        if (scopeFailure(scope) != null) return false
+        val meta = resp.group_meta[clean]
+            ?: resp.group_meta.entries.firstOrNull { it.key.trim().equals(clean, ignoreCase = true) }?.value
+        return meta?.subgroups?.ids?.any { it in 1..2 } == true
+    }
+
+    private suspend fun refreshBellsIfPossible(scope: RequestScope) {
         if (bells !== CollegeBells.official) return
-        runCatching { api.bells(token).bells.toDomain() }
-            .getOrNull()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { bells = it }
+        val received = runCatching { api.bells(scope.token).bells.toDomain() }
+            .getOrElse { if (it is CancellationException) throw it else emptyList() }
+        if (received.isNotEmpty()) cacheMutex.withLock {
+            if (scopeFailureLocked(scope) == null) bells = received
+        }
     }
 
     private fun cacheFresh(savedAtMillis: Long): Boolean =
@@ -179,51 +266,51 @@ class RemoteScheduleRepository(
         subgroup: Int,
         force: Boolean,
     ): LoadResult<ScheduleDay> {
-        val token = tokenProvider() ?: return LoadResult.Failure(LoadFailureKind.NOT_AUTHENTICATED)
+        val scope = beginScope() ?: return LoadResult.Failure(LoadFailureKind.NOT_AUTHENTICATED)
         return try {
-            refreshBellsIfPossible(token)
+            scopeFailure(scope, group)?.let { return LoadResult.Failure(it) }
+            refreshBellsIfPossible(scope)
+            scopeFailure(scope, group)?.let { return LoadResult.Failure(it) }
             val response = api.scheduleDay(
-                sessionToken = token,
+                sessionToken = scope.token,
                 group = group,
                 date = date.toString(),
                 subgroup = subgroup,
                 force = if (force) "1" else "0",
             )
-            if (!response.isSuccessful) {
-                val retry = response.headers()["Retry-After"]?.toIntOrNull()
-                recordDelay(retry ?: if (response.code() == 429) 60 else null)
-                val failure = if (response.code() == 403) {
-                    val rawErr = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
-                    if (rawErr.contains("group_forbidden")) LoadFailureKind.GROUP_FORBIDDEN else LoadFailureKind.EIOS_REQUIRED
-                } else {
-                    response.code().toFailureKind()
+            finishScoped(scope, group) {
+                if (!response.isSuccessful) {
+                    val retry = response.headers()["Retry-After"]?.toIntOrNull()
+                    recordDelay(retry ?: if (response.code() == 429) 60 else null)
+                    val failure = response.apiProblem().toScheduleFailure()
+                    return@finishScoped dayFailure(failure, group, date, subgroup)
                 }
-                return dayFailure(failure, group, date, subgroup)
-            }
-            val body = response.body() ?: return LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
-            recordDelay(maxOf(body.retry_after ?: 0, body.cooldown_seconds ?: 0))
-            if ((body.rate_limited || body.eios_restricted) && !body.data_available) {
-                return dayFailure(LoadFailureKind.RATE_LIMITED, group, date, subgroup)
-            }
-            val day = body.toDomain(date, bells)
-            when {
-                day.eiosRequired -> LoadResult.Failure(LoadFailureKind.EIOS_REQUIRED)
-                day.pendingConfirmation && !day.dataAvailable ->
-                    LoadResult.Success(day.copy(eiosRequired = false))
-                !day.dataAvailable -> LoadResult.Failure(LoadFailureKind.SERVER)
-                else -> {
-                    if (day.dataAvailable) {
-                        val previous = cache?.getDay(group, date, subgroup)?.day
-                        cache?.putDay(group, date, subgroup, day, nowMillis())
-                        onDayUpdated?.invoke(previous, day)
+                val body = response.body() ?: return@finishScoped LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
+                recordDelay(maxOf(body.retry_after ?: 0, body.cooldown_seconds ?: 0))
+                if ((body.rate_limited || body.eios_restricted) && !body.data_available) {
+                    return@finishScoped dayFailure(LoadFailureKind.RATE_LIMITED, group, date, subgroup)
+                }
+                val day = body.toDomain(date, bells)
+                when {
+                    day.eiosRequired -> LoadResult.Failure(LoadFailureKind.EIOS_REQUIRED)
+                    body.phone_offline && !day.dataAvailable -> dayFailure(LoadFailureKind.PHONE_OFFLINE, group, date, subgroup)
+                    day.pendingConfirmation && !day.dataAvailable ->
+                        LoadResult.Success(day.copy(eiosRequired = false))
+                    !day.dataAvailable -> LoadResult.Failure(LoadFailureKind.SERVER)
+                    else -> {
+                        if (day.dataAvailable) {
+                            val previous = cache?.getDay(group, date, subgroup)?.day
+                            cache?.putDay(group, date, subgroup, day, nowMillis())
+                            if (scopeFailureLocked(scope, group) == null) onDayUpdated?.invoke(previous, day)
+                        }
+                        LoadResult.Success(day)
                     }
-                    LoadResult.Success(day)
                 }
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            dayFailure(error.toFailureKind(), group, date, subgroup)
+            finishScoped(scope, group) { dayFailure(error.toFailureKind(), group, date, subgroup) }
         }
     }
 
@@ -233,49 +320,53 @@ class RemoteScheduleRepository(
         subgroup: Int,
         force: Boolean,
     ): LoadResult<ScheduleWeek> {
-        val token = tokenProvider() ?: return LoadResult.Failure(LoadFailureKind.NOT_AUTHENTICATED)
+        val scope = beginScope() ?: return LoadResult.Failure(LoadFailureKind.NOT_AUTHENTICATED)
         return try {
-            refreshBellsIfPossible(token)
+            scopeFailure(scope, group)?.let { return LoadResult.Failure(it) }
+            refreshBellsIfPossible(scope)
+            scopeFailure(scope, group)?.let { return LoadResult.Failure(it) }
             val response = api.scheduleWeek(
-                sessionToken = token,
+                sessionToken = scope.token,
                 group = group,
                 date = date.toString(),
                 subgroup = subgroup,
                 force = if (force) "1" else "0",
             )
-            if (!response.isSuccessful) {
-                val failure = if (response.code() == 403) {
-                    val rawErr = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
-                    if (rawErr.contains("group_forbidden")) LoadFailureKind.GROUP_FORBIDDEN else LoadFailureKind.EIOS_REQUIRED
-                } else {
-                    response.code().toFailureKind()
+            finishScoped(scope, group) {
+                if (!response.isSuccessful) {
+                    val retry = response.headers()["Retry-After"]?.toIntOrNull()
+                    recordDelay(retry ?: if (response.code() == 429) 60 else null)
+                    val failure = response.apiProblem().toScheduleFailure()
+                    return@finishScoped weekFailure(failure, group, CollegeTime.weekStart(date), subgroup)
                 }
-                return weekFailure(failure, group, CollegeTime.weekStart(date), subgroup)
+                val body = response.body() ?: return@finishScoped LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
+                if (body.days.isEmpty()) return@finishScoped LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
+                if (body.days.all { it.eios_required }) {
+                    return@finishScoped LoadResult.Failure(LoadFailureKind.EIOS_REQUIRED)
+                }
+                if (body.phone_offline && body.days.none { it.data_available }) {
+                    return@finishScoped weekFailure(LoadFailureKind.PHONE_OFFLINE, group, CollegeTime.weekStart(date), subgroup)
+                }
+                val monday = body.monday?.let(::parseDate)
+                    ?: body.days.firstNotNullOfOrNull { it.date?.let(::parseDate) }
+                    ?: date
+                val days = body.days.mapIndexed { index, dto ->
+                    val dayDate = dto.date?.let(::parseDate) ?: monday.plusDays(index.toLong())
+                    dto.toDomain(dayDate, bells)
+                }
+                val week = ScheduleWeek(
+                    monday = monday,
+                    group = body.group.orEmpty().ifBlank { group },
+                    subgroup = body.subgroup ?: subgroup,
+                    days = days,
+                )
+                cache?.putWeek(group, CollegeTime.weekStart(date), subgroup, week, nowMillis())
+                LoadResult.Success(week)
             }
-            val body = response.body() ?: return LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
-            if (body.days.isEmpty()) return LoadResult.Failure(LoadFailureKind.INVALID_RESPONSE)
-            if (body.days.all { it.eios_required }) {
-                return LoadResult.Failure(LoadFailureKind.EIOS_REQUIRED)
-            }
-            val monday = body.monday?.let(::parseDate)
-                ?: body.days.firstNotNullOfOrNull { it.date?.let(::parseDate) }
-                ?: date
-            val days = body.days.mapIndexed { index, dto ->
-                val dayDate = dto.date?.let(::parseDate) ?: monday.plusDays(index.toLong())
-                dto.toDomain(dayDate, bells)
-            }
-            val week = ScheduleWeek(
-                monday = monday,
-                group = body.group.orEmpty().ifBlank { group },
-                subgroup = body.subgroup ?: subgroup,
-                days = days,
-            )
-            cache?.putWeek(group, CollegeTime.weekStart(date), subgroup, week, nowMillis())
-            LoadResult.Success(week)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            weekFailure(error.toFailureKind(), group, CollegeTime.weekStart(date), subgroup)
+            finishScoped(scope, group) { weekFailure(error.toFailureKind(), group, CollegeTime.weekStart(date), subgroup) }
         }
     }
 }
@@ -286,11 +377,17 @@ private fun parseDate(raw: String): LocalDate? = try {
     null
 }
 
-private fun Int.toFailureKind(): LoadFailureKind = when (this) {
-    401 -> LoadFailureKind.NOT_AUTHENTICATED
-    403 -> LoadFailureKind.EIOS_REQUIRED
-    429 -> LoadFailureKind.RATE_LIMITED
-    in 500..599 -> LoadFailureKind.SERVER
+private fun ApiProblem.toScheduleFailure(): LoadFailureKind = when {
+    edgeChallenge -> LoadFailureKind.EDGE_CHECK_REQUIRED
+    code == "eios_captcha_required" -> LoadFailureKind.EIOS_CHECK_REQUIRED
+    status == 401 -> LoadFailureKind.NOT_AUTHENTICATED
+    status == 403 && code == "group_forbidden" -> LoadFailureKind.GROUP_FORBIDDEN
+    status == 403 && code == "eios_required" -> LoadFailureKind.EIOS_REQUIRED
+    status == 403 -> LoadFailureKind.ACCESS_DENIED
+    code == "phone_offline" -> LoadFailureKind.PHONE_OFFLINE
+    code == "phone_restricted" -> LoadFailureKind.RATE_LIMITED
+    status == 429 -> LoadFailureKind.RATE_LIMITED
+    status in 500..599 -> LoadFailureKind.SERVER
     else -> LoadFailureKind.INVALID_RESPONSE
 }
 
@@ -306,6 +403,9 @@ private fun Throwable.toFailureKind(): LoadFailureKind = when (this) {
  */
 class DemoScheduleRepository : ScheduleRepository {
     override suspend fun availableGroups(): List<String> = DemoData.groups
+
+    override suspend fun hasSubgroups(group: String): Boolean =
+        DemoData.week(group, LocalDate.now(), 0).days.any { d -> d.lessons.any { it.subgroup in 1..2 } }
 
     override suspend fun loadDay(
         group: String,

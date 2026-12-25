@@ -21,6 +21,7 @@ class SettingsParsingTest {
         assertEquals(ThemeMode.DARK, themeModeFromStored(null))
         assertEquals(ThemeMode.DARK, themeModeFromStored("unknown"))
         assertEquals(ZifraPalette.GRAPHITE, paletteFromStored(null))
+        assertEquals(ZifraPalette.GRAPHITE, paletteFromStored("OBSIDIAN"))
         assertEquals(ZifraFont.ONEST, fontFromStored(""))
         assertEquals(CardDensity.COMFORTABLE, densityFromStored("huge"))
         assertEquals(10, reminderLeadFromStored(null))

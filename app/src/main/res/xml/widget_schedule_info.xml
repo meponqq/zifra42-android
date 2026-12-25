@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/widget_schedule_description"
     android:previewLayout="@layout/widget_picker_preview"
-    android:initialLayout="@layout/widget_schedule"
+    android:initialLayout="@layout/widget_live"
     android:minWidth="250dp"
     android:minHeight="126dp"
     android:minResizeWidth="122dp"

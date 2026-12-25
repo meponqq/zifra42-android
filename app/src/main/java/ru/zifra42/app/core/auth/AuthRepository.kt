@@ -4,6 +4,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -14,10 +16,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.network.AppAuthResponse
+import retrofit2.Response
+import ru.zifra42.app.core.network.ApiProblem
+import ru.zifra42.app.core.network.PHONE_OFFLINE_HINT
+import ru.zifra42.app.core.network.PHONE_RESTRICTED_HINT
+import ru.zifra42.app.core.network.apiProblem
 import ru.zifra42.app.core.network.EiosLoginRequest
 import ru.zifra42.app.core.network.RefreshRequest
 import ru.zifra42.app.core.network.TelegramExchangeRequest
 import ru.zifra42.app.core.network.ZifraApi
+import ru.zifra42.app.core.notifications.PreloginTunnelHandle
 import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.AuthSession
 import ru.zifra42.app.core.security.SecureSessionStore
@@ -59,6 +67,8 @@ class AuthRepository(
     private val api: ZifraApi,
     private val sessionStore: SecureSessionStore,
     private val onClearCache: suspend () -> Unit = {},
+    private val turnstileProvider: (suspend () -> ClientTurnstileProof?)? = null,
+    private val preloginTunnelStarter: (suspend () -> PreloginTunnelHandle?)? = null,
 ) {
     private val _session = MutableStateFlow(AuthSession())
     val session: StateFlow<AuthSession> = _session.asStateFlow()
@@ -72,124 +82,164 @@ class AuthRepository(
     private val random = SecureRandom()
     private val refreshMutex = Mutex()
 
-    fun currentAccessToken(): String? = sessionStore.currentAccessToken()
+    // Refreshes are single-flight. Never hold the session lock while waiting for the network:
+    // a local logout or replacement must win immediately over an in-flight response.
+    private val sessionMutex = Mutex()
+    private var generation = 0L
+    private var loginAttempt = 0L
+    // Fail closed in-process even when the preferences file cannot be cleared.
+    private var signedOut = false
+    private var previousRotatedToken: String? = null
 
-    /**
-     * Single-flight refresh safe to call concurrently from OkHttp interceptors.
-     * Reuses a freshly refreshed token if another caller already rotated it.
-     */
-    suspend fun refreshAccessTokenSingleFlight(staleToken: String?): String? = refreshMutex.withLock {
-        val current = currentAccessToken()
-        if (!current.isNullOrBlank() && current != staleToken) {
-            return@withLock current
-        }
-        val (refresh, deviceId) = sessionStore.storedRefreshToken()
-        if (refresh.isNullOrBlank()) return@withLock null
+    private class RefreshPlan(
+        val generation: Long,
+        val accessToken: String?,
+        val refresh: String,
+        val deviceId: String?,
+        val restored: AuthSession,
+    )
 
-        val restored = _session.value.takeIf { it.method != null } ?: sessionStore.restore()
-        if (restored.method == null || restored.method == AuthMethod.DEMO) return@withLock null
+    @Volatile private var identityTransition = false
 
-        return@withLock try {
-            val response = api.refreshSession(
-                RefreshRequest(refresh_token = refresh, device_id = deviceId),
-            )
-            when {
-                response.code() == 401 || response.code() == 403 -> {
-                    sessionStore.clear()
-                    runCatching { onClearCache() }
-                    _session.value = AuthSession()
-                    null
-                }
-                response.isSuccessful -> {
-                    val body = response.body()
-                    if (body != null && body.access_token.isNotBlank()) {
-                        val refreshed = AuthSession(
-                            isAuthenticated = true,
-                            method = restored.method,
-                            displayName = body.display_name?.takeIf(String::isNotBlank) ?: restored.displayName,
-                            eiosLogin = body.eios_login ?: restored.eiosLogin,
-                            telegramUsername = body.telegram_username ?: restored.telegramUsername,
-                            deviceId = body.device_id ?: restored.deviceId,
-                            eiosLinked = body.eios_linked || restored.eiosLinked,
-                            telegramLinked = body.telegram_linked || restored.telegramLinked,
-                            accessToken = body.access_token,
-                            group = body.group?.takeIf(String::isNotBlank) ?: restored.group,
-                            isAdmin = body.is_admin,
-                            groupLocked = body.group_locked,
-                        )
-                        sessionStore.save(refreshed, refreshToken = body.refresh_token ?: refresh)
-                        _session.value = refreshed
-                        body.access_token
-                    } else {
-                        null
-                    }
-                }
-                else -> null
+    // Synchronous request producers must not acquire either identity between cache purge and
+    // durable commit. Old requests already in flight still need per-repository response guards.
+    fun currentAccessToken(): String? = if (identityTransition) null else sessionStore.currentAccessToken()
+
+    /** Local-only work; no network, auth re-entry or asynchronous publication from the block. */
+    internal suspend fun <T> withStoredSession(block: suspend (AuthSession) -> T): T? =
+        sessionMutex.withLock {
+            if (signedOut || identityTransition) return@withLock null
+            val stored = sessionStore.restore()
+            if (!stored.isAuthenticated || stored.method == null || stored.method == AuthMethod.DEMO) {
+                return@withLock null
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Throwable) {
-            null
+            block(stored)
+        }
+
+    /** Local-only final publish for an already fetched result; no external I/O or auth re-entry. */
+    internal suspend fun <T> withCurrentToken(expected: String, block: suspend () -> T): T? =
+        sessionMutex.withLock {
+            if (signedOut || identityTransition || expected.isBlank() || currentAccessToken() != expected) {
+                return@withLock null
+            }
+            block()
+        }
+
+    // All *Locked methods are called under sessionMutex.
+    private fun replaceIdentityLocked(cancelLogin: Boolean = true) {
+        generation++
+        if (cancelLogin) loginAttempt++
+        previousRotatedToken = null
+    }
+
+    private suspend fun clearSessionLocked(explicitLogout: Boolean): Unit = withContext(NonCancellable) {
+        identityTransition = true
+        try {
+            replaceIdentityLocked(cancelLogin = explicitLogout)
+            signedOut = true
+            // clear() drops the in-memory credential before persistence. Do not recover the
+            // revoked account from disk if storage is unavailable; notify without logging secrets.
+            val removed = runCatching { sessionStore.clear() }.isSuccess
+            _session.value = AuthSession()
+            val purged = runCatching { onClearCache() }.isSuccess
+            if (!removed || !purged) {
+                _authEvents.tryEmit(AuthResult.Error("Не удалось полностью очистить локальные данные. Проверьте свободное место и повторите."))
+            }
+        } finally {
+            identityTransition = false
         }
     }
 
-    suspend fun restoreSession() = refreshMutex.withLock {
-        val restored = sessionStore.restore()
-        if (restored.method != null &&
-            restored.method != AuthMethod.DEMO &&
-            restored.accessToken.isNullOrBlank()
-        ) {
-            val existingToken = currentAccessToken()
-            if (!existingToken.isNullOrBlank()) {
-                _session.value = restored.copy(isAuthenticated = true, accessToken = existingToken)
-                return@withLock
-            }
-            val (refresh, deviceId) = sessionStore.storedRefreshToken()
-            if (!refresh.isNullOrBlank()) {
-                try {
-                    val response = api.refreshSession(
-                        RefreshRequest(refresh_token = refresh, device_id = deviceId),
-                    )
-                    when {
-                        response.code() == 401 || response.code() == 403 -> {
-                            sessionStore.clear()
-                            runCatching { onClearCache() }
-                            _session.value = AuthSession()
-                            return@withLock
-                        }
-                        response.isSuccessful -> {
-                            val body = response.body()
-                            if (body != null && body.access_token.isNotBlank()) {
-                                val refreshed = AuthSession(
-                                    isAuthenticated = true,
-                                    method = restored.method,
-                                    displayName = body.display_name?.takeIf(String::isNotBlank) ?: restored.displayName,
-                                    eiosLogin = body.eios_login ?: restored.eiosLogin,
-                                    telegramUsername = body.telegram_username ?: restored.telegramUsername,
-                                    deviceId = body.device_id ?: restored.deviceId,
-                                    eiosLinked = body.eios_linked || restored.eiosLinked,
-                                    telegramLinked = body.telegram_linked || restored.telegramLinked,
-                                    accessToken = body.access_token,
-                                    group = body.group?.takeIf(String::isNotBlank) ?: restored.group,
-                                    isAdmin = body.is_admin,
-                                    groupLocked = body.group_locked,
-                                )
-                                sessionStore.save(refreshed, refreshToken = body.refresh_token ?: refresh)
-                                _session.value = refreshed
-                                return@withLock
-                            }
-                        }
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Throwable) {
-                    // Offline or app-auth not deployed yet: avoid leaving a fake authenticated tokenless session.
+    private suspend fun prepareRefreshLocked(restored: AuthSession): RefreshPlan? {
+        if (signedOut || restored.method == null || restored.method == AuthMethod.DEMO) return null
+        val (refresh, deviceId) = sessionStore.storedRefreshToken()
+        if (refresh.isNullOrBlank()) return null
+        return RefreshPlan(generation, currentAccessToken(), refresh, deviceId, restored)
+    }
+
+    private fun isCurrentLocked(plan: RefreshPlan): Boolean =
+        generation == plan.generation && currentAccessToken() == plan.accessToken
+
+    /** Null requests the current session; a non-null token only belongs to its own lineage. */
+    suspend fun refreshAccessTokenSingleFlight(staleToken: String?): String? {
+        return refreshMutex.withLock {
+            val plan = sessionMutex.withLock {
+                if (signedOut) return null
+                val current = currentAccessToken()
+                if (staleToken != current) {
+                    // A different token could be another account, not a rotation. Only the single
+                    // known predecessor is reusable, and replacement/logout discards that lineage.
+                    return current?.takeIf { staleToken == null || staleToken == previousRotatedToken }
                 }
-                _session.value = restored.copy(isAuthenticated = false, accessToken = null)
-                return@withLock
+                prepareRefreshLocked(_session.value.takeIf { it.method != null } ?: sessionStore.restore())
+            } ?: return null
+            executeRefresh(plan, restoring = false)
+        }
+    }
+
+    suspend fun restoreSession() {
+        refreshMutex.withLock {
+            val plan = sessionMutex.withLock {
+                if (signedOut) return
+                val restored = sessionStore.restore()
+                if (restored.method == null || restored.method == AuthMethod.DEMO || !restored.accessToken.isNullOrBlank()) {
+                    _session.value = restored
+                    return
+                }
+                prepareRefreshLocked(restored) ?: run {
+                    _session.value = restored.copy(isAuthenticated = false, accessToken = null)
+                    return
+                }
+            }
+            executeRefresh(plan, restoring = true)
+        }
+    }
+
+    private suspend fun executeRefresh(plan: RefreshPlan, restoring: Boolean): String? {
+        val response = try {
+            api.refreshSession(RefreshRequest(refresh_token = plan.refresh, device_id = plan.deviceId))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        return sessionMutex.withLock {
+            if (!isCurrentLocked(plan)) return@withLock null
+            if (response != null && !response.isSuccessful && response.apiProblem().invalidatesRefreshSession) {
+                clearSessionLocked(explicitLogout = false)
+                return@withLock null
+            }
+            val body = response?.takeIf { it.isSuccessful }?.body()?.takeIf { it.access_token.isNotBlank() }
+            if (body == null) {
+                if (restoring) _session.value = plan.restored.copy(isAuthenticated = false, accessToken = null)
+                return@withLock null
+            }
+            val restored = plan.restored
+            val refreshed = restored.copy(
+                isAuthenticated = true,
+                displayName = body.display_name?.takeIf(String::isNotBlank) ?: restored.displayName,
+                eiosLogin = body.eios_login ?: restored.eiosLogin,
+                telegramUsername = body.telegram_username ?: restored.telegramUsername,
+                deviceId = body.device_id ?: restored.deviceId,
+                eiosLinked = body.eios_linked || restored.eiosLinked,
+                telegramLinked = body.telegram_linked || restored.telegramLinked,
+                accessToken = body.access_token,
+                group = body.group?.takeIf(String::isNotBlank) ?: restored.group,
+                isAdmin = body.is_admin,
+                groupLocked = body.group_locked,
+            )
+            withContext(NonCancellable) {
+                try {
+                    sessionStore.save(refreshed, refreshToken = body.refresh_token ?: plan.refresh)
+                    previousRotatedToken = plan.accessToken
+                    _session.value = refreshed
+                    body.access_token
+                } catch (_: IOException) {
+                    // The disk write failed, so the former token is still active in memory.
+                    null
+                }
             }
         }
-        _session.value = restored
     }
 
     /** Генерирует безопасный одноразовый state и ссылку на вход через Telegram-бота. */
@@ -232,17 +282,17 @@ class AuthRepository(
 
         val code = uri.getQueryParameter("code").orEmpty().trim()
         val state = uri.getQueryParameter("state").orEmpty().trim()
-        val memoryState = _pendingTelegramState.value
-        _pendingTelegramState.value = null
-        val persistedState = sessionStore.consumePendingTelegramState()
-        val expectedState = memoryState ?: persistedState
         val safeTokenRegex = Regex("^[A-Za-z0-9._~-]{8,256}$")
-
-        if (!safeTokenRegex.matches(code) ||
-            !safeTokenRegex.matches(state) ||
-            expectedState.isNullOrBlank() ||
-            state != expectedState
-        ) {
+        val attempt = sessionMutex.withLock {
+            if (!safeTokenRegex.matches(code) || !safeTokenRegex.matches(state)) return@withLock null
+            val memoryState = _pendingTelegramState.value
+            if (memoryState != null && memoryState != state) return@withLock null
+            val persistedState = sessionStore.consumePendingTelegramState()
+            if ((memoryState ?: persistedState) != state) return@withLock null
+            _pendingTelegramState.value = null
+            ++loginAttempt
+        }
+        if (attempt == null) {
             val result = AuthResult.Error("Сессия входа через Telegram устарела или не совпала. Попробуйте снова.")
             _authEvents.emit(result)
             return result
@@ -257,7 +307,7 @@ class AuthRepository(
                     app_version = BuildConfig.VERSION_NAME,
                 ),
             )
-            mapAuthResponse(response.code(), response.body(), AuthMethod.TELEGRAM_BOT, fallbackLogin = null)
+            mapAuthResponse(response, AuthMethod.TELEGRAM_BOT, fallbackLogin = null, attempt = attempt)
         } catch (error: CancellationException) {
             throw error
         } catch (_: IOException) {
@@ -274,22 +324,35 @@ class AuthRepository(
         if (cleanLogin.isBlank() || password.isBlank()) {
             return AuthResult.Error("Введите логин и пароль от ЭИОС.")
         }
+        val existingToken = currentAccessToken()?.takeIf {
+            it.isNotBlank() && _session.value.method != AuthMethod.DEMO
+        }
+        val attempt = sessionMutex.withLock { ++loginAttempt }
+        var preloginHandle: PreloginTunnelHandle? = null
         return try {
+            preloginHandle = runCatching { preloginTunnelStarter?.invoke() }.getOrNull()
+            val turnstile = runCatching { turnstileProvider?.invoke() }.getOrNull()
             val response = api.loginWithEios(
-                EiosLoginRequest(
+                sessionToken = existingToken,
+                request = EiosLoginRequest(
                     username = cleanLogin,
                     password = password,
                     device_name = deviceLabel(),
                     app_version = BuildConfig.VERSION_NAME,
+                    turnstile_token = turnstile?.token,
+                    turnstile_ua = turnstile?.userAgent,
+                    tunnel_ticket = preloginHandle?.ticket,
                 ),
             )
-            mapAuthResponse(response.code(), response.body(), AuthMethod.EIOS, fallbackLogin = cleanLogin)
+            mapAuthResponse(response, AuthMethod.EIOS, fallbackLogin = cleanLogin, attempt = attempt)
         } catch (error: CancellationException) {
             throw error
         } catch (_: IOException) {
             AuthResult.Error("Нет соединения с сервером. Проверьте интернет и повторите.")
         } catch (_: Throwable) {
             AuthResult.Error("Не удалось выполнить вход. Попробуйте ещё раз.")
+        } finally {
+            runCatching { preloginHandle?.close() }
         }
     }
 
@@ -309,55 +372,76 @@ class AuthRepository(
             telegramLinked = true,
             accessToken = null,
         )
-        sessionStore.save(demoSession, refreshToken = null)
-        _session.value = demoSession
-        return AuthResult.Success(demoSession)
+        return sessionMutex.withLock { installSessionLocked(demoSession, null) }
     }
 
-    suspend fun logout() {
-        val token = currentAccessToken()
-        if (!token.isNullOrBlank()) {
-            runCatching { api.revokeSession(token) }
+    private suspend fun installSessionLocked(newSession: AuthSession, refreshToken: String?): AuthResult =
+        withContext(NonCancellable) {
+            // Clear before publishing the replacement, even after a process restart or failed
+            // logout cleanup. If clearing or persistence fails, never expose the new identity.
+            identityTransition = true
+            try {
+                onClearCache()
+                sessionStore.save(newSession, refreshToken = refreshToken)
+                replaceIdentityLocked()
+                signedOut = false
+                // The first collector of the authenticated state must already see its token.
+                identityTransition = false
+                _session.value = newSession
+                AuthResult.Success(newSession)
+            } catch (_: Exception) {
+                AuthResult.Error("Не удалось сохранить вход. Проверьте свободное место и повторите.")
+            } finally {
+                identityTransition = false
+            }
         }
-        _pendingTelegramState.value = null
-        sessionStore.clearPendingTelegramState()
-        sessionStore.clear()
-        runCatching { onClearCache() }
-        _session.value = AuthSession()
+
+    suspend fun logout() {
+        val token = sessionMutex.withLock {
+            val oldToken = currentAccessToken()
+            _pendingTelegramState.value = null
+            // The production persistence clears pending Telegram state along with credentials.
+            clearSessionLocked(explicitLogout = true)
+            oldToken
+        }
+        if (!token.isNullOrBlank()) {
+            try {
+                api.revokeSession(token)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) { /* Local sign-out already completed. */ }
+        }
     }
 
     private suspend fun mapAuthResponse(
-        code: Int,
-        body: AppAuthResponse?,
+        response: Response<AppAuthResponse>,
         method: AuthMethod,
         fallbackLogin: String?,
-    ): AuthResult = when {
-        code == 404 || code == 501 -> AuthResult.ServerNotReady
-        code == 401 || code == 403 -> AuthResult.Error("Неверный логин или пароль. Проверьте данные и повторите.")
-        code == 429 -> AuthResult.Error("Слишком много попыток входа. Подождите пару минут.")
-        code !in 200..299 || body == null || body.access_token.isBlank() ->
-            AuthResult.Error("Сервер временно недоступен (код $code). Попробуйте позже.")
-        else -> {
-            val newSession = AuthSession(
-                isAuthenticated = true,
-                method = method,
-                displayName = body.display_name?.takeIf(String::isNotBlank)
-                    ?: body.eios_login?.takeIf(String::isNotBlank)
-                    ?: body.telegram_username?.let { "@$it" }
-                    ?: fallbackLogin.orEmpty().ifBlank { "Студент Zifra 42" },
-                eiosLogin = body.eios_login ?: fallbackLogin,
-                telegramUsername = body.telegram_username,
-                deviceId = body.device_id,
-                eiosLinked = body.eios_linked || method == AuthMethod.EIOS,
-                telegramLinked = body.telegram_linked || method == AuthMethod.TELEGRAM_BOT,
-                accessToken = body.access_token,
-                group = body.group?.takeIf(String::isNotBlank),
-                isAdmin = body.is_admin,
-                groupLocked = body.group_locked,
-            )
-            sessionStore.save(newSession, refreshToken = body.refresh_token)
-            _session.value = newSession
-            AuthResult.Success(newSession)
+        attempt: Long,
+    ): AuthResult {
+        if (!response.isSuccessful) return response.apiProblem().toLoginFailure(method)
+        val body = response.body()
+        if (body == null || body.access_token.isBlank()) return AuthResult.Error("Сервер вернул неполный ответ входа.")
+        val newSession = AuthSession(
+            isAuthenticated = true,
+            method = method,
+            displayName = body.display_name?.takeIf(String::isNotBlank)
+                ?: body.eios_login?.takeIf(String::isNotBlank)
+                ?: body.telegram_username?.let { "@$it" }
+                ?: fallbackLogin.orEmpty().ifBlank { "Студент Zifra 42" },
+            eiosLogin = body.eios_login ?: fallbackLogin,
+            telegramUsername = body.telegram_username,
+            deviceId = body.device_id,
+            eiosLinked = body.eios_linked || method == AuthMethod.EIOS,
+            telegramLinked = body.telegram_linked || method == AuthMethod.TELEGRAM_BOT,
+            accessToken = body.access_token,
+            group = body.group?.takeIf(String::isNotBlank),
+            isAdmin = body.is_admin,
+            groupLocked = body.group_locked,
+        )
+        return sessionMutex.withLock {
+            if (attempt != loginAttempt) AuthResult.Error("Попытка входа устарела. Начните вход заново.")
+            else installSessionLocked(newSession, body.refresh_token)
         }
     }
 
@@ -369,5 +453,24 @@ class AuthRepository(
 
     companion object {
         private const val TELEGRAM_STATE_TTL_MS = 10 * 60 * 1000L
+    }
+}
+
+internal fun ApiProblem.toLoginFailure(method: AuthMethod): AuthResult {
+    checkMessage?.let { return AuthResult.Error(it) }
+    return when {
+        status == 404 || status == 501 -> AuthResult.ServerNotReady
+        status == 401 && method == AuthMethod.EIOS && code == "eios_credentials" ->
+            AuthResult.Error("Неверный логин или пароль ЭИОС. Проверьте данные.")
+        status == 401 && method == AuthMethod.TELEGRAM_BOT ->
+            AuthResult.Error("Подтверждение Telegram не принято. Начните вход заново.")
+        status == 401 -> AuthResult.Error("Сервис не подтвердил вход.")
+        status == 403 -> AuthResult.Error("Доступ запрещён. Уточните причину у администратора.")
+        status == 429 && code == "login_cooldown" ->
+            AuthResult.Error("Слишком частые попытки входа. Подождите 1–2 минуты.")
+        status == 429 -> AuthResult.Error("Слишком много попыток входа. Попробуйте позже.")
+        code == "phone_offline" -> AuthResult.Error(PHONE_OFFLINE_HINT)
+        code == "phone_restricted" -> AuthResult.Error(PHONE_RESTRICTED_HINT)
+        else -> AuthResult.Error("Сервис входа временно недоступен (код $status). Попробуйте позже.")
     }
 }

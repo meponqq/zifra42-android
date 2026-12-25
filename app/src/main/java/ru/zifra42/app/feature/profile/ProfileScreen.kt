@@ -10,8 +10,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -32,7 +33,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -86,21 +87,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.data.BackendResult
+import ru.zifra42.app.core.data.DeviceTunnelRepository
+import ru.zifra42.app.core.data.EiosSnapshot
 import ru.zifra42.app.core.data.ProfileBackendRepository
 import ru.zifra42.app.core.datastore.SettingsStore
 import ru.zifra42.app.core.model.CollegeTime
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.LocalZifraBackground
 import ru.zifra42.app.core.designsystem.LocalZifraColors
+import ru.zifra42.app.core.storage.CustomBackgroundStorage
 import ru.zifra42.app.core.designsystem.LocalZifraPerformanceProfile
 import ru.zifra42.app.core.designsystem.ZifraBottomSheet
 import ru.zifra42.app.core.designsystem.ZifraBrandLogo
@@ -111,6 +119,7 @@ import ru.zifra42.app.core.designsystem.ZifraChoiceGrid
 import ru.zifra42.app.core.designsystem.ZifraColors
 import ru.zifra42.app.core.designsystem.ZifraDialog
 import ru.zifra42.app.core.designsystem.ZifraIcons
+import ru.zifra42.app.core.designsystem.ZifraIconButton
 import ru.zifra42.app.core.designsystem.ZifraListItem
 import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
@@ -118,10 +127,12 @@ import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraSwitch
 import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.core.designsystem.family
 import ru.zifra42.app.core.designsystem.zifraPressScale
 import ru.zifra42.app.feature.onboarding.rememberDeviceTilt
 import ru.zifra42.app.core.model.BuildIdentity
 import ru.zifra42.app.core.model.CardDensity
+import ru.zifra42.app.core.model.CustomBackgroundConfig
 import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.model.ThemeMode
 import ru.zifra42.app.core.model.UpdateChannel
@@ -156,14 +167,18 @@ fun ProfileRoute(
     settingsStore: SettingsStore,
     modifier: Modifier = Modifier,
     session: AuthSession = AuthSession(),
+    eiosSnapshot: EiosSnapshot? = null,
     appUpdater: AppUpdater? = null,
     telemetryRepository: TelemetryRepository? = null,
     profileBackendRepository: ProfileBackendRepository? = null,
+    deviceTunnelRepository: DeviceTunnelRepository? = null,
     onOpenAuth: () -> Unit = {},
     onLogout: suspend () -> Unit = {},
     onClearScheduleCache: suspend () -> Unit = {},
     onOpenGroupPicker: (() -> Unit)? = null,
+    hasSubgroups: Boolean = false,
     onStartTour: () -> Unit = {},
+    onSubScreenChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val perfProfile = LocalZifraPerformanceProfile.current
@@ -235,17 +250,43 @@ fun ProfileRoute(
     ProfileScreen(
         settings = settings,
         session = session,
+        eiosSnapshot = eiosSnapshot,
         profileBackendRepository = profileBackendRepository,
+        deviceTunnelRepository = deviceTunnelRepository,
         modifier = modifier,
         onOpenAuth = onOpenAuth,
         onRequestLogout = { showLogoutDialog = true },
-        onThemeModeChange = { value -> scope.launch { settingsStore.setThemeMode(value) } },
-        onPaletteChange = { value -> scope.launch { settingsStore.setPalette(value) } },
+        onThemeModeChange = { value ->
+            scope.launch {
+                settingsStore.setThemeMode(value)
+                ru.zifra42.app.feature.widget.WidgetUpdates.notify(context)
+            }
+        },
+        onPaletteChange = { value ->
+            scope.launch {
+                settingsStore.setPalette(value)
+                ru.zifra42.app.feature.widget.WidgetUpdates.notify(context)
+            }
+        },
         onFontChange = { value -> scope.launch { settingsStore.setFont(value) } },
         onDensityChange = { value -> scope.launch { settingsStore.setDensity(value) } },
         onAnimationsChange = { value -> scope.launch { settingsStore.setAnimations(value) } },
         onHapticsChange = { value -> scope.launch { settingsStore.setHaptics(value) } },
         onTextScaleChange = { value -> scope.launch { settingsStore.setTextScale(value) } },
+        onDynamicColorChange = { enabled ->
+            scope.launch {
+                settingsStore.setDynamicColorEnabled(enabled)
+                ru.zifra42.app.feature.widget.WidgetUpdates.notify(context)
+            }
+        },
+        onCustomAccentHexChange = { hex ->
+            scope.launch {
+                settingsStore.setCustomAccentHex(hex)
+                ru.zifra42.app.feature.widget.WidgetUpdates.notify(context)
+            }
+        },
+        onCustomBackgroundChange = { cfg -> scope.launch { settingsStore.setCustomBackground(cfg) } },
+        onClearCustomBackground = { scope.launch { settingsStore.clearCustomBackground() } },
         onNotifyClassesChange = { value ->
             scope.launch {
                 settingsStore.setNotifyClasses(value)
@@ -337,9 +378,11 @@ fun ProfileRoute(
         },
         onOpenTelemetryDiagnostics = if (telemetryRepository != null) { { showTelemetrySheet = true } } else null,
         onOpenGroupPicker = onOpenGroupPicker,
+        hasSubgroups = hasSubgroups,
         onUpdateChannelChange = { value -> scope.launch { settingsStore.setUpdateChannel(value) } },
         onCheckUpdates = if (appUpdater != null) { { triggerUpdateCheck(settings.updateChannel) } } else null,
         onOpenUrl = { url -> openUrl(context, url) },
+        onSubScreenChange = onSubScreenChange,
     )
     if (showLogoutDialog) {
         ZifraDialog(
@@ -361,7 +404,13 @@ fun ProfileRoute(
             title = "Сбросить оформление?",
             text = "Тема, палитра, шрифт, плотность и размер текста вернутся к значениям по умолчанию. Выбранная группа и остальные данные сохранятся.",
             confirmLabel = "Сбросить",
-            onConfirm = { showResetDialog = false; scope.launch { settingsStore.resetAppearance() } },
+            onConfirm = {
+                showResetDialog = false
+                scope.launch {
+                    CustomBackgroundStorage.clear(context)
+                    settingsStore.resetAppearance()
+                }
+            },
             onDismiss = { showResetDialog = false },
         )
     }
@@ -450,7 +499,9 @@ fun ProfileScreen(
     settings: UserSettings,
     modifier: Modifier = Modifier,
     session: AuthSession = AuthSession(),
+    eiosSnapshot: EiosSnapshot? = null,
     profileBackendRepository: ProfileBackendRepository? = null,
+    deviceTunnelRepository: DeviceTunnelRepository? = null,
     onOpenAuth: () -> Unit = {},
     onRequestLogout: () -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit = {},
@@ -460,6 +511,10 @@ fun ProfileScreen(
     onAnimationsChange: (Boolean) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
     onTextScaleChange: (Float) -> Unit = {},
+    onDynamicColorChange: (Boolean) -> Unit = {},
+    onCustomAccentHexChange: (String?) -> Unit = {},
+    onCustomBackgroundChange: (CustomBackgroundConfig) -> Unit = {},
+    onClearCustomBackground: () -> Unit = {},
     onNotifyClassesChange: (Boolean) -> Unit = {},
     onDeliveryModeChange: (NotificationDeliveryMode) -> Unit = {},
     onInstantPushChange: (Boolean) -> Unit = {},
@@ -487,33 +542,45 @@ fun ProfileScreen(
     onBiometricLockChange: (Boolean) -> Unit = {},
     onOpenTelemetryDiagnostics: (() -> Unit)? = null,
     onOpenGroupPicker: (() -> Unit)? = null,
+    hasSubgroups: Boolean = false,
     onUpdateChannelChange: (UpdateChannel) -> Unit = {},
     onCheckUpdates: (() -> Unit)? = null,
     onOpenUrl: (String) -> Unit = {},
+    onSubScreenChange: (Boolean) -> Unit = {},
 ) {
     val colors = LocalZifraColors.current
-    val widgetContext = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val animationsEnabled = LocalZifraAnimationsEnabled.current
-    val isGraphite = colors.accent == ru.zifra42.app.core.designsystem.GraphiteDark.accent ||
-        colors.accent == ru.zifra42.app.core.designsystem.GraphiteLight.accent
-    val topGlowEndPx = with(LocalDensity.current) { 200.dp.toPx() }
-    val glowColor = if (isGraphite) Color.Transparent else colors.scheduleAccent.copy(alpha = 0.08f)
+    var backProgress by remember { mutableFloatStateOf(0f) }
 
     var section by rememberSaveable { mutableStateOf(ProfileSection.HUB) }
+    LaunchedEffect(section) {
+        onSubScreenChange(section != ProfileSection.HUB)
+        backProgress = 0f
+    }
     var unreadNewsCount by remember { mutableIntStateOf(0) }
     var serverNotifCaption by remember(settings.deliveryMode) {
         mutableStateOf(
             when (settings.deliveryMode) {
                 NotificationDeliveryMode.APP_ONLY -> "В приложении"
-                NotificationDeliveryMode.APP_AND_TELEGRAM -> "Приложение + TG"
+                NotificationDeliveryMode.APP_AND_TELEGRAM -> "Телефон и TG"
                 NotificationDeliveryMode.TELEGRAM_ONLY -> "Только Telegram"
             },
         )
     }
     var calendarCaption by remember { mutableStateOf("Даты сессии и каникул") }
 
-    BackHandler(enabled = section != ProfileSection.HUB) { section = ProfileSection.HUB }
+    PredictiveBackHandler(enabled = section != ProfileSection.HUB) { progress ->
+        try {
+            progress.collect { event ->
+                backProgress = event.progress
+            }
+            backProgress = 0f
+            section = if (section == ProfileSection.WALLPAPER_EDITOR) ProfileSection.APPEARANCE else ProfileSection.HUB
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
+    }
 
     val effectiveGroup = settings.group.ifBlank {
         if (settings.demoMode && BuildConfig.DEBUG) "ИС-251" else ""
@@ -521,23 +588,31 @@ fun ProfileScreen(
     LaunchedEffect(profileBackendRepository, session.isAuthenticated, session.accessToken, settings.group) {
         val repo = profileBackendRepository ?: return@LaunchedEffect
         if (!session.isAuthenticated || session.accessToken.isNullOrBlank()) return@LaunchedEffect
-        unreadNewsCount = repo.loadNewsUnreadCount()
-        when (val res = repo.loadServerNotifications(settings.group)) {
-            is BackendResult.Success -> {
-                val c = res.value.enabledCount(session.eiosLinked)
-                val t = res.value.totalCount(session.eiosLinked)
-                serverNotifCaption = when (settings.deliveryMode) {
-                    NotificationDeliveryMode.APP_ONLY -> "В приложении · $c из $t"
-                    NotificationDeliveryMode.APP_AND_TELEGRAM -> "Приложение + TG · $c из $t"
-                    NotificationDeliveryMode.TELEGRAM_ONLY -> "Telegram · $c из $t"
+        coroutineScope {
+            launch {
+                unreadNewsCount = repo.loadNewsUnreadCount()
+            }
+            launch {
+                when (val res = repo.loadServerNotifications(settings.group)) {
+                    is BackendResult.Success -> {
+                        val c = res.value.enabledCount(session.eiosLinked)
+                        val t = res.value.totalCount(session.eiosLinked)
+                        serverNotifCaption = when (settings.deliveryMode) {
+                            NotificationDeliveryMode.APP_ONLY -> "В приложении · $c из $t"
+                            NotificationDeliveryMode.APP_AND_TELEGRAM -> "Телефон и TG · $c из $t"
+                            NotificationDeliveryMode.TELEGRAM_ONLY -> "Telegram · $c из $t"
+                        }
+                    }
+                    else -> Unit
                 }
             }
-            else -> Unit
-        }
-        if (settings.group.isNotBlank()) {
-            when (val cal = repo.loadAcademicCalendar(settings.group, CollegeTime.now().toLocalDate())) {
-                is BackendResult.Success -> calendarCaption = cal.value.sessionCaption
-                else -> Unit
+            if (settings.group.isNotBlank()) {
+                launch {
+                    when (val cal = repo.loadAcademicCalendar(settings.group, CollegeTime.now().toLocalDate())) {
+                        is BackendResult.Success -> calendarCaption = cal.value.sessionCaption
+                        else -> Unit
+                    }
+                }
             }
         }
     }
@@ -545,14 +620,14 @@ fun ProfileScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.background)
-            .drawWithCache {
-                val glowBrush = if (glowColor.alpha > 0f) {
-                    Brush.verticalGradient(colors = listOf(glowColor, Color.Transparent), endY = topGlowEndPx)
-                } else {
-                    null
+            .graphicsLayer {
+                if (section != ProfileSection.HUB && backProgress > 0f) {
+                    translationX = backProgress * 48.dp.toPx()
+                    val s = 1f - backProgress * 0.04f
+                    scaleX = s
+                    scaleY = s
+                    alpha = 1f - backProgress * 0.15f
                 }
-                onDrawBehind { if (glowBrush != null) drawRect(glowBrush) }
             },
         contentAlignment = Alignment.TopCenter,
     ) {
@@ -562,7 +637,18 @@ fun ProfileScreen(
                 if (!animationsEnabled) {
                     EnterTransition.None togetherWith ExitTransition.None
                 } else {
-                    fadeIn(tween(160)) togetherWith fadeOut(tween(110))
+                    val forward = targetState != ProfileSection.HUB && initialState == ProfileSection.HUB
+                    val enter = if (forward) {
+                        androidx.compose.animation.slideInHorizontally(tween(170, easing = ZifraMotion.standardEase)) { it / 10 } + fadeIn(tween(150))
+                    } else {
+                        androidx.compose.animation.slideInHorizontally(tween(170, easing = ZifraMotion.standardEase)) { -it / 10 } + fadeIn(tween(150))
+                    }
+                    val exit = if (forward) {
+                        fadeOut(tween(100))
+                    } else {
+                        androidx.compose.animation.slideOutHorizontally(tween(140, easing = ZifraMotion.standardEase)) { it / 10 } + fadeOut(tween(100))
+                    }
+                    enter togetherWith exit
                 }
             },
             label = "profileSectionTransition",
@@ -573,151 +659,149 @@ fun ProfileScreen(
                     contentPadding = PaddingValues(
                         start = ZifraSpacing.screenHorizontal,
                         end = ZifraSpacing.screenHorizontal,
-                        top = ZifraSpacing.md,
-                        bottom = ZifraSpacing.xxl,
+                        top = ZifraSpacing.sm,
+                        bottom = 104.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
                 ) {
                     item(key = "title") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 "Профиль",
                                 style = MaterialTheme.typography.headlineLarge,
                                 color = colors.textPrimary,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).semantics { heading() },
                             )
-                            Surface(
+                            val newsCount = unreadNewsCount.coerceAtLeast(0)
+                            ZifraButton(
+                                text = if (newsCount == 0) "Новости" else "Новости · ${if (newsCount > 99) "99+" else newsCount}",
                                 onClick = { section = ProfileSection.NEWS },
-                                shape = ZifraShapes.full,
-                                color = colors.surface,
-                                border = BorderStroke(1.dp, colors.border),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(ZifraIcons.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.textPrimary)
-                                    Text(
-                                        "Новости",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.textPrimary,
-                                    )
-                                    if (unreadNewsCount > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(colors.scheduleAccent)
-                                                .padding(horizontal = 6.dp, vertical = 1.dp),
-                                        ) {
-                                            Text(
-                                                if (unreadNewsCount > 99) "99+" else unreadNewsCount.toString(),
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = colors.onAccent,
-                                            )
-                                        }
+                                modifier = Modifier.widthIn(max = 170.dp).semantics {
+                                    contentDescription = if (newsCount > 0) {
+                                        "Новости и обновления, непрочитанных: $newsCount"
+                                    } else {
+                                        "Новости и обновления"
                                     }
-                                }
-                            }
+                                },
+                                style = ZifraButtonStyle.SECONDARY,
+                            )
                         }
                     }
                     item(key = "account") {
                         AccountCard(
                             session = session,
                             group = settings.group,
-                            isDemoMode = settings.demoMode && BuildConfig.DEBUG,
+                            eiosSnapshot = eiosSnapshot,
                             onOpenAuth = onOpenAuth,
                             onRequestLogout = onRequestLogout,
                         )
                     }
-                    item(key = "digest-summary") {
-                        DigestSummaryCard(
-                            group = settings.group,
-                            subgroup = settings.subgroup,
-                            repository = profileBackendRepository,
-                            authenticated = session.isAuthenticated && !session.accessToken.isNullOrBlank(),
-                            compact = true,
-                        )
+                    if (session.isAuthenticated && !session.accessToken.isNullOrBlank() &&
+                        profileBackendRepository != null && settings.group.isNotBlank()
+                    ) {
+                        item(key = "digest-summary") {
+                            DigestSummaryCard(
+                                group = settings.group,
+                                subgroup = settings.subgroup,
+                                repository = profileBackendRepository,
+                                authenticated = true,
+                                compact = true,
+                            )
+                        }
                     }
-                    if (onOpenGroupPicker != null) {
-                        item(key = "group-picker") {
-                            val subText = when (settings.subgroup) {
-                                1 -> "1-я подгруппа"
-                                2 -> "2-я подгруппа"
-                                else -> "Вся группа"
-                            }
-                            val groupSubtitle = when {
-                                effectiveGroup.isBlank() -> "Не выбрана"
-                                settings.group.isBlank() -> "$effectiveGroup · $subText · демо"
-                                else -> "$effectiveGroup · $subText"
-                            }
+                    item(key = "hub-account-settings") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Учётная запись")
                             ZifraCard {
-                                ZifraListItem(
-                                    title = "Группа и подгруппа",
-                                    subtitle = groupSubtitle,
-                                    leadingIcon = ZifraIcons.School,
-                                    onClick = onOpenGroupPicker,
-                                )
+                                Column {
+                                    if (hasSubgroups && onOpenGroupPicker != null) {
+                                        val subgroup = when (settings.subgroup) {
+                                            1 -> "1-я подгруппа"
+                                            2 -> "2-я подгруппа"
+                                            else -> "Вся группа"
+                                        }
+                                        ZifraListItem(
+                                            title = "Подгруппа",
+                                            subtitle = if (effectiveGroup.isBlank()) subgroup else "$effectiveGroup · $subgroup",
+                                            leadingIcon = ZifraIcons.School,
+                                            onClick = onOpenGroupPicker,
+                                        )
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    } else if (effectiveGroup.isNotBlank()) {
+                                        ZifraListItem(
+                                            title = "Группа",
+                                            subtitle = "$effectiveGroup · из аккаунта ЭИОС",
+                                            leadingIcon = ZifraIcons.School,
+                                            onClick = null,
+                                        )
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    }
+                                    ZifraListItem(
+                                        title = "Связь через телефон",
+                                        subtitle = if (session.isAuthenticated && !session.accessToken.isNullOrBlank() && session.method != AuthMethod.DEMO) {
+                                            "Запросы к ЭИОС идут через этот телефон"
+                                        } else {
+                                            "Доступно после входа в аккаунт ЭИОС"
+                                        },
+                                        leadingIcon = ZifraIcons.PhoneAndroid,
+                                        onClick = { section = ProfileSection.TUNNEL },
+                                    )
+                                }
                             }
                         }
                     }
-                    item(key = "hub-menu") {
-                        ZifraCard {
-                            Column {
-                                ZifraListItem(
-                                    title = "Уведомления",
-                                    subtitle = serverNotifCaption,
-                                    leadingIcon = ZifraIcons.Bell,
-                                    onClick = { section = ProfileSection.NOTIFICATIONS },
-                                )
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                val widgetManager = android.appwidget.AppWidgetManager.getInstance(widgetContext)
-                                if (widgetManager.isRequestPinAppWidgetSupported) {
+                    item(key = "hub-schedule") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Расписание")
+                            ZifraCard {
+                                Column {
                                     ZifraListItem(
-                                        title = "Виджет расписания",
-                                        subtitle = "Добавить на главный экран",
-                                        leadingIcon = ZifraIcons.School,
-                                        onClick = {
-                                            val provider = android.content.ComponentName(widgetContext,
-                                                ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider::class.java)
-                                            if (!widgetManager.requestPinAppWidget(provider, null, null)) {
-                                                Toast.makeText(widgetContext, "Добавьте виджет через меню рабочего стола", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
+                                        title = "Уведомления",
+                                        subtitle = serverNotifCaption,
+                                        leadingIcon = ZifraIcons.Bell,
+                                        onClick = { section = ProfileSection.NOTIFICATIONS },
                                     )
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Виджет расписания",
+                                        subtitle = "Стиль и добавление на рабочий стол",
+                                        leadingIcon = ZifraIcons.Widgets,
+                                        onClick = { section = ProfileSection.WIDGETS },
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Учебный календарь",
+                                        subtitle = calendarCaption,
+                                        leadingIcon = ZifraIcons.Calendar,
+                                        onClick = { section = ProfileSection.CALENDAR },
+                                    )
                                 }
-                                ZifraListItem(
-                                    title = "Новости и обновления",
-                                    subtitle = if (unreadNewsCount > 0) "Непрочитанных: $unreadNewsCount" else "Журнал изменений и новости",
-                                    leadingIcon = ZifraIcons.Task,
-                                    onClick = { section = ProfileSection.NEWS },
-                                )
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                ZifraListItem(
-                                    title = "Учебный календарь",
-                                    subtitle = calendarCaption,
-                                    leadingIcon = ZifraIcons.Calendar,
-                                    onClick = { section = ProfileSection.CALENDAR },
-                                )
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                ZifraListItem(
-                                    title = "Оформление и тема",
-                                    subtitle = "${settings.palette.title} · ${settings.font.title}",
-                                    leadingIcon = ZifraIcons.Gallery,
-                                    onClick = { section = ProfileSection.APPEARANCE },
-                                )
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                ZifraListItem(
-                                    title = "Приложение и безопасность",
-                                    subtitle = "Версия ${BuildConfig.VERSION_NAME} · кэш, биометрия, обновления",
-                                    leadingIcon = ZifraIcons.Lock,
-                                    onClick = { section = ProfileSection.APP_SECURITY },
-                                )
+                            }
+                        }
+                    }
+                    item(key = "hub-system") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Приложение")
+                            ZifraCard {
+                                Column {
+                                    ZifraListItem(
+                                        title = "Оформление и тема",
+                                        subtitle = "${settings.palette.title} · ${settings.font.title}",
+                                        leadingIcon = ZifraIcons.Gallery,
+                                        onClick = { section = ProfileSection.APPEARANCE },
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ZifraListItem(
+                                        title = "Приложение и безопасность",
+                                        subtitle = "Версия ${BuildConfig.VERSION_NAME} · кэш, биометрия, обновления",
+                                        leadingIcon = ZifraIcons.Lock,
+                                        onClick = { section = ProfileSection.APP_SECURITY },
+                                    )
+                                }
                             }
                         }
                     }
@@ -749,6 +833,11 @@ fun ProfileScreen(
                     onServerSummaryChanged = { serverNotifCaption = it },
                 )
 
+                ProfileSection.WIDGETS -> WidgetsSubScreen(
+                    group = effectiveGroup,
+                    onBack = { section = ProfileSection.HUB },
+                )
+
                 ProfileSection.NEWS -> NewsSubScreen(
                     repository = profileBackendRepository,
                     onBack = { section = ProfileSection.HUB },
@@ -767,7 +856,7 @@ fun ProfileScreen(
                 )
 
                 ProfileSection.APPEARANCE -> LazyColumn(
-                    modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+                    modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding(),
                     contentPadding = PaddingValues(
                         start = ZifraSpacing.screenHorizontal,
                         end = ZifraSpacing.screenHorizontal,
@@ -780,68 +869,118 @@ fun ProfileScreen(
                         SubScreenHeader(title = "Оформление и тема", onBack = { section = ProfileSection.HUB })
                     }
                     item(key = "preview") { LiveAppearancePreview(settings = settings, systemDark = systemDark) }
-                    item(key = "controls") {
-                        ZifraCard {
-                            Column(
-                                modifier = Modifier.padding(ZifraSpacing.lg),
-                                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
-                            ) {
-                                SettingLabel("Тема")
-                                ZifraSegmentedControl(
-                                    options = ThemeMode.entries,
-                                    selected = settings.themeMode,
-                                    label = ::themeLabel,
-                                    onSelect = onThemeModeChange,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                HorizontalDivider(color = colors.divider)
-                                SettingLabel("Палитра")
-                                PaletteGrid(settings = settings, systemDark = systemDark, onPaletteChange = onPaletteChange)
-                                HorizontalDivider(color = colors.divider)
-                                SettingLabel("Шрифт")
-                                ChoiceGrid(
-                                    options = ZifraFont.entries,
-                                    selected = settings.font,
-                                    label = { it.title },
-                                    onSelect = onFontChange,
-                                )
-                                HorizontalDivider(color = colors.divider)
-                                SettingLabel("Плотность карточек")
-                                ZifraSegmentedControl(
-                                    options = CardDensity.entries,
-                                    selected = settings.density,
-                                    label = { it.title },
-                                    onSelect = onDensityChange,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                HorizontalDivider(color = colors.divider)
-                                SettingLabel("Размер текста")
-                                ZifraSegmentedControl(
-                                    options = listOf(0.9f, 1f, 1.15f),
-                                    selected = textScaleOption(settings.textScale),
-                                    label = { when (it) { 0.9f -> "Меньше"; 1f -> "Обычный"; else -> "Больше" } },
-                                    onSelect = onTextScaleChange,
-                                    modifier = Modifier.fillMaxWidth(),
+                    item(key = "theme-palette") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Тема и палитра")
+                            ZifraCard {
+                                Column(
+                                    modifier = Modifier.padding(ZifraSpacing.lg),
+                                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+                                ) {
+                                    ZifraSegmentedControl(
+                                        options = ThemeMode.entries,
+                                        selected = settings.themeMode,
+                                        label = ::themeLabel,
+                                        onSelect = onThemeModeChange,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        HorizontalDivider(color = colors.divider)
+                                        ToggleRow(
+                                            title = "Цвета системы (Material You)",
+                                            subtitle = "Брать палитру из обоев Android",
+                                            checked = settings.dynamicColorEnabled,
+                                            onCheckedChange = onDynamicColorChange,
+                                        )
+                                    }
+                                    HorizontalDivider(color = colors.divider)
+                                    PaletteGrid(
+                                        settings = settings,
+                                        systemDark = systemDark,
+                                        onPaletteChange = {
+                                            onDynamicColorChange(false)
+                                            onCustomAccentHexChange(null)
+                                            onPaletteChange(it)
+                                        },
+                                    )
+                                    CustomAccentSpectrumSection(
+                                        activeHex = settings.customAccentHex,
+                                        onSelectHex = onCustomAccentHexChange,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item(key = "custom-bg") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Свой фон")
+                            ZifraCard {
+                                ZifraListItem(
+                                    title = "Редактор обоев",
+                                    subtitle = if (settings.customBackground.active) {
+                                        if (settings.customBackground.isGif) "Анимированный GIF / WebP активен" else "Фото активно · открыть настройки"
+                                    } else {
+                                        "Поставить фото, WebP или GIF на фон"
+                                    },
+                                    leadingIcon = ZifraIcons.Gallery,
+                                    onClick = { section = ProfileSection.WALLPAPER_EDITOR },
                                 )
                             }
                         }
                     }
+                    item(key = "typography-density") {
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Шрифт и плотность")
+                            ZifraCard {
+                                Column(
+                                    modifier = Modifier.padding(ZifraSpacing.lg),
+                                    verticalArrangement = Arrangement.spacedBy(ZifraSpacing.lg),
+                                ) {
+                                    FontChoiceGrid(
+                                        selected = settings.font,
+                                        onSelect = onFontChange,
+                                    )
+                                    HorizontalDivider(color = colors.divider)
+                                    SettingLabel("Плотность карточек")
+                                    ZifraSegmentedControl(
+                                        options = CardDensity.entries,
+                                        selected = settings.density,
+                                        label = { it.title },
+                                        onSelect = onDensityChange,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    HorizontalDivider(color = colors.divider)
+                                    SettingLabel("Размер текста")
+                                    ZifraSegmentedControl(
+                                        options = listOf(0.9f, 1f, 1.15f),
+                                        selected = textScaleOption(settings.textScale),
+                                        label = { when (it) { 0.9f -> "Меньше"; 1f -> "Обычный"; else -> "Больше" } },
+                                        onSelect = onTextScaleChange,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     item(key = "motion") {
-                        ZifraCard {
-                            Column {
-                                ToggleRow(
-                                    title = "Анимации",
-                                    subtitle = "Плавные переходы, 3D и эффекты (выкл - убрать везде)",
-                                    checked = settings.animationsEnabled,
-                                    onCheckedChange = onAnimationsChange,
-                                )
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
-                                ToggleRow(
-                                    title = "Тактильный отклик",
-                                    subtitle = "Короткая вибрация при переключении вкладок",
-                                    checked = settings.hapticsEnabled,
-                                    onCheckedChange = onHapticsChange,
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
+                            SectionLabel("Движение и отклик")
+                            ZifraCard {
+                                Column {
+                                    ToggleRow(
+                                        title = "Анимации",
+                                        subtitle = "Плавные переходы, 3D и эффекты (выкл - убрать везде)",
+                                        checked = settings.animationsEnabled,
+                                        onCheckedChange = onAnimationsChange,
+                                    )
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                    ToggleRow(
+                                        title = "Тактильный отклик",
+                                        subtitle = "Короткая вибрация при переключении вкладок",
+                                        checked = settings.hapticsEnabled,
+                                        onCheckedChange = onHapticsChange,
+                                    )
+                                }
                             }
                         }
                     }
@@ -855,8 +994,22 @@ fun ProfileScreen(
                     }
                 }
 
+                ProfileSection.WALLPAPER_EDITOR -> WallpaperEditorSubScreen(
+                    initialConfig = settings.customBackground,
+                    onSave = { updated ->
+                        onCustomBackgroundChange(updated)
+                        section = ProfileSection.APPEARANCE
+                    },
+                    onClear = {
+                        onClearCustomBackground()
+                        section = ProfileSection.APPEARANCE
+                    },
+                    onCancel = { section = ProfileSection.APPEARANCE },
+                    onPickAccent = { hex -> onCustomAccentHexChange(hex) },
+                )
+
                 ProfileSection.APP_SECURITY -> LazyColumn(
-                    modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+                    modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding(),
                     contentPadding = PaddingValues(
                         start = ZifraSpacing.screenHorizontal,
                         end = ZifraSpacing.screenHorizontal,
@@ -925,14 +1078,14 @@ fun ProfileScreen(
                             }
                         }
                     }
-                    if (BuildConfig.DEBUG) {
+                    if (false && BuildConfig.DEBUG) {
                         item(key = "debug") {
                             Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
                                 SectionLabel("Разработка")
                                 ZifraCard {
                                     ToggleRow(
-                                        title = "Демо-режим",
-                                        subtitle = "Синтетическое расписание для проверки интерфейса",
+                                        title = "Локальные данные",
+                                        subtitle = "Офлайн-данные для отладки интерфейса",
                                         checked = settings.demoMode,
                                         onCheckedChange = onDemoModeChange,
                                     )
@@ -1082,6 +1235,12 @@ fun ProfileScreen(
                         }
                     }
                 }
+
+                ProfileSection.TUNNEL -> DeviceTunnelSubScreen(
+                    session = session,
+                    repository = deviceTunnelRepository,
+                    onBack = { section = ProfileSection.HUB },
+                )
             }
         }
     }
@@ -1101,7 +1260,7 @@ internal fun resolveAccountDisplayName(session: AuthSession): String {
 private fun AccountCard(
     session: AuthSession,
     group: String,
-    isDemoMode: Boolean,
+    eiosSnapshot: EiosSnapshot? = null,
     onOpenAuth: () -> Unit,
     onRequestLogout: () -> Unit,
 ) {
@@ -1121,43 +1280,102 @@ private fun AccountCard(
                         text = if (session.isAuthenticated) {
                             resolveAccountDisplayName(session)
                         } else {
-                            if (isDemoMode) "Гостевой демо-режим" else "Не выполнен вход"
+                            "Гостевой доступ"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = if (session.isAuthenticated) {
-                            listOfNotNull(
-                                group.takeIf(String::isNotBlank),
-                                if (session.telegramLinked) "Telegram" else null,
-                                if (session.eiosLinked) "ЭИОС" else null,
-                                if (session.method == AuthMethod.DEMO) "демо" else null,
-                            ).joinToString(" · ")
-                        } else {
-                            "Войдите через Telegram-бота или аккаунт ЭИОС"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
+                    val caption = if (session.isAuthenticated) {
+                        listOfNotNull(
+                            group.takeIf(String::isNotBlank),
+                            if (session.telegramLinked) "Telegram" else null,
+                        ).joinToString(" · ")
+                    } else {
+                        "Для синхронизации войдите через Telegram или ЭИОС"
+                    }
+                    if (caption.isNotBlank()) {
+                        Text(
+                            text = caption,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+                if (session.isAuthenticated) {
+                    ZifraIconButton(
+                        icon = ZifraIcons.Logout,
+                        contentDescription = "Выйти из аккаунта",
+                        onClick = onRequestLogout,
+                        tint = colors.textSecondary,
                     )
                 }
             }
-            if (session.isAuthenticated) {
+            if (!session.isAuthenticated) {
                 ZifraButton(
-                    text = "Выйти из аккаунта",
-                    onClick = onRequestLogout,
-                    modifier = Modifier.fillMaxWidth(),
-                    style = ZifraButtonStyle.SECONDARY,
-                    leadingIcon = ZifraIcons.Logout,
-                )
-            } else {
-                ZifraButton(
-                    text = "Войти через Telegram или ЭИОС",
+                    text = "Войти",
                     onClick = onOpenAuth,
                     modifier = Modifier.fillMaxWidth(),
                     leadingIcon = ZifraIcons.Key,
                 )
+            } else if (session.method != AuthMethod.DEMO) {
+                HorizontalDivider(color = colors.divider)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                ) {
+                    val statusColor = if (session.eiosLinked) colors.success else colors.textSecondary
+                    Icon(
+                        if (session.eiosLinked) ZifraIcons.Check else ZifraIcons.Lock,
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = if (session.eiosLinked) "Аккаунт ЭИОС привязан" else "Аккаунт ЭИОС не привязан",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor,
+                    )
+                }
+                val academicRows = buildList {
+                    if (session.eiosLinked && eiosSnapshot?.linked == true) {
+                        eiosSnapshot.course?.trim()?.takeIf(String::isNotEmpty)?.let { add("Курс" to it) }
+                        eiosSnapshot.specialty?.trim()?.takeIf(String::isNotEmpty)?.let { add("Специальность" to it) }
+                        eiosSnapshot.curator?.trim()?.takeIf(String::isNotEmpty)?.let { add("Куратор" to it) }
+                        val rank = eiosSnapshot.groupRank
+                        val total = eiosSnapshot.groupTotal
+                        if (rank != null && total != null && rank > 0 && total > 0) {
+                            add("Место в группе" to "$rank из $total")
+                        }
+                    }
+                }
+                if (academicRows.isNotEmpty()) {
+                    HorizontalDivider(color = colors.divider)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        academicRows.forEach { (label, value) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(0.38f),
+                                )
+                                Text(
+                                    text = value,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(0.62f),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1169,134 +1387,87 @@ private fun LiveAppearancePreview(
     settings: UserSettings,
     systemDark: Boolean,
 ) {
-    val tokens = ZifraColors.tokens(settings.palette, settings.themeMode, systemDark)
+    val tokens = remember(settings.palette, settings.themeMode, systemDark, settings.customAccentHex) {
+        ZifraColors.tokens(settings.palette, settings.themeMode, systemDark, settings.customAccentHex)
+    }
+    val customBg = LocalZifraBackground.current
+    val customBgActive = customBg.active
     val accent = tokens.scheduleAccent
     val animationsEnabled = LocalZifraAnimationsEnabled.current
-    val perfProfile = LocalZifraPerformanceProfile.current
-    val tiltSensor = rememberDeviceTilt(enabled = animationsEnabled && perfProfile.allowTiltSensor)
-    val touchTiltX = remember { Animatable(0f) }
-    val touchTiltY = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-
+    val baseCardColor = lerp(tokens.surface, accent, if (tokens.isLight) 0.06f else 0.07f)
     val containerColor by animateColorAsState(
-        lerp(tokens.surface, accent, if (tokens.isLight) 0.08f else 0.12f),
+        if (customBgActive) baseCardColor.copy(alpha = ru.zifra42.app.core.designsystem.zifraWallpaperCardAlpha(tokens, customBg.glassCards)) else baseCardColor,
         if (animationsEnabled) ZifraMotion.quick() else snap(),
         label = "previewBg",
     )
-    val borderColor by animateColorAsState(
-        accent.copy(alpha = 0.48f),
-        if (animationsEnabled) ZifraMotion.quick() else snap(),
-        label = "previewBorder",
-    )
     val cardPad by animateDpAsState(
-        if (settings.density == CardDensity.COMPACT) 10.dp else 14.dp,
+        if (settings.density == CardDensity.COMPACT) 11.dp else 14.dp,
         if (animationsEnabled) ZifraMotion.settle() else snap(),
         label = "previewPad",
     )
-    val sheenTint = if (tokens.isLight) Color.Black.copy(alpha = 0.035f) else Color.White.copy(alpha = 0.085f)
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .pointerInput(animationsEnabled) {
-                if (!animationsEnabled) return@pointerInput
-                detectDragGestures(
-                    onDragEnd = {
-                        scope.launch {
-                            launch { touchTiltX.animateTo(0f, spring(0.65f, Spring.StiffnessMediumLow)) }
-                            launch { touchTiltY.animateTo(0f, spring(0.65f, Spring.StiffnessMediumLow)) }
-                        }
-                    },
-                    onDragCancel = {
-                        scope.launch {
-                            launch { touchTiltX.animateTo(0f, spring(0.65f, Spring.StiffnessMediumLow)) }
-                            launch { touchTiltY.animateTo(0f, spring(0.65f, Spring.StiffnessMediumLow)) }
-                        }
-                    },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        scope.launch {
-                            touchTiltY.snapTo((touchTiltY.value + amount.x * 0.03f).coerceIn(-6f, 6f))
-                            touchTiltX.snapTo((touchTiltX.value - amount.y * 0.03f).coerceIn(-5f, 5f))
-                        }
-                    },
-                )
-            }
-            .graphicsLayer {
-                cameraDistance = 12f * density
-                rotationX = ((tiltSensor.value.x * 26f) + touchTiltX.value).coerceIn(-6.5f, 6.5f)
-                rotationY = ((tiltSensor.value.y * 26f) + touchTiltY.value).coerceIn(-7.5f, 7.5f)
-            }
-            .drawWithContent {
-                drawContent()
-                if (animationsEnabled) {
-                    val nx = (0.5f - (tiltSensor.value.y * 1.4f + touchTiltY.value * 0.05f)).coerceIn(0.1f, 0.9f)
-                    val ny = (0.35f + (tiltSensor.value.x * 1.4f - touchTiltX.value * 0.05f)).coerceIn(0.1f, 0.9f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(sheenTint, Color.Transparent),
-                            center = Offset(size.width * nx, size.height * ny),
-                            radius = size.maxDimension * 0.72f,
-                        ),
-                    )
-                }
-            },
-        shape = ZifraShapes.card,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-    ) {
-        Column(
-            modifier = Modifier.padding(cardPad),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SectionLabel("Предпросмотр")
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = ZifraShapes.card,
+            color = containerColor,
+            border = BorderStroke(0.5.dp, tokens.border),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Column(
+                modifier = Modifier.padding(cardPad),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(ZifraShapes.tiny)
-                        .background(accent)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "2 пара · Сейчас",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (tokens.isLight) Color.White else Color(0xFF06090F),
-                        fontWeight = FontWeight.Bold,
+                        text = "2-я пара · 09:55-11:10",
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium),
+                        color = tokens.textSecondary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "Ещё 40 мин",
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium).copy(fontWeight = FontWeight.SemiBold),
+                        color = accent,
+                        maxLines = 1,
                     )
                 }
                 Text(
-                    text = "${settings.palette.title} · ${settings.font.title}",
-                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
-                    color = tokens.textSecondary,
+                    text = "Разработка программных модулей",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.textPrimary,
+                    maxLines = 1,
                 )
-            }
-            Text(
-                text = "Разработка программных модулей",
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = "Романова Е.П. · каб. 228 · 09:55-11:10",
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.textSecondary,
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(ZifraShapes.full)
-                    .background(tokens.surfaceSelected),
-            ) {
+                Text(
+                    text = "Каб. 2228 · Романова Е.П.",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.bodySmall),
+                    color = tokens.textSecondary,
+                    maxLines = 1,
+                )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.64f)
-                        .fillMaxHeight()
+                        .fillMaxWidth()
+                        .height(4.dp)
                         .clip(ZifraShapes.full)
-                        .background(accent),
+                        .background(tokens.surfaceSelected),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.64f)
+                            .fillMaxHeight()
+                            .clip(ZifraShapes.full)
+                            .background(accent),
+                    )
+                }
+                Text(
+                    text = "${themeLabel(settings.themeMode)} · ${settings.palette.title} · ${settings.font.title}" +
+                        if (settings.customAccentHex != null) " · свой цвет" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textSecondary,
                 )
             }
         }
@@ -1304,20 +1475,20 @@ private fun LiveAppearancePreview(
 }
 
 private fun paletteNote(palette: ZifraPalette): String = when (palette) {
-    ZifraPalette.OBSIDIAN -> "OLED-чёрный и лед"
-    ZifraPalette.SAPPHIRE -> "Глубокий кобальт"
     ZifraPalette.GRAPHITE -> "Строгий монохром"
-    ZifraPalette.EMERALD -> "Мята и хвоя"
-    ZifraPalette.TERRACOTTA -> "Тёплый янтарь"
-    ZifraPalette.RUBY -> "Глубокий коралл"
+    ZifraPalette.STONE -> "Тёплый монохром"
+    ZifraPalette.EMERALD -> "Спокойный хвойный"
+    ZifraPalette.TERRACOTTA -> "Тёплый уголь"
+    ZifraPalette.RUBY -> "Бархатная роза"
+    ZifraPalette.SAPPHIRE -> "Пастель мокко"
 }
 
 @Composable
 internal fun SectionLabel(text: String) {
     Text(
         text = text,
-        modifier = Modifier.padding(start = ZifraSpacing.xs),
-        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(start = ZifraSpacing.xs).semantics { heading() },
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
         color = LocalZifraColors.current.textSecondary,
     )
 }
@@ -1349,104 +1520,114 @@ private fun PaletteGrid(
     val colors = LocalZifraColors.current
     ZifraChoiceGrid(maxColumns = 2, modifier = Modifier.fillMaxWidth()) {
         ZifraPalette.entries.forEach { palette ->
-            val selected = palette == settings.palette
-            val preview = ZifraColors.tokens(palette, settings.themeMode, systemDark)
+            val selected = palette == settings.palette && settings.customAccentHex == null
+            val preview = remember(palette, settings.themeMode, systemDark) {
+                ZifraColors.tokens(palette, settings.themeMode, systemDark)
+            }
             val interaction = remember { MutableInteractionSource() }
             Surface(
-                onClick = { if (!selected) onPaletteChange(palette) },
+                onClick = { onPaletteChange(palette) },
                 interactionSource = interaction,
                 modifier = Modifier
-                    .heightIn(min = 84.dp)
-                    .zifraPressScale(interaction, pressedScale = 0.982f)
+                    .heightIn(min = 90.dp)
+                    .zifraPressScale(interaction, pressedScale = 0.978f)
                     .semantics {
                         contentDescription = "Палитра ${palette.title}${if (selected) ", выбрана" else ""}"
                     },
-                shape = ZifraShapes.small,
-                color = preview.background,
-                contentColor = preview.textPrimary,
-                border = BorderStroke(
-                    width = if (selected) 1.5.dp else 1.dp,
-                    color = if (selected) preview.accent else preview.border,
-                ),
+                shape = RoundedCornerShape(16.dp),
+                color = if (selected) colors.surfaceSelected else colors.surfaceElevated,
+                contentColor = colors.textPrimary,
+                border = if (selected) {
+                    BorderStroke(1.2.dp, preview.accent)
+                } else {
+                    BorderStroke(0.5.dp, colors.border)
+                },
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // Миниатюра карточки внутри палитры (как в Mini App StyleView).
-                    Row(
+                    // 40dp miniature UI card preview showing real canvas, card, text bars, and accent bar.
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(preview.accent.copy(alpha = 0.14f))
-                            .padding(horizontal = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(preview.background)
+                            .border(0.75.dp, preview.border, RoundedCornerShape(10.dp))
+                            .padding(5.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(width = 3.dp, height = 14.dp)
-                                .clip(CircleShape)
-                                .background(preview.accent),
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.75f)
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(preview.textPrimary.copy(alpha = 0.72f)),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.45f)
-                                    .height(3.dp)
-                                    .clip(CircleShape)
-                                    .background(preview.textSecondary.copy(alpha = 0.55f)),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(preview.accent),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = palette.title,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = preview.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = paletteNote(palette),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = preview.textSecondary,
-                                maxLines = 1,
-                            )
-                        }
-                        if (selected) {
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(preview.accent),
-                                contentAlignment = Alignment.Center,
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(preview.surface)
+                                .border(0.5.dp, preview.border, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 5.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(
-                                    imageVector = ZifraIcons.Check,
-                                    contentDescription = null,
-                                    tint = preview.onAccent,
-                                    modifier = Modifier.size(13.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth(0.58f).height(4.dp)
+                                            .clip(ZifraShapes.full).background(preview.textPrimary.copy(alpha = 0.85f)),
+                                    )
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(13.dp)
+                                                .clip(CircleShape)
+                                                .background(preview.accent),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = ZifraIcons.Check,
+                                                contentDescription = null,
+                                                tint = preview.onAccent,
+                                                modifier = Modifier.size(9.dp),
+                                            )
+                                        }
+                                    } else {
+                                        Box(
+                                            Modifier.size(6.dp).clip(CircleShape).background(preview.accent),
+                                        )
+                                    }
+                                }
+                                Box(
+                                    Modifier.fillMaxWidth(0.38f).height(3.dp)
+                                        .clip(ZifraShapes.full).background(preview.textSecondary.copy(alpha = 0.6f)),
                                 )
+                                Box(
+                                    Modifier.fillMaxWidth().height(3.dp)
+                                        .clip(ZifraShapes.full).background(preview.surfaceSelected),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth(0.62f).fillMaxHeight()
+                                            .clip(ZifraShapes.full).background(preview.accent),
+                                    )
+                                }
                             }
                         }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = palette.title,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = paletteNote(palette),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -1455,40 +1636,51 @@ private fun PaletteGrid(
 }
 
 @Composable
-private fun <T> ChoiceGrid(
-    options: List<T>,
-    selected: T,
-    label: (T) -> String,
-    onSelect: (T) -> Unit,
+private fun FontChoiceGrid(
+    selected: ZifraFont,
+    onSelect: (ZifraFont) -> Unit,
 ) {
     val colors = LocalZifraColors.current
     ZifraChoiceGrid(maxColumns = 2, modifier = Modifier.fillMaxWidth()) {
-        options.forEach { option ->
-            val isSelected = option == selected
+        ZifraFont.entries.forEach { font ->
+            val isSelected = font == selected
             val interaction = remember { MutableInteractionSource() }
             Surface(
-                onClick = { if (!isSelected) onSelect(option) },
+                onClick = { if (!isSelected) onSelect(font) },
                 interactionSource = interaction,
                 modifier = Modifier
-                    .heightIn(min = ZifraSpacing.touchTarget)
+                    .heightIn(min = 58.dp)
                     .zifraPressScale(interaction, pressedScale = 0.982f)
-                    .semantics { contentDescription = "${label(option)}${if (isSelected) ", выбран" else ""}" },
+                    .semantics { contentDescription = "Шрифт ${font.title}${if (isSelected) ", выбран" else ""}" },
                 shape = ZifraShapes.control,
                 color = if (isSelected) colors.surfaceSelected else colors.surfaceElevated,
                 contentColor = colors.textPrimary,
-                border = BorderStroke(1.dp, if (isSelected) colors.scheduleAccent.copy(alpha = 0.65f) else colors.border),
+                border = BorderStroke(1.dp, if (isSelected) colors.accent.copy(alpha = 0.65f) else colors.border),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = ZifraSpacing.md),
+                    modifier = Modifier.padding(horizontal = ZifraSpacing.md, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
                 ) {
-                    Text(
-                        text = label(option),
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.textPrimary,
-                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = font.title,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = font.family(),
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "Аа · 09:55",
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                                fontFamily = font.family(),
+                            ),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                        )
+                    }
                     if (isSelected) {
                         Icon(ZifraIcons.Check, contentDescription = null, tint = colors.scheduleAccent, modifier = Modifier.size(18.dp))
                     }

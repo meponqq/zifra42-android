@@ -3,6 +3,8 @@ package ru.zifra42.app
 import android.content.Context
 import kotlinx.coroutines.flow.distinctUntilChanged
 import ru.zifra42.app.core.notifications.LessonProgress
+import ru.zifra42.app.core.notifications.EiosUpdateWorker
+import ru.zifra42.app.core.notifications.OngoingLessonNotifier
 import ru.zifra42.app.feature.widget.WidgetUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,13 +14,17 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.ConnectionSpec
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import ru.zifra42.app.core.auth.AuthRepository
+import ru.zifra42.app.core.auth.TurnstileSolver
+import ru.zifra42.app.core.notifications.DeviceTunnelController
 import ru.zifra42.app.core.data.DemoScheduleRepository
+import ru.zifra42.app.core.data.DeviceTunnelRepository
 import ru.zifra42.app.core.data.EiosRepository
 import ru.zifra42.app.core.data.ProfileBackendRepository
 import ru.zifra42.app.core.data.RemoteScheduleRepository
@@ -26,16 +32,27 @@ import ru.zifra42.app.core.data.RoomScheduleCache
 import ru.zifra42.app.core.datastore.LessonNotesStore
 import ru.zifra42.app.core.datastore.SettingsStore
 import ru.zifra42.app.core.network.PushTokenRequest
+import ru.zifra42.app.core.network.DeviceTunnelApi
 import ru.zifra42.app.core.network.SessionRefreshInterceptor
 import ru.zifra42.app.core.network.ZifraApi
 import ru.zifra42.app.core.notifications.PushEventRecord
 import ru.zifra42.app.core.notifications.PushNotificationDispatcher
 import ru.zifra42.app.core.security.DataStoreSessionPersistence
+import ru.zifra42.app.core.security.AuthSession
+import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.core.security.SecureSessionStore
 import ru.zifra42.app.core.telemetry.DataStoreTelemetryStorage
 import ru.zifra42.app.core.telemetry.TelemetryRepository
 import ru.zifra42.app.core.update.AppUpdater
 import java.util.concurrent.TimeUnit
+
+/** Auth must be dispatchable while ordinary async calls are waiting for a refresh. */
+internal fun OkHttpClient.withIndependentAuthDispatcher(): OkHttpClient =
+    newBuilder().dispatcher(Dispatcher()).build()
+
+internal fun AuthSession.mayReadScheduleGroup(group: String): Boolean =
+    isAuthenticated && method != null && method != AuthMethod.DEMO && group.isNotBlank() &&
+        (isAdmin || !groupLocked || group.trim().equals(this.group?.trim(), ignoreCase = true))
 
 /**
  * Ручной граф зависимостей с ленивой инициализацией.
@@ -47,9 +64,9 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // DataStore переживает перезапуск процесса. В debug-сборке стартует
-    // синтетический демо-режим; release его не включает.
-    val settingsStore: SettingsStore = SettingsStore(appContext, defaultDemoMode = BuildConfig.DEBUG)
+    // DataStore переживает перезапуск процесса. Авторизация обязательна
+    // в любой сборке после знакомства.
+    val settingsStore: SettingsStore = SettingsStore(appContext, defaultDemoMode = false)
 
     // ignoreUnknownKeys: сервер может добавить поле, старый APK не должен падать.
     private val json = Json {
@@ -87,13 +104,27 @@ class AppContainer(context: Context) {
             .build()
     }
 
-    private val api: ZifraApi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    private val retrofit: Retrofit by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         Retrofit.Builder()
             .baseUrl(BuildConfig.API_BASE_URL)
             .client(okHttpClient)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
+    }
+
+    private val api: ZifraApi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        retrofit.create(ZifraApi::class.java)
+    }
+
+    private val authApi: ZifraApi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        // newBuilder preserves TLS, redaction, timeouts, pooling and the challenge sanitizer.
+        // Only the queue is independent; otherwise concurrent 401s can occupy every host slot.
+        retrofit.newBuilder().client(okHttpClient.withIndependentAuthDispatcher()).build()
             .create(ZifraApi::class.java)
+    }
+
+    private val tunnelApi: DeviceTunnelApi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        retrofit.create(DeviceTunnelApi::class.java)
     }
 
     val scheduleCache: RoomScheduleCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -126,9 +157,17 @@ class AppContainer(context: Context) {
 
     val authRepository: AuthRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AuthRepository(
-            api = api,
+            api = authApi,
             sessionStore = sessionStore,
-            onClearCache = { scheduleCache.clear() },
+            onClearCache = {
+                eiosRepository.clearSessionCache()
+                remoteScheduleRepository.clearSessionCache()
+                EiosUpdateWorker.clearBaseline(appContext)
+                OngoingLessonNotifier.cancel(appContext)
+                WidgetUpdates.notify(appContext)
+            },
+            turnstileProvider = { TurnstileSolver.tryMint(appContext, okHttpClient) },
+            preloginTunnelStarter = { DeviceTunnelController.startPreloginTunnel(okHttpClient) },
         ).also { repo ->
             tokenRefresher = { stale -> repo.refreshAccessTokenSingleFlight(stale) }
         }
@@ -137,6 +176,7 @@ class AppContainer(context: Context) {
     val remoteScheduleRepository: RemoteScheduleRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         RemoteScheduleRepository(
             api = api,
+            mayReadGroup = { group -> authRepository.session.value.mayReadScheduleGroup(group) },
             tokenProvider = { authRepository.currentAccessToken() },
             cache = scheduleCache,
         )
@@ -144,6 +184,12 @@ class AppContainer(context: Context) {
     val eiosRepository: EiosRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         EiosRepository(
             api = api,
+            tokenProvider = { authRepository.currentAccessToken() },
+        )
+    }
+    val deviceTunnelRepository: DeviceTunnelRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DeviceTunnelRepository(
+            api = tunnelApi,
             tokenProvider = { authRepository.currentAccessToken() },
         )
     }
@@ -159,9 +205,11 @@ class AppContainer(context: Context) {
         DemoScheduleRepository()
     }
 
-    internal suspend fun hasScheduleSession(): Boolean = sessionStore.restore().let {
-        it.isAuthenticated && it.method != ru.zifra42.app.core.security.AuthMethod.DEMO
-    }
+    /** Local cache reads and publication must not straddle an account replacement. */
+    internal suspend fun <T> withCachedSchedule(group: String, action: suspend () -> T): T? =
+        authRepository.withStoredSession { session ->
+            if (session.mayReadScheduleGroup(group)) action() else null
+        }
 
     fun prewarmAsync() {
         startupScope.launch {

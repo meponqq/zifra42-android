@@ -30,8 +30,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected as semanticsSelected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -115,6 +117,8 @@ fun ZifraCalendar(
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -177,7 +181,7 @@ private fun CalendarCell(
 ) {
     val colors = LocalZifraColors.current
     if (date == null) {
-        Spacer(modifier = modifier.heightIn(min = 42.dp))
+        Spacer(modifier = modifier.heightIn(min = 48.dp))
         return
     }
     val shape = ZifraShapes.control
@@ -187,12 +191,14 @@ private fun CalendarCell(
     Box(
         modifier = modifier
             .padding(1.5.dp)
-            .heightIn(min = 42.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(background)
             .then(if (border != null) Modifier.border(border, shape) else Modifier)
             .selectable(selected = selected, role = Role.Button, onClick = onClick)
-            .clearAndSetSemantics {
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                semanticsSelected = selected
                 contentDescription = buildString {
                     append(CollegeTime.formatDayMonth(date))
                     if (today) append(", сегодня")
@@ -207,6 +213,8 @@ private fun CalendarCell(
             fontWeight = if (selected || today) FontWeight.SemiBold else FontWeight.Normal,
             color = textColor,
             textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

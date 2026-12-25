@@ -56,10 +56,25 @@ class WidgetHostTest {
             awaitView { it.findViewById<TextView>(R.id.widget_header)?.text?.contains("ИС-251") == true }
             store.selectGroup("ПИ-241")
             awaitView { it.findViewById<TextView>(R.id.widget_header)?.text?.contains("ПИ-241") == true }
+            // Resize 4x3 (DAY)
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 344)
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 344)
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 252)
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 252)
+            manager.updateAppWidgetOptions(id, options)
+            awaitView { it.findViewById<TextView>(R.id.widget_header)?.text?.contains("ПИ-241") == true }
+            // Resize 4x1 (COMPACT)
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 72)
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 72)
+            manager.updateAppWidgetOptions(id, options)
+            awaitView { it.findViewById<TextView>(R.id.widget_header) == null && it.findViewById<TextView>(R.id.widget_square_sub) == null && it.findViewById<TextView>(R.id.widget_title) != null }
+            // Resize 2x2 (SQUARE)
             options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 140)
             options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 140)
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 140)
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
             manager.updateAppWidgetOptions(id, options)
-            awaitView { it.findViewById<TextView>(R.id.widget_header) == null && it.findViewById<TextView>(R.id.widget_title) != null }
+            awaitView { it.findViewById<TextView>(R.id.widget_square_sub) != null && it.findViewById<TextView>(R.id.widget_title) != null }
         } finally {
             host.stopListening()
             host.deleteAppWidgetId(id)

@@ -27,7 +27,19 @@
 | Виджет главного экрана и app shortcuts | нет прямого аналога | `ZifraScheduleWidgetProvider`, `shortcuts.xml` | IMPLEMENTED |
 | Подписанные R8 ABI-split + SLSA + SHA-256 | нет прямого аналога | `release.yml` (Node 24, `attest-build-provenance@v4`), `AppUpdater` | TESTED |
 | Приватная телеметрия и диагностика | нет прямого аналога | `core/telemetry/AppTelemetry.kt`, `TelemetryDiagnosticsSheet` | TESTED (unit + AVD) |
-| Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository` (+ `401` single-flight refresh, `autoVerify` App Links, env config, автоочистка сообщения в боте) | TESTED (live + unit) |
+| Вход Telegram-бот / ЭИОС | `initData`, `EiosLoginForm` | `AuthScreen`, `AuthRepository` (+ `401` single-flight refresh, `autoVerify` App Links, env config, автоочистка сообщения в боте) | TESTED (исторический live + текущие локальные тесты; fresh live pending) |
 | ЭИОС: оценки, календарь предмета, история, долги | `JournalView`, `DisciplineCalendar`, `EiosGradeHistory` | `EiosRepository` + `RealGradesSection` + `DisciplineCalendarSection` + `AllGradesHistorySheet` | TESTED (unit + AVD) |
 | Профиль Hub, уведомления бота, новости, учебный календарь | `ProfileView`, `NewsView`, `profileCalendar.ts` | `ProfileScreen` Hub + `ProfileSubScreens` + `ProfileBackendRepository` (GitHub Releases fallback для `updates`) | TESTED (unit) |
 | Фоновые уведомления ЭИОС | бот-уведомления | `EiosUpdateWorker` + `EiosUpdateDetector` (оценки, дедлайны, unread delta) | TESTED (unit) |
+
+## Итерация 25.12.2026
+
+| Область | Android после сравнения | Проверка |
+|---|---|---|
+| Выбор дня и недели | Раздельная метка сегодня, доступная сетка для крупного текста, переход к текущей неделе | AVD |
+| Звонки | Личный режим, параллельные пары и окна; отдельная сетка всех звонков | JVM + AVD |
+| Профиль и онбординг | Учётная запись, статус связи, новости, подтверждение выхода, длинный каталог групп с поиском | AVD |
+| ЭИОС | Локальный учебный план, независимые состояния загрузки, read-only история чата с сохранением старых страниц и закреплений | JVM + AVD; свежие внешние данные не проверены |
+| Доступность | RTL, ползунок, виджет 1,3x/2x, календарь и управление при крупном шрифте | AVD; TalkBack на физическом телефоне остаётся открытым |
+
+Подробное сравнение с исходным Mini App, оставшиеся функции, результаты и артефакты: [AUDIT_ANDROID_MINIAPP_2026-12-25](AUDIT_ANDROID_MINIAPP_2026-12-25.md).

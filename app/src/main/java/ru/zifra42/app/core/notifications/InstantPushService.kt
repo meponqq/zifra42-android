@@ -35,6 +35,7 @@ import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.MainActivity
 import ru.zifra42.app.R
 import ru.zifra42.app.ZifraApplication
+import ru.zifra42.app.core.security.accountWatermarkKey
 import ru.zifra42.app.core.model.NotificationDeliveryMode
 import ru.zifra42.app.core.security.AuthMethod
 import ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider
@@ -265,7 +266,8 @@ internal suspend fun consumePushStream(
             continue
         }
         val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
-        val lastId = settings.lastPushEventId
+        val accountKey = container.authRepository.session.value.accountWatermarkKey()
+        val lastId = settings.lastPushEventIdFor(accountKey)
         val req = Request.Builder()
             .url("$baseUrl/api/app-push/stream?after=$lastId")
             .header("Accept", "text/event-stream")
@@ -291,15 +293,27 @@ internal suspend fun consumePushStream(
                 val source = resp.body.source()
                 var currentEvent = ""
                 val dataBuf = StringBuilder()
-                while (shouldContinue() && !source.exhausted()) {
+                while (shouldContinue() &&
+                    container.authRepository.currentAccessToken() == token && !source.exhausted()
+                ) {
                     val line = source.readUtf8Line() ?: break
                     when {
                         line.isEmpty() -> {
                             if (currentEvent == "push" && dataBuf.isNotEmpty()) {
                                 val ev = PushNotificationDispatcher.parseEventJson(dataBuf.toString())
-                                if (ev != null && ev.id > container.settingsStore.settings.first().lastPushEventId) {
-                                    container.settingsStore.setLastPushEventId(ev.id)
-                                    PushNotificationDispatcher.post(app.applicationContext, ev)
+                                if (ev != null) {
+                                    // A session switch may happen while the SSE socket is reading.
+                                    // Keep the watermark and notification publication in the same
+                                    // local, identity-guarded operation. A stale stream must reconnect.
+                                    val current = container.authRepository.withCurrentToken(token) {
+                                        val activeAccountKey = container.authRepository.session.value.accountWatermarkKey()
+                                        if (ev.id > container.settingsStore.settings.first().lastPushEventIdFor(activeAccountKey)) {
+                                            container.settingsStore.setLastPushEventId(ev.id, activeAccountKey)
+                                            PushNotificationDispatcher.post(app.applicationContext, ev)
+                                        }
+                                        true
+                                    }
+                                    if (current != true) return@use
                                 }
                             }
                             currentEvent = ""
@@ -375,6 +389,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 val settings = app.container.settingsStore.settings.first()
                 val session = app.container.authRepository.session.value
                 val authed = session.isAuthenticated && session.method != AuthMethod.DEMO
+                // Restore the phone-egress foreground service after reboot or
+                // package update when the user has it enabled.
+                DeviceTunnelController.syncFromStoredAuth(context)
                 val appDelivery = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
                 MorningDigestScheduler.syncMorning(
                     context = context,

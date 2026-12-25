@@ -376,28 +376,6 @@ fun InteractivePhoneStage(
             .fillMaxWidth()
             .onSizeChanged { stageSize = it }
             .drawWithCache {
-                val primaryRadius = size.minDimension * 0.66f
-                val secondaryRadius = size.minDimension * 0.46f
-                val isAmoledBg = colors.background == Color.Black
-                val primaryAlpha = if (isAmoledBg) 0f else if (colors.isLight) 0.05f else 0.045f
-                val secondaryAlpha = if (isAmoledBg) 0f else if (colors.isLight) 0.025f else 0.02f
-                val primaryBrush = Brush.radialGradient(
-                    colors = listOf(
-                        beamColor.copy(alpha = primaryAlpha),
-                        beamColor.copy(alpha = primaryAlpha * 0.25f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.50f, size.height * 0.46f),
-                    radius = primaryRadius,
-                )
-                val secondaryBrush = Brush.radialGradient(
-                    colors = listOf(
-                        beamColor.copy(alpha = secondaryAlpha),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.54f, size.height * 0.54f),
-                    radius = secondaryRadius,
-                )
                 val shadowAlpha = if (colors.isLight) 0.20f else 0.55f
                 val shadowBrush = Brush.radialGradient(
                     colors = listOf(Color.Black.copy(alpha = shadowAlpha), Color.Transparent),
@@ -406,21 +384,6 @@ fun InteractivePhoneStage(
                 )
                 onDrawBehind {
                     val visualYaw = computePose().y - spinY.value
-                    val auraShiftX = visualYaw * size.width * 0.14f
-                    withTransform({ translate(left = auraShiftX) }) {
-                        drawCircle(
-                            brush = primaryBrush,
-                            radius = primaryRadius,
-                            center = Offset(size.width * 0.48f, size.height * 0.44f),
-                        )
-                    }
-                    withTransform({ translate(left = -auraShiftX * 0.6f) }) {
-                        drawCircle(
-                            brush = secondaryBrush,
-                            radius = secondaryRadius,
-                            center = Offset(size.width * 0.56f, size.height * 0.56f),
-                        )
-                    }
                     val shadowScale = 1f + (1f - holdScale.value) * 2.2f
                     withTransform({
                         translate(left = visualYaw * size.width * 0.06f)
@@ -553,14 +516,14 @@ fun InteractivePhoneStage(
                                 launch {
                                     dragX.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMediumLow),
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
                                         initialVelocity = vx,
                                     )
                                 }
                                 launch {
                                     dragY.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMediumLow),
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
                                         initialVelocity = vy,
                                     )
                                 }

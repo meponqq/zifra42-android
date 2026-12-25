@@ -62,7 +62,7 @@ internal object LessonProgress {
             if (!settings.liveLessonNotification || group.isBlank() ||
                 settings.deliveryMode == NotificationDeliveryMode.TELEGRAM_ONLY ||
                 settings.biometricLockEnabled || settings.privacyScreenEnabled ||
-                !allowed(context) || (!demo && !container.hasScheduleSession())
+                !allowed(context)
             ) {
                 alarm.cancel(tick)
                 OngoingLessonNotifier.cancel(context)
@@ -70,23 +70,30 @@ internal object LessonProgress {
             }
             val now = CollegeTime.now()
             val date = now.toLocalDate()
-            val day = if (demo) DemoData.day(group, date, settings.subgroup) else {
-                container.scheduleCache.getDay(group, date, settings.subgroup)?.day
-            }
-            val state = lessonProgress(day, now.hour * 60 + now.minute)
             fun timestamp(minute: Int) = date.atStartOfDay(CollegeTime.zone).plusMinutes(minute.toLong())
                 .toInstant().toEpochMilli()
-            val lesson = state.lesson
-            val hidden = context.getSharedPreferences("ongoing", Context.MODE_PRIVATE).getLong("hiddenEnd", 0)
-            val dismissed = lesson != null && hidden == timestamp(lesson.endMinutes)
-            if (lesson == null || dismissed) {
-                OngoingLessonNotifier.cancel(context)
-            } else {
-                OngoingLessonNotifier.show(context, if (demo) "Демо · $group" else group,
-                    lesson, state.percent, timestamp(lesson.endMinutes))
+            fun publish(day: ScheduleDay?) {
+                val state = lessonProgress(day, now.hour * 60 + now.minute)
+                val lesson = state.lesson
+                val hidden = context.getSharedPreferences("ongoing", Context.MODE_PRIVATE).getLong("hiddenEnd", 0)
+                val dismissed = lesson != null && hidden == timestamp(lesson.endMinutes)
+                if (lesson == null || dismissed) {
+                    OngoingLessonNotifier.cancel(context)
+                } else {
+                    OngoingLessonNotifier.show(context, group,
+                        lesson, state.percent, timestamp(lesson.endMinutes))
+                }
+                val next = if (dismissed) lesson.endMinutes else state.nextMinute
+                alarm.set(AlarmManager.RTC, timestamp(next), tick)
             }
-            val next = if (dismissed) lesson.endMinutes else state.nextMinute
-            alarm.set(AlarmManager.RTC, timestamp(next), tick)
+            if (demo) publish(DemoData.day(group, date, settings.subgroup)) else if (
+                container.withCachedSchedule(group) {
+                    publish(container.scheduleCache.getDay(group, date, settings.subgroup)?.day)
+                } == null
+            ) {
+                alarm.cancel(tick)
+                OngoingLessonNotifier.cancel(context)
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {

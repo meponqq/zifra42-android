@@ -30,3 +30,7 @@
 - [ ] Улучшения доступности (TalkBack-проход, контраст, масштабирование шрифта 1.5x+).
 - [ ] Дополнительная оптимизация энергопотребления и длительный тест на физических устройствах (`60/90/120 Гц`).
 - [ ] Опциональный сигнал целостности клиента (Play Integrity API) в случае будущей публикации в Google Play.
+
+## Day view, v9
+
+- [x] Simplify the active lesson, room labels, gaps and past lessons. Verify on the emulator.

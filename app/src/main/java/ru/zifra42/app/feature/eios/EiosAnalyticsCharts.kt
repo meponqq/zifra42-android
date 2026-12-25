@@ -27,7 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -36,6 +38,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,8 +47,8 @@ import ru.zifra42.app.core.data.EiosGrade
 import ru.zifra42.app.core.data.EiosRecentGrade
 import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
 import ru.zifra42.app.core.designsystem.LocalZifraColors
-import ru.zifra42.app.core.designsystem.ZifraCard
 import ru.zifra42.app.core.designsystem.ZifraColorTokens
+import ru.zifra42.app.core.designsystem.ZifraMotion
 import ru.zifra42.app.core.designsystem.ZifraSegmentedControl
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
@@ -140,46 +144,27 @@ internal fun EiosAnalyticsCard(
     }
     val colors = LocalZifraColors.current
 
-    ZifraCard {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-            ) {
-                Text(
-                    text = "Аналитика",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = colors.textPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = if (chartTab == AnalyticsChartTab.SUBJECTS) "Нажмите на предмет" else "Последние оценки",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                )
-            }
-            ZifraSegmentedControl(
-                options = AnalyticsChartTab.entries,
-                selected = chartTab,
-                label = { it.label },
-                onSelect = { chartTab = it },
-                modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+    ) {
+        ZifraSegmentedControl(
+            options = AnalyticsChartTab.entries,
+            selected = chartTab,
+            label = { it.label },
+            onSelect = { chartTab = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        when (chartTab) {
+            AnalyticsChartTab.SUBJECTS -> SubjectGpaBarChartBody(
+                subjects = ratedSubjects,
+                selectedSubject = selectedSubject,
+                onSelectSubject = onSelectSubject,
             )
-            when (chartTab) {
-                AnalyticsChartTab.SUBJECTS -> SubjectGpaBarChartBody(
-                    subjects = ratedSubjects,
-                    selectedSubject = selectedSubject,
-                    onSelectSubject = onSelectSubject,
-                )
-                AnalyticsChartTab.TREND -> GradeTrendSparklineBody(
-                    points = trendPoints,
-                    distribution = distribution,
-                )
-            }
+            AnalyticsChartTab.TREND -> GradeTrendSparklineBody(
+                points = trendPoints,
+                distribution = distribution,
+            )
         }
     }
 }
@@ -210,7 +195,7 @@ private fun SubjectGpaBarChartBody(
             val fraction = (avg / 5.0).toFloat()
             val animatedFraction by animateFloatAsState(
                 targetValue = fraction,
-                animationSpec = if (animationsEnabled) tween(420) else snap(),
+                animationSpec = if (animationsEnabled) tween(240, easing = ZifraMotion.standardEase) else snap(),
                 label = "gpaBar_${grade.subject.hashCode()}",
             )
             val tone = gpaTone(avg, colors)
@@ -249,25 +234,47 @@ private fun SubjectGpaBarChartBody(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.surfaceElevated),
+                        .height(10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    val trackColor = colors.border.copy(alpha = 0.55f)
-                    Canvas(modifier = Modifier.fillMaxWidth().height(8.dp)) {
-                        val barWidth = size.width * animatedFraction.coerceIn(0f, 1f)
+                    val trackColor = colors.textSecondary.copy(alpha = 0.72f)
+                    val barFill = if (selected) colors.accent else tone.copy(alpha = 0.88f)
+                    val avgText = String.format(Locale.forLanguageTag("ru"), "%.2f", avg)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .semantics {
+                                contentDescription = "Средний балл по предмету ${grade.subject}: $avgText из 5,0"
+                            },
+                    ) {
+                        if (size.width <= 0f || size.height <= 0f) return@Canvas
+                        val barH = 5.dp.toPx()
+                        val barTop = (size.height - barH) / 2f
+                        val r = androidx.compose.ui.geometry.CornerRadius(barH / 2f, barH / 2f)
                         drawRoundRect(
-                            color = tone,
-                            size = size.copy(width = barWidth),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f),
+                            color = colors.surfaceElevated,
+                            topLeft = Offset(0f, barTop),
+                            size = Size(size.width, barH),
+                            cornerRadius = r,
                         )
+                        val barWidth = size.width * animatedFraction.coerceIn(0f, 1f)
+                        if (barWidth > 0f) {
+                            drawRoundRect(
+                                color = barFill,
+                                topLeft = Offset(0f, barTop),
+                                size = Size(barWidth, barH),
+                                cornerRadius = r,
+                            )
+                        }
                         val targetX = size.width * (4.5f / 5.0f)
                         drawLine(
                             color = trackColor,
                             start = Offset(targetX, 0f),
                             end = Offset(targetX, size.height),
                             strokeWidth = 1.5.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f),
+                            cap = StrokeCap.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5.dp.toPx(), 2.dp.toPx()), 0f),
                         )
                     }
                 }
@@ -310,11 +317,14 @@ private fun GradeTrendSparklineBody(
         if (points.size >= 2) {
             val gridColor = colors.divider
             val lineColor = colors.scheduleAccent
-            val fillBrush = Brush.verticalGradient(
-                colors = listOf(colors.scheduleAccent.copy(alpha = 0.24f), Color.Transparent),
-            )
-            val pointColors = points.map { gpaTone(it, colors) }
+            val fillTop = colors.scheduleAccent.copy(alpha = 0.24f)
+            val pointColors = remember(points, colors) { points.map { gpaTone(it, colors) } }
             val surfaceColor = colors.surface
+            val trendSummary = remember(points) {
+                val first = String.format(Locale.forLanguageTag("ru"), "%.1f", points.first())
+                val last = String.format(Locale.forLanguageTag("ru"), "%.1f", points.last())
+                "Динамика последних ${points.size} оценок: с $first до $last"
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -322,7 +332,7 @@ private fun GradeTrendSparklineBody(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
-                    modifier = Modifier.height(116.dp).width(14.dp),
+                    modifier = Modifier.height(116.dp).width(14.dp).padding(vertical = 10.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.End,
                 ) {
@@ -334,61 +344,72 @@ private fun GradeTrendSparklineBody(
                         )
                     }
                 }
-                Canvas(
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(116.dp),
-                ) {
-                    val padV = 10.dp.toPx()
-                    val padH = 6.dp.toPx()
-                    val usableW = (size.width - padH * 2).coerceAtLeast(1f)
-                    val usableH = (size.height - padV * 2).coerceAtLeast(1f)
-
-                    for (g in 2..5) {
-                        val y = padV + usableH * ((5f - g) / 3f)
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(padH, y),
-                            end = Offset(size.width - padH, y),
-                            strokeWidth = 1.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f),
-                        )
-                    }
-
-                    val coords = points.mapIndexed { idx, value ->
-                        val x = padH + usableW * (idx.toFloat() / (points.size - 1).toFloat())
-                        val clamped = value.coerceIn(2.0, 5.0).toFloat()
-                        val y = padV + usableH * ((5f - clamped) / 3f)
-                        Offset(x, y)
-                    }
-
-                    val linePath = Path().apply {
-                        moveTo(coords.first().x, coords.first().y)
-                        for (i in 1 until coords.size) {
-                            val prev = coords[i - 1]
-                            val curr = coords[i]
-                            val cx = (prev.x + curr.x) / 2f
-                            cubicTo(cx, prev.y, cx, curr.y, curr.x, curr.y)
-                        }
-                    }
-
-                    val fillPath = Path().apply {
-                        addPath(linePath)
-                        lineTo(coords.last().x, padV + usableH)
-                        lineTo(coords.first().x, padV + usableH)
-                        close()
-                    }
-                    drawPath(path = fillPath, brush = fillBrush)
-                    drawPath(
-                        path = linePath,
-                        color = lineColor,
-                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                    coords.forEachIndexed { idx, pt ->
-                        drawCircle(color = surfaceColor, radius = 4.5.dp.toPx(), center = pt)
-                        drawCircle(color = pointColors[idx], radius = 3.dp.toPx(), center = pt)
-                    }
-                }
+                        .height(116.dp)
+                        .semantics { contentDescription = trendSummary }
+                        .drawWithCache {
+                            if (size.width <= 0f || size.height <= 0f) {
+                                return@drawWithCache onDrawBehind {}
+                            }
+                            val padV = 10.dp.toPx()
+                            val padH = 6.dp.toPx()
+                            val usableW = (size.width - padH * 2).coerceAtLeast(1f)
+                            val usableH = (size.height - padV * 2).coerceAtLeast(1f)
+                            val gridDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                            val fillBrush = Brush.verticalGradient(
+                                colors = listOf(fillTop, Color.Transparent),
+                            )
+                            val coords = points.mapIndexed { idx, value ->
+                                val x = padH + usableW * (idx.toFloat() / (points.size - 1).toFloat())
+                                val clamped = value.coerceIn(2.0, 5.0).toFloat()
+                                val y = padV + usableH * ((5f - clamped) / 3f)
+                                Offset(x, y)
+                            }
+                            val linePath = Path().apply {
+                                moveTo(coords.first().x, coords.first().y)
+                                for (i in 1 until coords.size) {
+                                    val prev = coords[i - 1]
+                                    val curr = coords[i]
+                                    val cx = (prev.x + curr.x) / 2f
+                                    cubicTo(cx, prev.y, cx, curr.y, curr.x, curr.y)
+                                }
+                            }
+                            val fillPath = Path().apply {
+                                addPath(linePath)
+                                lineTo(coords.last().x, padV + usableH)
+                                lineTo(coords.first().x, padV + usableH)
+                                close()
+                            }
+                            val strokeStyle = Stroke(
+                                width = 2.5.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            )
+                            val gridStroke = 1.dp.toPx()
+                            val outerRadius = 4.5.dp.toPx()
+                            val innerRadius = 3.dp.toPx()
+                            onDrawBehind {
+                                for (g in 2..5) {
+                                    val y = padV + usableH * ((5f - g) / 3f)
+                                    drawLine(
+                                        color = gridColor,
+                                        start = Offset(padH, y),
+                                        end = Offset(size.width - padH, y),
+                                        strokeWidth = gridStroke,
+                                        pathEffect = gridDash,
+                                    )
+                                }
+                                drawPath(path = fillPath, brush = fillBrush)
+                                drawPath(path = linePath, color = lineColor, style = strokeStyle)
+                                coords.forEachIndexed { idx, pt ->
+                                    drawCircle(color = surfaceColor, radius = outerRadius, center = pt)
+                                    drawCircle(color = pointColors[idx], radius = innerRadius, center = pt)
+                                }
+                            }
+                        },
+                )
             }
         } else {
             Text(
@@ -400,9 +421,25 @@ private fun GradeTrendSparklineBody(
 
         if (totalMarks > 0) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Все оценки семестра",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+                Text(
+                    text = "Всего: $totalMarks",
+                    style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                    color = colors.textSecondary,
+                )
+            }
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(colors.surfaceElevated),
             ) {
@@ -417,7 +454,7 @@ private fun GradeTrendSparklineBody(
                         Box(
                             modifier = Modifier
                                 .weight(count.toFloat())
-                                .height(6.dp)
+                                .height(4.dp)
                                 .background(tone),
                         )
                     }

@@ -85,17 +85,16 @@ object PhoneScreenCanvas {
         val title: String,
         val accentHex: Int,
         val bodyHex: Int,
-        val glowHex: Int,
         val note: String,
     )
 
     private val paletteSpecs = listOf(
-        PaletteSpec(ZifraPalette.OBSIDIAN, "Обсидиан", 0xFF38BDF8.toInt(), 0xFF05070B.toInt(), 0xFF0E2842.toInt(), "OLED-чёрный и лед"),
-        PaletteSpec(ZifraPalette.SAPPHIRE, "Сапфир", 0xFF818CF8.toInt(), 0xFF080B1B.toInt(), 0xFF182459.toInt(), "Бархатный кобальт"),
-        PaletteSpec(ZifraPalette.GRAPHITE, "Графит", 0xFFF4F4F5.toInt(), 0xFF0A0A0D.toInt(), 0xFF16181F.toInt(), "Строгий монохром"),
-        PaletteSpec(ZifraPalette.EMERALD, "Изумруд", 0xFF2DD4BF.toInt(), 0xFF06120F.toInt(), 0xFF103830.toInt(), "Мята и хвоя"),
-        PaletteSpec(ZifraPalette.TERRACOTTA, "Терракота", 0xFFFB923C.toInt(), 0xFF130B07.toInt(), 0xFF432515.toInt(), "Тёплый янтарь"),
-        PaletteSpec(ZifraPalette.RUBY, "Рубин", 0xFFFB7185.toInt(), 0xFF180911.toInt(), 0xFF451429.toInt(), "Глубокий коралл"),
+        PaletteSpec(ZifraPalette.GRAPHITE, "Графит", 0xFFF4F4F5.toInt(), 0xFF09090B.toInt(), "Строгий монохром"),
+        PaletteSpec(ZifraPalette.STONE, "Камень", 0xFFE6D8C5.toInt(), 0xFF0C0B0A.toInt(), "Тёплый монохром"),
+        PaletteSpec(ZifraPalette.EMERALD, "Шалфей", 0xFF86CFA9.toInt(), 0xFF0A0D0B.toInt(), "Спокойный хвойный"),
+        PaletteSpec(ZifraPalette.TERRACOTTA, "Терракота", 0xFFFF917A.toInt(), 0xFF121011.toInt(), "Тёплый уголь"),
+        PaletteSpec(ZifraPalette.RUBY, "Rosé Pine", 0xFFEBBCBA.toInt(), 0xFF191724.toInt(), "Бархатная роза"),
+        PaletteSpec(ZifraPalette.SAPPHIRE, "Catppuccin", 0xFFCFAFF8.toInt(), 0xFF181825.toInt(), "Пастель мокко"),
     )
 
     val demoPairs: List<PhoneDemoPair> = listOf(
@@ -144,21 +143,6 @@ object PhoneScreenCanvas {
         }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
         val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        private var cachedGlowBg: Int = 0
-        private var cachedBodyBg: Int = 0
-        private var cachedBgShader: LinearGradient? = null
-
-        fun bgShader(glowBg: Int, bodyBg: Int): LinearGradient {
-            val existing = cachedBgShader
-            if (existing != null && cachedGlowBg == glowBg && cachedBodyBg == bodyBg) {
-                return existing
-            }
-            return LinearGradient(0f, 0f, 0f, 260f, glowBg, bodyBg, Shader.TileMode.CLAMP).also {
-                cachedGlowBg = glowBg
-                cachedBodyBg = bodyBg
-                cachedBgShader = it
-            }
-        }
     }
 
     @Volatile
@@ -178,9 +162,6 @@ object PhoneScreenCanvas {
 
     fun bodyColorForPalette(palette: ZifraPalette): Int =
         paletteSpecs.first { it.palette == palette }.bodyHex
-
-    fun glowColorForPalette(palette: ZifraPalette): Int =
-        paletteSpecs.first { it.palette == palette }.glowHex
 
     fun paletteNote(palette: ZifraPalette): String =
         paletteSpecs.first { it.palette == palette }.note
@@ -297,23 +278,21 @@ object PhoneScreenCanvas {
         val spec = paletteSpecs.first { it.palette == state.settings.palette }
         val accent = accentForPalette(state.settings.palette, light)
         val bodyBg = when {
-            light -> 0xFFF3F6FB.toInt()
+            light -> 0xFFF5F5F7.toInt()
             amoled -> 0xFF000000.toInt()
             else -> spec.bodyHex
         }
-        val glowBg = if (light) 0xFFDCEAFA.toInt() else spec.glowHex
         return Pen(
             c = canvas,
             res = res,
             accent = accent,
             bodyBg = bodyBg,
-            glowBg = glowBg,
-            white = if (light) 0xFF19243A.toInt() else 0xFFF8F8FB.toInt(),
-            dim = if (light) 0xFF52637A.toInt() else 0xFFA2A3AE.toInt(),
-            ink = if (light) 0xFFFFFFFF.toInt() else 0xFF0E1016.toInt(),
-            panel = if (light) 0xFFFCFDFF.toInt() else 0xFF141418.toInt(),
-            border = if (light) 0x2019243A else 0x1BFFFFFF,
-            shade = if (light) 0x0D19243A else 0x0DFFFFFF,
+            white = if (light) 0xFF141417.toInt() else 0xFFF4F4F5.toInt(),
+            dim = if (light) 0xFF585864.toInt() else 0xFFA1A1AA.toInt(),
+            ink = if (light) 0xFFFFFFFF.toInt() else 0xFF09090B.toInt(),
+            panel = if (light) 0xFFFFFFFF.toInt() else 0xFF131317.toInt(),
+            border = if (light) 0x20141417 else 0x1BFFFFFF,
+            shade = if (light) 0x0D141417 else 0x0DFFFFFF,
             light = light,
             amoled = amoled,
         )
@@ -327,7 +306,8 @@ object PhoneScreenCanvas {
         sheetProgress: Float,
     ) {
         val p = makePen(canvas, res, state)
-        res.bgPaint.shader = res.bgShader(p.glowBg, p.bodyBg)
+        res.bgPaint.shader = null
+        res.bgPaint.color = p.bodyBg
         canvas.drawRect(0f, 0f, LOGICAL_W, LOGICAL_H, res.bgPaint)
 
         when (state.step.coerceIn(0, 3)) {
@@ -382,8 +362,8 @@ object PhoneScreenCanvas {
         p.iconChevronDown(148f, 34f, 12f, p.dim)
         if (highlightSubgroup || settings.subgroup > 0) {
             val subText = when (settings.subgroup) {
-                1 -> "1-я п/г"
-                2 -> "2-я п/г"
+                1 -> "1-я подгруппа"
+                2 -> "2-я подгруппа"
                 else -> "Вся группа"
             }
             p.pill(166f, 23f, 84f, 22f, subText, p.accent, 10.5f)
@@ -392,69 +372,48 @@ object PhoneScreenCanvas {
         p.iconCalendar(352f, 34f, 17f, p.dim)
 
         // Date header + Day/Week toggle.
-        p.label("23 декабря", 20f, 82f, 20f, p.white, 700, 160f)
+        p.label("24 декабря", 20f, 82f, 20f, p.white, 700, 160f)
         p.iconChevronDown(157f, 82f, 13f, p.dim)
         p.roundBox(242f, 58f, 136f, 46f, 13f, p.panel, p.border)
         p.roundBox(246f, 62f, 64f, 38f, 10f, p.shade)
         p.center("День", 278f, 81f, 12f, p.white, 650, 58f)
         p.center("Неделя", 343f, 81f, 12f, p.dim, 500, 58f)
 
-        // 6-day calendar strip.
-        p.iconChevronLeft(28f, 144f, 13f, p.dim)
-        p.iconChevronRight(363f, 144f, 13f, p.dim)
+        // 6-day calendar strip (clean, no arrow clutter).
         val weekdays = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб")
         for (i in 0..5) {
-            val selected = i == 2
-            val cx = 71f + i * 50f
+            val selected = i == 3
+            val cx = 42f + i * 61.5f
             if (selected) {
-                p.roundBox(cx - 22f, 118f, 44f, 50f, 11f, ColorUtils.setAlphaComponent(p.accent, 34))
-                p.roundBox(cx - 22f, 166f, 44f, 3.2f, 2f, p.accent)
+                p.roundBox(cx - 24f, 118f, 48f, 50f, 12f, ColorUtils.setAlphaComponent(p.accent, 34))
+                p.roundBox(cx - 24f, 166f, 48f, 3.2f, 2f, p.accent)
             }
-            p.center(weekdays[i], cx, 131f, 11.5f, if (selected) p.white else p.dim, 500, 38f)
-            p.center((21 + i).toString(), cx, 152f, 17f, if (selected) p.white else p.dim, 680, 38f)
+            p.center(weekdays[i], cx, 131f, 11.5f, if (selected) p.white else p.dim, 500, 42f)
+            p.center((21 + i).toString(), cx, 152f, 17f, if (selected) p.white else p.dim, 680, 42f)
         }
 
         // Day summary row.
         p.label("4 пары", 18f, 199f, 14f, p.white, 680, 80f)
-        p.label("09:55 - 16:25", 80f, 199f, 13f, p.dim, 480, 140f)
+        p.label("09:55-16:25", 80f, 199f, 13f, p.dim, 480, 140f)
         p.roundBox(337f, 181f, 38f, 36f, 10f, p.shade, p.border)
         p.iconShare(356f, 199f, 15f, p.dim)
 
-        // Main timeline surface.
-        p.roundBox(14f, 224f, 365f, 472f, 22f, p.panel, p.border)
-        p.roundBox(24f, 232f, 345f, 172f, 16f, ColorUtils.setAlphaComponent(p.accent, 25), ColorUtils.setAlphaComponent(p.accent, 130))
-
-        fun drawTimeColumn(pair: PhoneDemoPair, y: Float, focus: Boolean) {
-            p.roundBox(36f, y, 48f, 19f, 6f, if (focus) p.accent else p.border)
-            p.center("${pair.num} пара", 60f, y + 9.5f, 10f, if (focus) p.ink else p.white, 700, 44f)
-            p.label(pair.start, 36f, y + 32f, 16f, p.white, 700, 56f)
-            p.label(pair.end, 36f, y + 51f, 12f, p.dim, 480, 56f)
-        }
-
-        drawTimeColumn(active, 246f, focus = true)
-        p.pill(108f, 246f, 84f, 20f, "•  Сейчас", p.accent, 10.5f)
-        val parts = splitTitle(active.title, 20)
-        p.label(parts.first, 108f, 281f, 16.5f, p.white, 700, 244f)
-        if (parts.second.isNotEmpty()) {
-            p.label(parts.second, 108f, 302f, 16.5f, p.white, 700, 244f)
-        }
-        val metaY = if (parts.second.isNotEmpty()) 326f else 312f
-        p.label(active.teacher, 108f, metaY, 12f, p.dim, 500, 230f)
-        p.label(active.room, 108f, metaY + 21f, 12f, p.dim, 500, 190f)
-        p.iconChevronRight(348f, metaY + 12f, 13f, p.dim)
-
-        // Live countdown & progress bar.
+        // Follow the full-width lesson layout used by the schedule.
+        p.roundBox(14f, 224f, 365f, 178f, 20f, p.panel)
+        p.label("${active.num}-я пара · ${active.start}-${active.end}", 32f, 251f, 12f, p.dim, 550, 210f)
         val secs = countdownSeconds.coerceIn(0, 4500)
-        val frac = (1f - secs / 4500f).coerceIn(0.06f, 0.99f)
-        val mm = (secs / 60).toString().padStart(2, '0')
-        val ss = (secs % 60).toString().padStart(2, '0')
-        p.label("Осталось $mm:$ss", 108f, 372f, 12f, p.dim, 500, 180f)
-        p.right("${(frac * 100).toInt()}%", 354f, 372f, 12f, p.white, 700, 60f)
-        p.meter(108f, 386f, 246f, frac, p.accent, 5.5f)
-
+        val frac = (1f - secs / 4500f).coerceIn(0.02f, 1f)
+        p.right("Ещё ${((secs + 59) / 60).coerceAtLeast(1)} мин", 360f, 251f, 12f, p.accent, 650, 114f)
+        val parts = splitTitle(active.title, 26)
+        p.label(parts.first, 32f, 284f, 21f, p.white, 700, 328f)
+        if (parts.second.isNotEmpty()) p.label(parts.second, 32f, 309f, 21f, p.white, 700, 328f)
+        val metaY = if (parts.second.isNotEmpty()) 337f else 319f
+        p.label(active.room, 32f, metaY, 15f, p.white, 600, 328f)
+        p.label(active.teacher, 32f, metaY + 22f, 13f, p.dim, 480, 328f)
+        p.meter(32f, 380f, 328f, frac, p.accent, 4f)
         if (active.breakAfter > 0) {
-            val restLabel = if (active.breakAfter >= 30) "Большая перемена" else "Перемена"
-            p.pill(62f, 415f, 268f, 23f, "$restLabel · ${active.breakAfter} мин", p.dim, 10.5f)
+            val restLabel = if (active.breakAfter >= 60) "Окно" else "Перемена"
+            p.center("$restLabel · ${active.breakAfter} мин", 196f, 429f, 12f, p.dim, 500, 300f)
         }
 
         val upcoming = (1..2).mapNotNull { offset ->
@@ -462,12 +421,10 @@ object PhoneScreenCanvas {
         }
         upcoming.forEachIndexed { idx, slot ->
             val y = 456f + idx * 96f
-            drawTimeColumn(slot, y, focus = false)
-            if (idx == 0) {
-                p.pill(108f, y, 80f, 18f, "Ближайшая", p.dim, 9.8f)
-            }
-            p.label(slot.title, 108f, y + 32f, 16f, p.white, 660, 242f)
-            p.label("${slot.teacher} · ${slot.room}", 108f, y + 54f, 12f, p.dim, 480, 236f)
+            p.label(slot.start, 20f, y + 16f, 16f, p.white, 650, 56f)
+            p.label(slot.end, 20f, y + 36f, 12f, p.dim, 480, 56f)
+            p.label(slot.title, 90f, y + 16f, 16f, p.white, 660, 278f)
+            p.label("${slot.room} · ${slot.teacher}", 90f, y + 40f, 13f, p.dim, 480, 278f)
             p.roundBox(26f, y + 79f, 341f, 1f, 0f, p.border)
         }
 
@@ -552,7 +509,7 @@ object PhoneScreenCanvas {
                 if (pair == 2) {
                     p.iconDot(32f, rowY + 11f, 2.8f, p.accent)
                     p.label("Большая перемена · 40 мин", 42f, rowY + 11f, 10.5f, p.accent, 600, 210f)
-                    p.right("11:10 - 11:50", 363f, rowY + 11f, 10.5f, p.accent, 650, 120f)
+                    p.right("11:10-11:50", 363f, rowY + 11f, 10.5f, p.accent, 650, 120f)
                     rowY += 26f
                 }
             }
@@ -618,7 +575,7 @@ object PhoneScreenCanvas {
         // Padded cleanly inside rounded phone bezel corner, matching appScreens.ts.
         p.label("ЭИОС", 24f, 30f, 12f, p.dim, 550, 120f)
         p.label("Учебный журнал", 24f, 54f, 22f, p.white, 730, 260f)
-        p.label("Пример · не ваши данные", 24f, 77f, 12f, p.dim, 490, 250f)
+        p.label("Журнал · ИС-251", 24f, 77f, 12f, p.dim, 490, 250f)
         p.iconRefresh(302f, 44f, 17f, p.dim)
         p.iconExit(350f, 44f, 16f, p.dim)
 
@@ -707,7 +664,7 @@ object PhoneScreenCanvas {
                 p.roundBox(14f, 259f, 365f, 145f, 18f, p.panel, p.border)
                 p.roundBox(197f, 260f, 1f, 142f, 0f, p.border)
                 p.label("Средний балл", 31f, 281f, 12f, p.dim, 500, 140f)
-                p.label("4.62", 31f, 316f, 29f, p.white, 730, 110f)
+                p.label("4,62", 31f, 316f, 29f, p.white, 730, 110f)
                 p.label("из 5,0", 108f, 321f, 11f, p.dim, 500, 60f)
                 p.meter(31f, 338f, 149f, 0.924f, p.accent, 6f)
                 p.label("8 оценок", 31f, 359f, 11f, p.dim, 510, 140f)
@@ -730,9 +687,9 @@ object PhoneScreenCanvas {
                 p.right("3 предмета", 375f, 478f, 11f, p.dim, 500, 100f)
 
                 val subjects = listOf(
-                    Triple("Математика", "Иванова А. П. · 2 ч пропусков", "4.62" to 0xFF10BA89.toInt()),
-                    Triple("Компьютерные сети", "Петров Б. С. · 12 ч пропусков", "3.40" to 0xFFE4A834.toInt()),
-                    Triple("Разработка ПО", "Сидорова В. К.", "4.10" to p.accent),
+                    Triple("Математика", "Иванова А. П. · 2 ч пропусков", "4,62" to 0xFF4CC39B.toInt()),
+                    Triple("Компьютерные сети", "Петров Б. С. · 12 ч пропусков", "3,40" to 0xFFE4A834.toInt()),
+                    Triple("Разработка ПО", "Сидорова В. К.", "4,10" to p.accent),
                 )
                 subjects.forEachIndexed { i, (name, sub, markPair) ->
                     val y = 490f + i * 67f
@@ -804,11 +761,12 @@ object PhoneScreenCanvas {
                 if (isSelected) p.accent else p.border,
                 strokeWidth = if (isSelected) 2f else 1f,
             )
-            p.roundBox(x + 11f, y + 10f, 155f, 34f, 10f, ColorUtils.setAlphaComponent(spec.accentHex, 28))
-            p.roundBox(x + 21f, y + 18f, 3.2f, 18f, 2f, spec.accentHex)
-            p.roundBox(x + 31f, y + 21f, 84f, 5f, 2.5f, 0xADFFFFFF.toInt())
-            p.roundBox(x + 31f, y + 30f, 52f, 4f, 2f, 0x64FFFFFF)
-            p.roundBox(x + 146f, y + 22f, 10f, 10f, 5f, spec.accentHex)
+            p.roundBox(x + 11f, y + 10f, 155f, 36f, 10f, ColorUtils.setAlphaComponent(spec.accentHex, 24), p.border, strokeWidth = 0.75f)
+            p.roundBox(x + 21f, y + 19f, 84f, 4.5f, 2.25f, 0xCCFFFFFF.toInt())
+            p.roundBox(x + 21f, y + 27f, 52f, 3.2f, 1.6f, 0x72FFFFFF)
+            p.roundBox(x + 21f, y + 36f, 134f, 3f, 1.5f, 0x30FFFFFF)
+            p.roundBox(x + 21f, y + 36f, 82f, 3f, 1.5f, spec.accentHex)
+            p.roundBox(x + 146f, y + 17f, 8f, 8f, 4f, spec.accentHex)
             p.label(spec.title, x + 12f, y + 61f, 13.5f, 0xFFF5F5F7.toInt(), 680, 125f)
             p.label(spec.note, x + 12f, y + 81f, 10.5f, 0xFFA1A1AA.toInt(), 480, 145f)
             if (isSelected) {
@@ -830,7 +788,6 @@ object PhoneScreenCanvas {
         val res: ResourcesCache,
         val accent: Int,
         val bodyBg: Int,
-        val glowBg: Int,
         val white: Int,
         val dim: Int,
         val ink: Int,
