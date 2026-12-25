@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.res.painterResource
+import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.R
 import ru.zifra42.app.core.model.decodeCollegeRoom
 import androidx.compose.foundation.layout.Arrangement
@@ -789,8 +790,9 @@ internal fun NotificationsSubScreen(
     var previewExpanded by rememberSaveable { mutableStateOf(false) }
 
     val canSyncServer = repository != null && session.isAuthenticated && !session.accessToken.isNullOrBlank()
-    val appActive = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
-    val tgActive = settings.deliveryMode != NotificationDeliveryMode.APP_ONLY
+    val hasTelegramProfile = !session.isAuthenticated || session.telegramLinked
+    val appActive = !hasTelegramProfile || settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
+    val tgActive = hasTelegramProfile && settings.deliveryMode != NotificationDeliveryMode.APP_ONLY
 
     LaunchedEffect(canSyncServer, settings.group, reloadKey) {
         val repo = if (canSyncServer) repository else null
@@ -1116,28 +1118,41 @@ internal fun NotificationsSubScreen(
                             modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
                         ) {
-                            ZifraSegmentedControl(
-                                options = NotificationDeliveryMode.entries,
-                                selected = settings.deliveryMode,
-                                label = { mode ->
-                                    when (mode) {
-                                        NotificationDeliveryMode.APP_ONLY -> "Телефон"
-                                        NotificationDeliveryMode.APP_AND_TELEGRAM -> "Оба"
-                                        NotificationDeliveryMode.TELEGRAM_ONLY -> "Telegram"
-                                    }
-                                },
-                                onSelect = ::selectDeliveryMode,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text(
-                                text = when (settings.deliveryMode) {
-                                    NotificationDeliveryMode.APP_ONLY -> "Уведомления приходят только на этот телефон"
-                                    NotificationDeliveryMode.APP_AND_TELEGRAM -> "Дублировать в чат с ботом Zifra 42"
-                                    NotificationDeliveryMode.TELEGRAM_ONLY -> "Только в чате с ботом. Ход пары на телефоне выключен."
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textSecondary,
-                            )
+                            if (hasTelegramProfile) {
+                                ZifraSegmentedControl(
+                                    options = NotificationDeliveryMode.entries,
+                                    selected = settings.deliveryMode,
+                                    label = { mode ->
+                                        when (mode) {
+                                            NotificationDeliveryMode.APP_ONLY -> "Телефон"
+                                            NotificationDeliveryMode.APP_AND_TELEGRAM -> "Оба"
+                                            NotificationDeliveryMode.TELEGRAM_ONLY -> "Telegram"
+                                        }
+                                    },
+                                    onSelect = ::selectDeliveryMode,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    text = when (settings.deliveryMode) {
+                                        NotificationDeliveryMode.APP_ONLY -> "Уведомления приходят только на этот телефон"
+                                        NotificationDeliveryMode.APP_AND_TELEGRAM -> "Дублировать в чат с ботом Zifra 42"
+                                        NotificationDeliveryMode.TELEGRAM_ONLY -> "Только в чате с ботом. Ход пары на телефоне выключен."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                )
+                            } else {
+                                Text(
+                                    text = "Профиль Telegram не привязан",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.textPrimary,
+                                )
+                                Text(
+                                    text = "Сейчас уведомления приходят только на этот телефон. Если войдёте в @${BuildConfig.TELEGRAM_BOT_USERNAME} тем же логином ЭИОС, Telegram свяжется автоматически.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
                         }
                         if (!canSyncServer) {
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))

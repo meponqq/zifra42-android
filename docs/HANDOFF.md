@@ -6,6 +6,12 @@
 
 См. также: [REDESIGN_RESEARCH.md](REDESIGN_RESEARCH.md), [REDESIGN_AUDIT.md](REDESIGN_AUDIT.md), [REDESIGN_QA.md](REDESIGN_QA.md), [DESIGN.md](DESIGN.md), [WIDGET.md](WIDGET.md), [PROMO_VIDEO.md](PROMO_VIDEO.md).
 
+## R8 ProGuard + EIOS-only Notifications UI (26.12.2026)
+
+- **`proguard-rules.pro`:** добавлены `-keepattributes JavascriptInterface,Annotation` и `-keepclassmembers` для `@android.webkit.JavascriptInterface` (`TurnstileSolver` / `ZifraTsBridge`), чтобы R8 в `Release`-сборке не удалял JS-bridge.
+- **`ProfileSubScreens.kt` & `ZifraApi.kt`:** для аккаунтов ЭИОС без привязанного Telegram (`session.telegramLinked == false`) экран уведомлений не показывает недоступную отправку в Telegram и кнопку «Тест в Telegram», сохраняя уведомления телефона и подсказку об автоматической связке при входе через бота; `TelegramExchangeRequest` дополнен опциональным `tunnel_ticket`.
+- **Проверки:** `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:assembleOfficialRelease :app:lintOfficialDebug` (`BUILD SUCCESSFUL in 4m 21s`, `43 suites / 241 tests / 0 failed / 0 skipped`, `app-official-release-unsigned.apk` `30 842 921` Б); `adb -s 00201353Y005691 install -r app-official-debug.apk` (`Success`, `MY_PACKAGE_REPLACED` перезапустил `InstantPushService` и `DeviceTunnelService`); `graphify update` (`3709 nodes, 11074 edges, 212 communities`).
+
 ## Mandatory Auth Gate + Fixed Group + Conditional Subgroup (26.12.2026)
 
 - **Обязательный вход (`AppContainer.kt`, `ZifraApp.kt`, `AuthScreen.kt`):** `defaultDemoMode = false`, `requiresAuthGate = !session.isAuthenticated`, удалён `Локальный вход (debug)`. Первый запуск проходит строго `Intro -> Onboarding -> AuthScreen`; доступ к расписанию, ЭИОС и профилю закрыт до реальной авторизации через Telegram или ЭИОС.

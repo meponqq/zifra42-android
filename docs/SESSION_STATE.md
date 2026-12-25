@@ -1,5 +1,9 @@
 # Состояние сессии
 
+## R8 ProGuard + EIOS-only Notifications UI (26.12.2026)
+
+OBSERVED: добавлены `-keep` правила R8 для `@JavascriptInterface` (`TurnstileSolver`), скрыты недоступные Telegram-действия при `telegramLinked == false` в `ProfileSubScreens.kt`, добавлен `tunnel_ticket` в `TelegramExchangeRequest`. Проверено: `43 suites / 241 tests / 0 failed / 0 skipped`, `assembleOfficialDebug`, R8 `assembleOfficialRelease` (`30 842 921` Б), `lintOfficialDebug` (`BUILD SUCCESSFUL`), `install -r` на `00201353Y005691` с автозапуском обоих FGS, `graphify update` (`3709 nodes, 11074 edges`).
+
 ## Mandatory Auth Gate + Fixed Group + Conditional Subgroup (26.12.2026)
 
 OBSERVED: реализованы жёсткий маршрут `Intro -> Onboarding -> AuthGate` (`defaultDemoMode=false`, удалён `Локальный вход (debug)`), полное удаление выбора/переключения группы во всех экранах, а также автоматический пост-логин выбор подгруппы только при `hasSubgroups == true` (`/api/groups` `group_meta` или `subgroup in 1..2` в парах). Проверки: `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:assembleOfficialDebugAndroidTest :app:lintOfficialDebug` (`BUILD SUCCESSFUL`), `emulator-5554` (`ZifraLiveQA36`) 5 сьютов (`OK (20 tests)` in `173.819s`), установка на `00201353Y005691` (`Success`), `graphify update` (`3707 nodes, 11076 edges`).

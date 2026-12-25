@@ -39,6 +39,7 @@ data class TelegramExchangeRequest(
     val state: String,
     val device_name: String,
     val app_version: String,
+    val tunnel_ticket: String? = null,
 )
 
 @Serializable
