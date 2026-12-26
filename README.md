@@ -4,14 +4,28 @@
 
 <br />
 
-[![Release](https://img.shields.io/github/v/release/meponqq/zifra42-android?style=for-the-badge&color=18181B)](https://github.com/meponqq/zifra42-android/releases)
-[![Android CI](https://img.shields.io/github/actions/workflow/status/meponqq/zifra42-android/android-ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/meponqq/zifra42-android/actions/workflows/android-ci.yml)
-[![CodeQL](https://img.shields.io/github/actions/workflow/status/meponqq/zifra42-android/codeql.yml?branch=main&label=CodeQL&style=for-the-badge)](https://github.com/meponqq/zifra42-android/actions/workflows/codeql.yml)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
-[![Min SDK](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](app/build.gradle.kts)
-[![License](https://img.shields.io/badge/Client-GPL--3.0--only-blue?style=for-the-badge)](LICENSE)
+<p>
+  <a href="https://github.com/meponqq/zifra42-android/releases">
+    <img src="https://img.shields.io/badge/Скачать_APK-Последний_релиз-F4F4F5?style=for-the-badge&logo=android&logoColor=09090B" alt="Скачать APK" />
+  </a>
+  <a href="https://github.com/meponqq/zifra42-android/releases">
+    <img src="https://img.shields.io/github/downloads/meponqq/zifra42-android/total?style=for-the-badge&color=18181B&label=СКАЧАНО&logo=download" alt="Количество скачиваний" />
+  </a>
+  <a href="https://github.com/meponqq/zifra42-android/releases">
+    <img src="https://img.shields.io/github/v/release/meponqq/zifra42-android?include_prereleases&style=for-the-badge&color=18181B&label=ВЕРСИЯ" alt="Последняя версия" />
+  </a>
+  <a href="https://github.com/meponqq/zifra42-android/stargazers">
+    <img src="https://img.shields.io/github/stars/meponqq/zifra42-android?style=for-the-badge&color=18181B&label=STARS" alt="Звёзды на GitHub" />
+  </a>
+</p>
 
-[**Скачать релиз**](https://github.com/meponqq/zifra42-android/releases/latest) · [**Презентация**](docs/presentation/index.html) · [**Виджеты**](docs/WIDGET.md) · [Showcase](docs/SHOWCASE.md) · [Условия API](API_TERMS_OF_SERVICE.md) · [Конфиденциальность](PRIVACY.md) · [Как помочь](CONTRIBUTING.md) · [API Docs](https://github.com/meponqq/zifra42-api-docs)
+<p>
+  <a href="https://github.com/meponqq/zifra42-android/actions/workflows/android-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/meponqq/zifra42-android/android-ci.yml?branch=main&label=CI&style=flat-square" alt="Android CI" /></a>
+  <a href="https://github.com/meponqq/zifra42-android/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/meponqq/zifra42-android/codeql.yml?branch=main&label=CodeQL&style=flat-square" alt="CodeQL" /></a>
+  <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.21" /></a>
+  <a href="app/build.gradle.kts"><img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-18181B?style=flat-square" alt="GPL-3.0-only" /></a>
+</p>
 
 </div>
 
@@ -25,9 +39,22 @@
   </a>
 </p>
 
-<p align="center">
-  <sub><a href="docs/presentation/index.html">Открыть интерактивную презентацию</a> · <a href="docs/SHOWCASE.md">Команды воспроизводимой сборки и рендера</a></sub>
-</p>
+## Скачать
+
+<div align="center">
+
+[![Скачать APK](https://img.shields.io/badge/Скачать_APK-GitHub_Releases-F4F4F5?style=for-the-badge&logo=android&logoColor=09090B)](https://github.com/meponqq/zifra42-android/releases)
+[![Downloads Total](https://img.shields.io/github/downloads/meponqq/zifra42-android/total?style=for-the-badge&color=27272A&label=%D0%92%D0%A1%D0%95%D0%93%D0%9E%20%D0%A1%D0%9A%D0%90%D0%A7%D0%98%D0%92%D0%90%D0%9D%D0%98%D0%99)](https://github.com/meponqq/zifra42-android/releases)
+[![Latest Release](https://img.shields.io/github/v/release/meponqq/zifra42-android?include_prereleases&style=for-the-badge&color=27272A&label=%D0%90%D0%9A%D0%A2%D0%A3%D0%90%D0%9B%D0%AC%D0%9D%D0%AB%D0%99%20%D0%A0%D0%95%D0%9B%D0%98%D0%97)](https://github.com/meponqq/zifra42-android/releases)
+
+</div>
+
+| Сборка | Архитектура | Назначение |
+|---|---|---|
+| `zifra42-v*-arm64-v8a.apk` | `ARM64` | Рекомендуется для большинства современных Android-смартфонов (`Android 8.0+`) |
+| `zifra42-v*-universal.apk` | `arm64 / armeabi-v7a / x86_64` | Универсальный APK для любых устройств и эмуляторов |
+
+> Все официальные релизы подписаны релизным ключом репозитория (`apksigner`) и сопровождаются `SLSA Build Provenance` + таблицей SHA-256 контрольных сумм. Для iPhone и Telegram-бота работает облегчённый веб-режим расписания в Mini App.
 
 ---
 
@@ -77,20 +104,32 @@
   </tr>
 </table>
 
-<h3 align="center">Темы и палитры</h3>
+<h3 align="center">Темы, палитры и обои</h3>
 
 <table align="center">
   <tr>
     <th align="center">Graphite Dark</th>
     <th align="center">Graphite Light</th>
     <th align="center">AMOLED</th>
-    <th align="center">Obsidian</th>
+    <th align="center">Sage</th>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/home-dark.png" width="200" alt="Тема Graphite Dark" /></td>
     <td align="center"><img src="docs/screenshots/home-light.png" width="200" alt="Тема Graphite Light" /></td>
     <td align="center"><img src="docs/screenshots/home-amoled.png" width="200" alt="Тема AMOLED" /></td>
-    <td align="center"><img src="docs/screenshots/home-obsidian.png" width="200" alt="Палитра Obsidian" /></td>
+    <td align="center"><img src="docs/screenshots/home-sage.png" width="200" alt="Палитра Sage" /></td>
+  </tr>
+  <tr>
+    <th align="center">Stone</th>
+    <th align="center">Catppuccin</th>
+    <th align="center">Rose Pine</th>
+    <th align="center">Свои обои</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/home-stone.png" width="200" alt="Палитра Stone" /></td>
+    <td align="center"><img src="docs/screenshots/home-catppuccin.png" width="200" alt="Палитра Catppuccin" /></td>
+    <td align="center"><img src="docs/screenshots/home-rosepine.png" width="200" alt="Палитра Rose Pine" /></td>
+    <td align="center"><img src="docs/screenshots/custom-bg-home.png" width="200" alt="Пользовательские обои на Главной" /></td>
   </tr>
 </table>
 
@@ -105,12 +144,13 @@
 
 ## Основные возможности
 
-- **Дизайн-система Graphite:** строгий монохром (`#F2F2F5` / `#18181B`), 6 палитр, 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), статические TTF `Onest` / `Manrope` / `Inter` / `Montserrat`, переключатели `44x26 dp` с плавным перетаскиванием, адаптивные экраны (телефон и планшет `>= 840dp`).
+- **Дизайн-система Graphite:** строгий монохром (`#F2F2F5` / `#18181B`), 6 палитр (`Graphite`, `Stone`, `Sage`, `Терракота`, `Rose Pine`, `Catppuccin`) + Material You, 4 темы (`DARK`, `LIGHT`, `AMOLED`, `SYSTEM`), живые пользовательские фото/GIF-обои с извлечением акцента, статические TTF `Onest` / `Manrope` / `Inter` / `Montserrat`, переключатели `44x26 dp`, адаптивные экраны (телефон и планшет `>= 840dp`).
 - **3D-онбординг на Filament:** 4 интерактивных шага (`cockpit.glb`, Apache-2.0), поворот корпуса, обзор 360°, синхронные звонки и энергосберегающий режим (`ZifraMotionPolicy`).
-- **Расписание и единый кэш Room:** день и неделя, свайпы без лишних стрелок, объединённая карточка подгрупп с общим прогресс-баром, метка «Окно», компактная навигация `52dp`, однострочный индикатор замен без дублирования, выровненная 6-парная матрица в `BellsSheet`, расшифровка корпусов/кабинетов (`1418` -> 1 корпус, 4 этаж, 18 каб.), общий `ScheduleCache.freshestDay()` для приложения и виджета, поиск, заметки, экспорт `.ics`.
+- **Расписание и единый кэш Room:** обновлённая «Главная» с GPU sliding-капсулой дня, статус-пилюлями, свайпами, объединённой карточкой подгрупп с общим прогресс-баром, правыми табличными бейджами кабинетов и компактной недельной матрицей без разрывов, выровненной сеткой в `BellsSheet`, расшифровкой корпусов/кабинетов (`1418` -> 1 корпус, 4 этаж, 18 каб.), общим `ScheduleCache.freshestDay()` для приложения и виджета, поиском, заметками и экспортом `.ics`.
 - **Четыре нативных виджета Graphite (`widget_compact`, `widget_live`, `widget_day`, `widget_square`):** независимые макеты `4x1`, `4x2`, `4x3` и `2x2` на матовой поверхности `#111114` без вложенных карточек, рамок и декоративных бейджей. Приоритет: предмет, аудитория (`tnum`), точное время пары и полоса прогресса `3dp`. Покрыты 9 фаз (`WidgetPhase`), 5-минутное обновление прогресса активной пары без статичных отсчётов, приватный режим и `WidgetRefreshWorker` с учётом `Retry-After`.
 - **Android 16 Live Updates & App-First доставка:** promoted ongoing уведомление с адаптивной монохромной шкалой Graphite `ProgressStyle`, живым хронометром и быстрым скрытием, data-only FCM строго в `official` flavor (`community`/`dev` без Google-зависимостей), прямой SSE-канал как FOSS-fallback, утренние (`07:40`) и воскресные (`18:00`) дайджесты.
-- **ЭИОС и аналитика:** мгновенное открытие из кэша, графики на Jetpack Compose `Canvas` (средний балл по предметам, динамика оценок, распределение `5/4/3/2`), поиск/сортировка, калькулятор «до 4,50», каталог преподавателей и студентов с диалогами, задания с загрузкой файлов, онлайн-курсы и встроенный просмотрщик PDF.
+- **ЭИОС, медиа-чаты, плеер и LRU-кэш:** мгновенное открытие из кэша, графики на Jetpack Compose `Canvas` (средний балл по предметам, динамика оценок, распределение `5/4/3/2`), поиск/сортировка, калькулятор «до 4,50», каталог преподавателей и студентов с инлайн-превью фото/GIF и видео в диалогах, встроенный `VideoView`-плеер с перемоткой/громкостью, bounded LRU-кэш медиа (Coil 28 МБ RAM / 64 МБ disk + 120 МБ файловый кэш, до 50 МБ на файл), отправка до 5 вложений (`<= 25 МБ`), задания с загрузкой файлов, онлайн-курсы и встроенный просмотрщик PDF.
+- **P2P Device Tunnel и скрытый Turnstile:** фоновый foreground-туннель `DeviceTunnelService` + невидимый WebView-бридж Turnstile: личные запросы в ЭИОС и обновление расписания группы уходят через IP устройства пользователя, а Telegram-бот и Mini App (iOS/Web) работают в быстром schedule-only режиме без лишней нагрузки на сервер.
 - **Безопасность и релизы:** ленивый `AppContainer`, ART `baseline-prof.txt` + `R8 Full Mode`, Android Keystore AES-256-GCM для refresh-токена, короткоживущий access JWT только в памяти, `BiometricGate` (`CryptoObject`), `FLAG_SECURE`, `ConnectionSpec.MODERN_TLS`, строгий `release.yml` с `apksigner` и SLSA Build Provenance.
 
 ## Стек
@@ -152,17 +192,17 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 .\gradlew.bat --no-daemon --max-workers=2 :app:assembleCommunityDebug :app:testOfficialDebugUnitTest :app:lintOfficialDebug
 ```
 
-## Сообщество и документация
+## Документация, сообщество и ссылки
 
-- [`docs/presentation/index.html`](docs/presentation/index.html) - интерактивная веб-презентация (9 слайдов Graphite, клавиатурная навигация и свайпы).
-- [`docs/WIDGET.md`](docs/WIDGET.md) - четыре нативных макета виджетов, фазы состояний и проверка.
-- [`docs/SHOWCASE.md`](docs/SHOWCASE.md) - воспроизводимая съёмка Demo Mode и сборка постеров/трейлеров.
+- [**Интерактивная презентация**](docs/presentation/index.html) - 9 слайдов Graphite, клавиатурная навигация и свайпы.
+- [**Виджеты**](docs/WIDGET.md) - четыре нативных макета (`4x1`, `4x2`, `4x3`, `2x2`), фазы состояний и проверка.
+- [**Обзор экранов и сборка Demo Mode**](docs/SHOWCASE.md) - воспроизводимая съёмка экранов на эмуляторе.
+- [**API Docs**](https://github.com/meponqq/zifra42-api-docs) · [**Условия API**](API_TERMS_OF_SERVICE.md) · [**Конфиденциальность**](PRIVACY.md)
 - [`BUILDING.md`](BUILDING.md) - самостоятельная сборка, flavor-варианты и кастомная подпись.
 - [`FORKING.md`](FORKING.md) - создание форков, смена `applicationId` / имени / иконки и атрибуция.
 - [`NOTICE`](NOTICE) - уведомление об авторстве (GPL-3.0 Section 7(b)).
 - [`CONTRIBUTING.md`](CONTRIBUTING.md), [`GOVERNANCE.md`](GOVERNANCE.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [`SECURITY.md`](SECURITY.md).
-- [`API_TERMS_OF_SERVICE.md`](API_TERMS_OF_SERVICE.md), [`PRIVACY.md`](PRIVACY.md), [`ROADMAP.md`](ROADMAP.md).
-- [`docs/DEVELOPMENT_API.md`](docs/DEVELOPMENT_API.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/DESIGN.md`](docs/DESIGN.md), [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/RELEASE.md`](docs/RELEASE.md).
+- [`ROADMAP.md`](ROADMAP.md), [`docs/DEVELOPMENT_API.md`](docs/DEVELOPMENT_API.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/DESIGN.md`](docs/DESIGN.md), [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/RELEASE.md`](docs/RELEASE.md).
 
 ## Лицензия
 
