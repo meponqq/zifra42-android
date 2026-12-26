@@ -1,6 +1,10 @@
 package ru.zifra42.app.feature.tour
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -29,19 +33,23 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -64,17 +72,22 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraButton
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.core.notifications.SystemPermissionHelper
 import kotlin.math.roundToInt
 
 /** Реестр экранных координат целевых элементов для spotlight-экскурсии. */
@@ -100,6 +113,7 @@ internal data class TourStep(
     val targetId: String,
     val tabKey: String,
     val showMotionToggle: Boolean = false,
+    val showPermissionSetup: Boolean = false,
 )
 
 internal val defaultTourSteps: List<TourStep> = listOf(
@@ -129,11 +143,12 @@ internal val defaultTourSteps: List<TourStep> = listOf(
     ),
     TourStep(
         key = "notify",
-        route = "Профиль · уведомления",
-        title = "Мгновенные уведомления",
-        text = "Настрой пуши о заменах, оценках, дедлайнах и утреннюю сводку в Профиле.",
+        route = "Уведомления и работа в фоне",
+        title = "Включите уведомления",
+        text = "Чтобы получать новые оценки, пропуски, замены и напоминания о парах без задержек, разрешите уведомления и фоновую работу.",
         targetId = "tour_tab_profile",
         tabKey = "profile",
+        showPermissionSetup = true,
     ),
     TourStep(
         key = "style",
@@ -163,12 +178,44 @@ fun TourOverlay(
 
     val colors = LocalZifraColors.current
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val registry = LocalTourRegistry.current
     val steps = defaultTourSteps
     var index by rememberSaveable { mutableIntStateOf(0) }
     val safeIndex = index.coerceIn(0, steps.lastIndex)
     val step = steps[safeIndex]
     val isLast = safeIndex == steps.lastIndex
+
+    var permissions by remember { mutableStateOf(SystemPermissionHelper.readSnapshot(context)) }
+    var notificationPromptAttempted by rememberSaveable { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permissions = SystemPermissionHelper.readSnapshot(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        permissions = SystemPermissionHelper.readSnapshot(context)
+        if (!permissions.notificationsGranted && !granted && notificationPromptAttempted) {
+            SystemPermissionHelper.openAppNotificationSettings(context)
+        }
+        notificationPromptAttempted = true
+    }
+
+    fun requestNotificationsFromTour() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationPromptAttempted) {
+            notificationPromptAttempted = true
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            SystemPermissionHelper.openAppNotificationSettings(context)
+        }
+    }
 
     BackHandler(enabled = visible) {
         index = 0
@@ -200,7 +247,13 @@ fun TourOverlay(
     val strokePx = with(density) { 1.5.dp.toPx() }
     val gapPx = with(density) { 14.dp.toPx() }
     val edgeMarginPx = with(density) { 16.dp.toPx() }
-    val estCardHeightPx = with(density) { (if (step.showMotionToggle) 268.dp else 224.dp).toPx() }
+    val estCardHeightPx = with(density) {
+        when {
+            step.showPermissionSetup -> 408.dp
+            step.showMotionToggle -> 268.dp
+            else -> 224.dp
+        }.toPx()
+    }
     val swipeThresholdPx = with(density) { 48.dp.toPx() }
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
 
@@ -327,7 +380,10 @@ fun TourOverlay(
                 shadowElevation = 6.dp,
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
@@ -368,6 +424,17 @@ fun TourOverlay(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
+
+                    if (step.showPermissionSetup) {
+                        TourPermissionCard(
+                            notificationsGranted = permissions.notificationsGranted,
+                            exactAlarmsGranted = permissions.exactAlarmsGranted,
+                            ignoringBatteryOptimizations = permissions.ignoringBatteryOptimizations,
+                            onEnableNotifications = ::requestNotificationsFromTour,
+                            onEnableExactAlarms = { SystemPermissionHelper.openExactAlarmSettings(context) },
+                            onEnableBattery = { SystemPermissionHelper.openBatteryOptimizationSettings(context) },
+                        )
+                    }
 
                     if (step.showMotionToggle) {
                         val chipTint = if (animationsEnabled) colors.scheduleAccent else colors.textSecondary
@@ -422,12 +489,139 @@ fun TourOverlay(
                                 Text("Назад", color = colors.textSecondary)
                             }
                         }
-                        ZifraButton(
-                            text = if (isLast) "Готово" else "Далее",
-                            onClick = ::goNext,
-                        )
+                        if (step.showPermissionSetup && !permissions.notificationsGranted) {
+                            TextButton(onClick = ::goNext) {
+                                Text("Позже", color = colors.textSecondary)
+                            }
+                            ZifraButton(
+                                text = "Включить",
+                                onClick = ::requestNotificationsFromTour,
+                            )
+                        } else {
+                            ZifraButton(
+                                text = if (isLast) "Готово" else "Далее",
+                                onClick = ::goNext,
+                            )
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TourPermissionCard(
+    notificationsGranted: Boolean,
+    exactAlarmsGranted: Boolean,
+    ignoringBatteryOptimizations: Boolean,
+    onEnableNotifications: () -> Unit,
+    onEnableExactAlarms: () -> Unit,
+    onEnableBattery: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ZifraShapes.small)
+            .background(colors.surface)
+            .border(1.dp, colors.border, ZifraShapes.small)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        TourPermissionRow(
+            title = "Уведомления на телефоне",
+            subtitle = "Оценки, пропуски, замены и пары",
+            granted = notificationsGranted,
+            actionLabel = "Включить",
+            onAction = onEnableNotifications,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            TourPermissionRow(
+                title = "Точные напоминания",
+                subtitle = "Сигнал перед парой без задержек",
+                granted = exactAlarmsGranted,
+                actionLabel = "Разрешить",
+                onAction = onEnableExactAlarms,
+            )
+        }
+        TourPermissionRow(
+            title = "Фоновая работа",
+            subtitle = "Не усыплять ЭИОС и доставки пушей",
+            granted = ignoringBatteryOptimizations,
+            actionLabel = "Разрешить",
+            onAction = onEnableBattery,
+        )
+    }
+}
+
+@Composable
+private fun TourPermissionRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ZifraShapes.tiny)
+            .then(if (!granted) Modifier.clickable(role = Role.Button, onClick = onAction) else Modifier)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+        if (granted) {
+            Row(
+                modifier = Modifier
+                    .clip(ZifraShapes.full)
+                    .background(colors.success.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = ZifraIcons.Check,
+                    contentDescription = null,
+                    tint = colors.success,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = "Вкл",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.success,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .clip(ZifraShapes.full)
+                    .background(colors.scheduleAccent.copy(alpha = 0.16f))
+                    .border(1.dp, colors.scheduleAccent.copy(alpha = 0.36f), ZifraShapes.full)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.scheduleAccent,
+                )
             }
         }
     }

@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.zifra42.app.core.data.EiosChatThread
 import ru.zifra42.app.core.data.EiosGrade
+import ru.zifra42.app.core.data.EiosMarkEntry
 import ru.zifra42.app.core.data.EiosSnapshot
 import ru.zifra42.app.core.data.EiosTask
 import ru.zifra42.app.core.data.EiosTaskBucket
@@ -125,5 +126,67 @@ class EiosUpdateDetectorTest {
             totalUnread = 3,
         )
         assertNull(fp)
+    }
+
+    @Test
+    fun detectsNewAbsencesAndRespectsToggle() {
+        val initial = snapshot(
+            grades = listOf(
+                EiosGrade(
+                    subject = "БД",
+                    teacher = "",
+                    average = "4,50",
+                    latest = "5",
+                    missedHours = 2,
+                    history = listOf("5"),
+                    marks = listOf(
+                        EiosMarkEntry("10.12", "2026-12-10", "нб", null, true, "Лекция", false),
+                    ),
+                ),
+            ),
+        )
+        val prev = EiosUpdateDetector.fingerprint(initial)
+        val next = snapshot(
+            grades = listOf(
+                EiosGrade(
+                    subject = "БД",
+                    teacher = "",
+                    average = "4,50",
+                    latest = "5",
+                    missedHours = 4,
+                    history = listOf("5"),
+                    marks = listOf(
+                        EiosMarkEntry("10.12", "2026-12-10", "нб", null, true, "Лекция", false),
+                        EiosMarkEntry("11.12", "2026-12-11", "нб", null, true, "Практика", false),
+                    ),
+                ),
+            ),
+        )
+        val enabledNotices = EiosUpdateDetector.diff(prev, next, includeMarks = true, includeAbsences = true)
+        assertEquals(1, enabledNotices.size)
+        assertTrue(enabledNotices[0] is EiosNotice.NewAbsences)
+        assertEquals("Новый пропуск: БД", enabledNotices[0].summary)
+
+        val suppressed = EiosUpdateDetector.diff(prev, next, includeMarks = true, includeAbsences = false)
+        assertTrue(suppressed.isEmpty())
+    }
+
+    @Test
+    fun skipsOldAbsenceBaselineUntilAbsenceKeysStored() {
+        val fp = EiosUpdateDetector.resolvePreviousFingerprint(
+            storedAccountKey = "acct_alpha_1234",
+            currentAccountKey = "acct_alpha_1234",
+            hasUnreadBaseline = true,
+            gradeKeysRaw = "БД:1:5",
+            deadlineIdsRaw = "",
+            totalUnread = 0,
+            absenceKeysRaw = null,
+        )
+        assertNotNull(fp)
+        val next = snapshot(
+            grades = listOf(EiosGrade("БД", "", "5,00", "5", 4, listOf("5"))),
+        )
+        val notices = EiosUpdateDetector.diff(fp, next, includeAbsences = true)
+        assertTrue(notices.isEmpty())
     }
 }

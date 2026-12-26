@@ -1,9 +1,21 @@
 package ru.zifra42.app.core.update
 
+import android.Manifest
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import ru.zifra42.app.MainActivity
+import ru.zifra42.app.R
+import ru.zifra42.app.core.notifications.ZifraNotificationChannels
+import ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -75,7 +87,30 @@ data class ReleaseInfo(
     val isPrerelease: Boolean,
     val apkAsset: ReleaseAsset,
     val expectedSha256: String?,
+    val isImportant: Boolean = false,
 )
+
+/**
+ * Recognizes releases explicitly marked as important/critical by the maintainer
+ * in the GitHub release title or notes.
+ */
+fun isImportantRelease(name: String, body: String): Boolean {
+    val text = "$name\n$body".lowercase()
+    val markers = listOf(
+        "[important]",
+        "[urgent]",
+        "[critical]",
+        "[required]",
+        "important: true",
+        "priority: high",
+        "priority: critical",
+        "важное обновление",
+        "критическое обновление",
+        "обязательное обновление",
+        "важная версия",
+    )
+    return markers.any { text.contains(it) }
+}
 
 sealed interface UpdateCheckResult {
     data class UpToDate(val currentVersion: String) : UpdateCheckResult
@@ -284,6 +319,7 @@ class AppUpdater(
                     isPrerelease = dto.prerelease,
                     apkAsset = apk,
                     expectedSha256 = expectedSha,
+                    isImportant = isImportantRelease(dto.name.ifBlank { dto.tagName }, dto.body),
                 ),
             )
         } catch (error: CancellationException) {
@@ -438,6 +474,12 @@ class AppUpdater(
         }
     }
 
+    fun buildInstallPermissionIntent(): Intent =
+        Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
     fun buildInstallIntent(apkFile: File): Intent {
         val uri = FileProvider.getUriForFile(
             context,
@@ -447,6 +489,46 @@ class AppUpdater(
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    companion object {
+        private const val UPDATE_NOTIFICATION_ID = 4299
+
+        fun postImportantUpdateNotification(context: Context, release: ReleaseInfo) {
+            if (!release.isImportant) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            ZifraNotificationChannels.ensureCreated(context)
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(ZifraScheduleWidgetProvider.EXTRA_TARGET, "update")
+            }
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                UPDATE_NOTIFICATION_ID,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, ZifraNotificationChannels.CHANNEL_NEWS)
+                .setSmallIcon(R.drawable.ic_stat_zifra)
+                .setColor(ZifraNotificationChannels.BRAND_ACCENT_COLOR)
+                .setContentTitle("Важное обновление Zifra 42 (${release.tagName})")
+                .setContentText("Вышла важная версия приложения. Нажмите, чтобы обновиться.")
+                .setStyle(
+                    NotificationCompat.BigTextStyle().bigText(
+                        "Доступно важное обновление ${release.tagName}. Откройте приложение, чтобы установить новую версию.",
+                    ),
+                )
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(contentIntent)
+                .build()
+            NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
         }
     }
 }

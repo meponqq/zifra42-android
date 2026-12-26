@@ -195,6 +195,7 @@ class ShowcaseCaptureTest {
         var bellsMinutes by mutableStateOf(615)
         var showPdf by mutableStateOf(false)
         var inProfileSubScreen by mutableStateOf(false)
+        var notifGranted by mutableStateOf(true)
 
         composeRule.setContent {
             ZifraTheme(settings = settings) {
@@ -232,6 +233,7 @@ class ShowcaseCaptureTest {
                                 )
                                 "profile" -> ProfileScreen(
                                     settings = settings,
+                                    notificationsGranted = notifGranted,
                                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                                     onSubScreenChange = { inProfileSubScreen = it },
                                 )
@@ -354,6 +356,12 @@ class ShowcaseCaptureTest {
         composeRule.onNodeWithText("Уведомления").performScrollTo().performClick()
         composeRule.waitForIdle()
         saveRoot("settings-notifications.png")
+        composeRule.runOnIdle { notifGranted = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Включите уведомления на телефоне").assertExists()
+        saveRoot("settings-notifications-gate.png")
+        composeRule.runOnIdle { notifGranted = true }
+        composeRule.waitForIdle()
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Предпросмотр уведомлений"))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Предпросмотр уведомлений").performClick()

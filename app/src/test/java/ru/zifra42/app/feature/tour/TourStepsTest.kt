@@ -17,6 +17,7 @@ class TourStepsTest {
             assertTrue(step.targetId.isNotBlank())
             assertTrue(step.tabKey in allowedTabs)
         }
+        assertTrue(defaultTourSteps.any { it.key == "notify" && it.showPermissionSetup })
         assertTrue(defaultTourSteps.last().showMotionToggle)
     }
 }

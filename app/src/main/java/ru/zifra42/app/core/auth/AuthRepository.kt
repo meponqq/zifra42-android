@@ -15,10 +15,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import ru.zifra42.app.BuildConfig
 import ru.zifra42.app.core.network.AppAuthResponse
 import retrofit2.Response
 import ru.zifra42.app.core.network.ApiProblem
+import ru.zifra42.app.core.network.EiosRenewRequest
 import ru.zifra42.app.core.network.PHONE_OFFLINE_HINT
 import ru.zifra42.app.core.network.PHONE_RESTRICTED_HINT
 import ru.zifra42.app.core.network.apiProblem
@@ -92,6 +97,10 @@ class AuthRepository(
     // Fail closed in-process even when the preferences file cannot be cleared.
     private var signedOut = false
     private var previousRotatedToken: String? = null
+    private val eiosRenewMutex = Mutex()
+    @Volatile
+    private var lastEiosRenewAttemptAtMs: Long = 0L
+    private val jwtJson = Json { ignoreUnknownKeys = true }
 
     private class RefreshPlan(
         val generation: Long,
@@ -184,7 +193,10 @@ class AuthRepository(
             val plan = sessionMutex.withLock {
                 if (signedOut) return
                 val restored = sessionStore.restore()
-                if (restored.method == null || restored.method == AuthMethod.DEMO || !restored.accessToken.isNullOrBlank()) {
+                if (restored.method == null ||
+                    restored.method == AuthMethod.DEMO ||
+                    (!restored.accessToken.isNullOrBlank() && !isAccessTokenExpiringSoon(restored.accessToken))
+                ) {
                     _session.value = restored
                     return
                 }
@@ -194,6 +206,101 @@ class AuthRepository(
                 }
             }
             executeRefresh(plan, restoring = true)
+        }
+    }
+
+    /**
+     * Ensures the short-lived app JWT and the 30-day EIOS session stay alive
+     * when approaching expiry while the student is actively using the app.
+     */
+    suspend fun ensureFreshSession(nowSeconds: Long = System.currentTimeMillis() / 1000L): String? {
+        val current = sessionMutex.withLock {
+            if (signedOut) return null
+            val active = _session.value
+            if (!active.isAuthenticated || active.method == null || active.method == AuthMethod.DEMO) {
+                return null
+            }
+            currentAccessToken()
+        }
+        val freshToken = if (!current.isNullOrBlank() && !isAccessTokenExpiringSoon(current, nowSeconds = nowSeconds)) {
+            current
+        } else {
+            refreshAccessTokenSingleFlight(current) ?: current?.takeUnless { isAccessTokenExpiringSoon(it, leewaySeconds = 0L, nowSeconds = nowSeconds) }
+        }
+        if (!freshToken.isNullOrBlank()) {
+            renewEiosSessionIfApproachingExpiry(freshToken, nowSeconds = nowSeconds)
+        }
+        return freshToken
+    }
+
+    internal fun isAccessTokenExpiringSoon(
+        token: String?,
+        leewaySeconds: Long = ACCESS_TOKEN_RENEW_LEEWAY_SECS,
+        nowSeconds: Long = System.currentTimeMillis() / 1000L,
+    ): Boolean {
+        if (token.isNullOrBlank()) return true
+        val exp = readJwtExpirySeconds(token) ?: return false
+        return exp - nowSeconds <= leewaySeconds
+    }
+
+    private fun readJwtExpirySeconds(token: String): Long? = runCatching {
+        val parts = token.split('.')
+        if (parts.size != 3 || parts[1].isBlank()) return@runCatching null
+        val payloadBytes = Base64.getUrlDecoder().decode(parts[1])
+        val payloadJson = String(payloadBytes, Charsets.UTF_8)
+        jwtJson.parseToJsonElement(payloadJson).jsonObject["exp"]?.jsonPrimitive?.longOrNull
+    }.getOrNull()
+
+    internal suspend fun renewEiosSessionIfApproachingExpiry(
+        token: String,
+        nowSeconds: Long = System.currentTimeMillis() / 1000L,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val currentSession = sessionMutex.withLock { _session.value }
+        if (!currentSession.isAuthenticated ||
+            currentSession.method == AuthMethod.DEMO ||
+            !currentSession.eiosLinked
+        ) {
+            return
+        }
+        val expiresAt = currentSession.eiosSessionExpiresAt ?: return
+        if (expiresAt - nowSeconds > EIOS_RENEW_LEEWAY_SECS) {
+            return
+        }
+        eiosRenewMutex.withLock {
+            if (nowMs - lastEiosRenewAttemptAtMs < EIOS_RENEW_RETRY_THROTTLE_MS) {
+                return
+            }
+            lastEiosRenewAttemptAtMs = nowMs
+            val turnstile = runCatching { turnstileProvider?.invoke() }.getOrNull()
+            val preloginHandle = runCatching { preloginTunnelStarter?.invoke() }.getOrNull()
+            try {
+                val resp = api.renewEiosSession(
+                    sessionToken = token,
+                    request = EiosRenewRequest(
+                        turnstile_token = turnstile?.token,
+                        turnstile_ua = turnstile?.userAgent,
+                        tunnel_ticket = preloginHandle?.ticket,
+                        force = false,
+                    ),
+                )
+                val body = resp.takeIf { it.isSuccessful }?.body() ?: return
+                val updatedExpiry = body.eios_session_expires_at ?: return
+                sessionMutex.withLock {
+                    if (signedOut || currentAccessToken() != token) return@withLock
+                    val latest = _session.value
+                    val updated = latest.copy(eiosSessionExpiresAt = updatedExpiry)
+                    val (refresh, _) = sessionStore.storedRefreshToken()
+                    runCatching { sessionStore.save(updated, refreshToken = refresh) }
+                    _session.value = updated
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Keep active session untouched; next foreground/background tick will retry.
+            } finally {
+                runCatching { preloginHandle?.close() }
+            }
         }
     }
 
@@ -229,6 +336,7 @@ class AuthRepository(
                 group = body.group?.takeIf(String::isNotBlank) ?: restored.group,
                 isAdmin = body.is_admin,
                 groupLocked = body.group_locked,
+                eiosSessionExpiresAt = body.eios_session_expires_at ?: restored.eiosSessionExpiresAt,
             )
             withContext(NonCancellable) {
                 try {
@@ -445,6 +553,7 @@ class AuthRepository(
             group = body.group?.takeIf(String::isNotBlank),
             isAdmin = body.is_admin,
             groupLocked = body.group_locked,
+            eiosSessionExpiresAt = body.eios_session_expires_at,
         )
         return sessionMutex.withLock {
             if (attempt != loginAttempt) AuthResult.Error("Попытка входа устарела. Начните вход заново.")
@@ -460,6 +569,9 @@ class AuthRepository(
 
     companion object {
         private const val TELEGRAM_STATE_TTL_MS = 10 * 60 * 1000L
+        private const val ACCESS_TOKEN_RENEW_LEEWAY_SECS = 25 * 60L
+        private const val EIOS_RENEW_LEEWAY_SECS = 7L * 24L * 3600L
+        private const val EIOS_RENEW_RETRY_THROTTLE_MS = 30L * 60L * 1000L
     }
 }
 

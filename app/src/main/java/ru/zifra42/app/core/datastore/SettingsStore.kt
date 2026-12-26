@@ -121,6 +121,7 @@ class SettingsStore(
     private val notifyClassesKey = booleanPreferencesKey("notify_classes")
     private val notifyChangesKey = booleanPreferencesKey("notify_changes")
     private val notifyMarksKey = booleanPreferencesKey("notify_marks")
+    private val notifyAbsencesKey = booleanPreferencesKey("notify_absences")
     private val notifyDeadlinesKey = booleanPreferencesKey("notify_deadlines")
     private val notifyChatKey = booleanPreferencesKey("notify_chat")
     private val autoDayRemindersKey = booleanPreferencesKey("auto_day_reminders")
@@ -129,6 +130,10 @@ class SettingsStore(
     private val lastPushEventIdKey = longPreferencesKey("last_push_event_id")
     private val pushWatermarksKey = stringPreferencesKey("last_push_event_ids_by_account")
     private val updateChannelKey = stringPreferencesKey("update_channel")
+    private val autoUpdateEnabledKey = booleanPreferencesKey("auto_update_enabled")
+    private val lastAutoUpdateCheckKey = longPreferencesKey("last_auto_update_check_ms")
+    private val lastNotifiedUpdateTagKey = stringPreferencesKey("last_notified_update_tag")
+    private val dismissedUpdateTagKey = stringPreferencesKey("dismissed_update_tag")
     private val telemetryEnabledKey = booleanPreferencesKey("telemetry_enabled")
     private val privacyScreenEnabledKey = booleanPreferencesKey("privacy_screen_enabled")
     private val biometricLockEnabledKey = booleanPreferencesKey("biometric_lock_enabled")
@@ -175,6 +180,7 @@ class SettingsStore(
                 notifyClasses = preferences[notifyClassesKey] ?: true,
                 notifyChanges = preferences[notifyChangesKey] ?: true,
                 notifyMarks = preferences[notifyMarksKey] ?: true,
+                notifyAbsences = preferences[notifyAbsencesKey] ?: (preferences[notifyMarksKey] ?: true),
                 notifyDeadlines = preferences[notifyDeadlinesKey] ?: true,
                 notifyChat = preferences[notifyChatKey] ?: true,
                 autoDayReminders = preferences[autoDayRemindersKey] ?: false,
@@ -183,6 +189,10 @@ class SettingsStore(
                 lastPushEventId = (preferences[lastPushEventIdKey] ?: 0L).coerceAtLeast(0L),
                 pushWatermarks = parsePushWatermarks(preferences[pushWatermarksKey]),
                 updateChannel = updateChannelFromStored(preferences[updateChannelKey]),
+                autoUpdateEnabled = preferences[autoUpdateEnabledKey] ?: true,
+                lastAutoUpdateCheckAtMs = preferences[lastAutoUpdateCheckKey] ?: 0L,
+                lastNotifiedUpdateTag = preferences[lastNotifiedUpdateTagKey].orEmpty(),
+                dismissedUpdateTag = preferences[dismissedUpdateTagKey].orEmpty(),
                 telemetryEnabled = preferences[telemetryEnabledKey] ?: true,
                 privacyScreenEnabled = preferences[privacyScreenEnabledKey] ?: false,
                 biometricLockEnabled = preferences[biometricLockEnabledKey] ?: false,
@@ -260,6 +270,8 @@ class SettingsStore(
 
     suspend fun setNotifyMarks(value: Boolean) = dataStore.edit { it[notifyMarksKey] = value }
 
+    suspend fun setNotifyAbsences(value: Boolean) = dataStore.edit { it[notifyAbsencesKey] = value }
+
     suspend fun setNotifyDeadlines(value: Boolean) = dataStore.edit { it[notifyDeadlinesKey] = value }
 
     suspend fun setNotifyChat(value: Boolean) = dataStore.edit { it[notifyChatKey] = value }
@@ -292,6 +304,18 @@ class SettingsStore(
 
     suspend fun setUpdateChannel(value: UpdateChannel) =
         dataStore.edit { it[updateChannelKey] = value.name }
+
+    suspend fun setAutoUpdateEnabled(value: Boolean) =
+        dataStore.edit { it[autoUpdateEnabledKey] = value }
+
+    suspend fun setLastAutoUpdateCheckAtMs(value: Long) =
+        dataStore.edit { it[lastAutoUpdateCheckKey] = value }
+
+    suspend fun setLastNotifiedUpdateTag(value: String) =
+        dataStore.edit { it[lastNotifiedUpdateTagKey] = value }
+
+    suspend fun setDismissedUpdateTag(value: String) =
+        dataStore.edit { it[dismissedUpdateTagKey] = value }
 
     suspend fun setTelemetryEnabled(value: Boolean) =
         dataStore.edit { it[telemetryEnabledKey] = value }

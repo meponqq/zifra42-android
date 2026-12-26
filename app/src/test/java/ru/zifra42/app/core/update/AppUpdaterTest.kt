@@ -103,4 +103,12 @@ class AppUpdaterTest {
         )
         assertEquals("v0.1.0", selectReleaseCandidate(stableNewer, UpdateChannel.BETA)?.tagName)
     }
+
+    @Test
+    fun isImportantReleaseRecognizesMarkersAndIgnoresRoutineReleases() {
+        assertTrue(isImportantRelease("[Important] Zifra 42 v0.12.0", "Исправлены ошибки"))
+        assertTrue(isImportantRelease("Zifra 42 v0.12.0", "Важное обновление: улучшена стабильность входа"))
+        assertTrue(isImportantRelease("Hotfix", "priority: critical"))
+        assertFalse(isImportantRelease("Zifra 42 v0.12.0-beta.54", "Улучшена анимация расписания"))
+    }
 }

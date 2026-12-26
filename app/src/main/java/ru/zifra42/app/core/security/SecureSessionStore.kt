@@ -48,6 +48,7 @@ data class AuthSession(
     val group: String? = null,
     val isAdmin: Boolean = false,
     val groupLocked: Boolean = false,
+    val eiosSessionExpiresAt: Long? = null,
 )
 
 /**
@@ -80,6 +81,7 @@ data class PersistedSessionData(
     val group: String? = null,
     val isAdmin: Boolean = false,
     val groupLocked: Boolean = false,
+    val eiosSessionExpiresAt: Long? = null,
 )
 
 /** Абстракция шифрования, позволяющая тестировать хранилище в JVM-тестах. */
@@ -164,6 +166,7 @@ class DataStoreSessionPersistence(
     private val groupKey = stringPreferencesKey("student_group")
     private val isAdminKey = stringPreferencesKey("is_admin")
     private val groupLockedKey = stringPreferencesKey("group_locked")
+    private val eiosSessionExpiresKey = longPreferencesKey("eios_session_expires_at")
     private val pendingTgStateKey = stringPreferencesKey("pending_tg_state")
     private val pendingTgExpiryKey = longPreferencesKey("pending_tg_expiry")
 
@@ -190,6 +193,7 @@ class DataStoreSessionPersistence(
             group = prefs[groupKey],
             isAdmin = prefs[isAdminKey] == "true",
             groupLocked = prefs[groupLockedKey] == "true",
+            eiosSessionExpiresAt = prefs[eiosSessionExpiresKey],
         )
     }
 
@@ -215,6 +219,11 @@ class DataStoreSessionPersistence(
             if (!data.group.isNullOrBlank()) prefs[groupKey] = data.group else prefs.remove(groupKey)
             prefs[isAdminKey] = data.isAdmin.toString()
             prefs[groupLockedKey] = data.groupLocked.toString()
+            if (data.eiosSessionExpiresAt != null) {
+                prefs[eiosSessionExpiresKey] = data.eiosSessionExpiresAt
+            } else {
+                prefs.remove(eiosSessionExpiresKey)
+            }
         }
     }
 
@@ -275,6 +284,7 @@ class SecureSessionStore(
             group = stored.group,
             isAdmin = stored.isAdmin,
             groupLocked = stored.groupLocked,
+            eiosSessionExpiresAt = stored.eiosSessionExpiresAt,
         )
     }
 
@@ -293,6 +303,7 @@ class SecureSessionStore(
                 group = session.group,
                 isAdmin = session.isAdmin,
                 groupLocked = session.groupLocked,
+                eiosSessionExpiresAt = session.eiosSessionExpiresAt,
             ),
         )
         // Never expose a replacement or rotated token that failed to persist.

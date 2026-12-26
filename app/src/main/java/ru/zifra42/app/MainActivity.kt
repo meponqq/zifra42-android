@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import ru.zifra42.app.feature.widget.ZifraScheduleWidgetProvider
 import ru.zifra42.app.ui.ZifraApp
 
-internal val ALLOWED_LAUNCH_TARGETS: Set<String> = setOf("today", "week", "bells", "eios", "profile")
+internal val ALLOWED_LAUNCH_TARGETS: Set<String> = setOf("today", "week", "bells", "eios", "profile", "update")
 
 /**
  * Единственная Activity приложения.

@@ -64,6 +64,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import ru.zifra42.app.core.notifications.PushTransportBridge
+import ru.zifra42.app.core.notifications.SystemPermissionHelper
 import ru.zifra42.app.core.notifications.ZifraNotificationChannels
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -766,6 +767,7 @@ internal fun NotificationsSubScreen(
     onNotifyClassesChange: (Boolean) -> Unit,
     onNotifyChangesChange: (Boolean) -> Unit,
     onNotifyMarksChange: (Boolean) -> Unit,
+    onNotifyAbsencesChange: (Boolean) -> Unit = {},
     onNotifyDeadlinesChange: (Boolean) -> Unit,
     onNotifyChatChange: (Boolean) -> Unit,
     onAutoDayRemindersChange: (Boolean) -> Unit,
@@ -788,6 +790,18 @@ internal fun NotificationsSubScreen(
     var instantTestBusy by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var previewExpanded by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var sysPerms by remember { mutableStateOf(SystemPermissionHelper.readSnapshot(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                sysPerms = SystemPermissionHelper.readSnapshot(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val canSyncServer = repository != null && session.isAuthenticated && !session.accessToken.isNullOrBlank()
     val hasTelegramProfile = !session.isAuthenticated || session.telegramLinked
@@ -918,38 +932,19 @@ internal fun NotificationsSubScreen(
         }
 
         if (!notificationsGranted) {
-            item(key = "permission-banner") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = ZifraShapes.card,
-                    color = colors.warning.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.4f)),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
-                    ) {
-                        Text(
-                            text = "Разрешите уведомления на телефоне",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary,
-                        )
-                        Text(
-                            text = "Без системного разрешения утренние сводки, замены и мгновенные оповещения не появятся.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                        )
-                        ZifraButton(
-                            text = "Разрешить уведомления",
-                            onClick = onRequestPermission,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
+            item(key = "permission-gate") {
+                NotificationsPermissionGateCard(
+                    exactAlarmsGranted = sysPerms.exactAlarmsGranted,
+                    ignoringBatteryOptimizations = sysPerms.ignoringBatteryOptimizations,
+                    onRequestPermission = onRequestPermission,
+                    onOpenExactAlarmSettings = { SystemPermissionHelper.openExactAlarmSettings(context) },
+                    onOpenBatterySettings = { SystemPermissionHelper.openBatteryOptimizationSettings(context) },
+                    onOpenNotificationSettings = onOpenNotificationSettings,
+                )
             }
         }
 
-        if (appActive) {
+        if (notificationsGranted && appActive) {
             item(key = "live-lesson") {
                 Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
                     SectionLabel("На телефоне")
@@ -958,6 +953,7 @@ internal fun NotificationsSubScreen(
             }
         }
 
+        if (notificationsGranted) {
         item(key = "schedule-section") {
             Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
                 if (!appActive) SectionLabel("Расписание и сводки")
@@ -1215,18 +1211,33 @@ internal fun NotificationsSubScreen(
 
         item(key = "eios-section") {
             Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.sm)) {
-                SectionLabel("Дополнительно")
+                SectionLabel("ЭИОС и журнал")
                 ZifraCard {
                     Column {
                         ToggleRow(
-                            title = "Оценки и пропуски",
-                            subtitle = "Новые баллы и отметки в журнале",
+                            title = "Новые оценки",
+                            subtitle = "Баллы и отметки в электронном журнале",
                             checked = settings.notifyMarks,
                             onCheckedChange = { v ->
                                 onNotifyMarksChange(v)
+                                val serverOn = v || settings.notifyAbsences
                                 val s = serverSettings
-                                if (session.eiosLinked && s != null && s.notifyMarks != v) {
-                                    toggleServer("notify_marks") { it.copy(notifyMarks = v) }
+                                if (session.eiosLinked && s != null && s.notifyMarks != serverOn) {
+                                    toggleServer("notify_marks") { it.copy(notifyMarks = serverOn) }
+                                }
+                            },
+                        )
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                        ToggleRow(
+                            title = "Пропуски и посещаемость",
+                            subtitle = "Новые отметки Н/НБ и пропущенные часы",
+                            checked = settings.notifyAbsences,
+                            onCheckedChange = { v ->
+                                onNotifyAbsencesChange(v)
+                                val serverOn = v || settings.notifyMarks
+                                val s = serverSettings
+                                if (session.eiosLinked && s != null && s.notifyMarks != serverOn) {
+                                    toggleServer("notify_marks") { it.copy(notifyMarks = serverOn) }
                                 }
                             },
                         )
@@ -1464,6 +1475,178 @@ internal fun NotificationsSubScreen(
                         )
                     }
                 }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun NotificationsPermissionGateCard(
+    exactAlarmsGranted: Boolean,
+    ignoringBatteryOptimizations: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenExactAlarmSettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md)) {
+        ZifraCard {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(ZifraSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(ZifraShapes.small)
+                            .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                            .border(1.dp, colors.scheduleAccent.copy(alpha = 0.3f), ZifraShapes.small),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = ZifraIcons.NotificationsActive,
+                            contentDescription = null,
+                            tint = colors.scheduleAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Включите уведомления на телефоне",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = "Пока уведомления выключены в системе, их настройка недоступна",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+
+                Text(
+                    text = "После включения откроются переключатели для оценок, пропусков, заданий, чата ЭИОС, замен и напоминаний перед парой.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+
+                ZifraButton(
+                    text = "Включить уведомления",
+                    onClick = onRequestPermission,
+                    modifier = Modifier.fillMaxWidth(),
+                    leadingIcon = ZifraIcons.NotificationsActive,
+                )
+
+                ZifraButton(
+                    text = "Открыть настройки Android",
+                    onClick = onOpenNotificationSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = ZifraButtonStyle.SECONDARY,
+                    leadingIcon = ZifraIcons.Settings,
+                )
+            }
+        }
+
+        SectionLabel("Дополнительные разрешения")
+        ZifraCard {
+            Column {
+                PermissionChecklistRow(
+                    title = "Системные уведомления",
+                    subtitle = "Обязательно для всех оповещений и настройки разделов",
+                    granted = false,
+                    actionLabel = "Включить",
+                    onAction = onRequestPermission,
+                )
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                    PermissionChecklistRow(
+                        title = "Точные напоминания",
+                        subtitle = "Утренняя сводка и сигнал перед парой точно по времени",
+                        granted = exactAlarmsGranted,
+                        actionLabel = "Разрешить",
+                        onAction = onOpenExactAlarmSettings,
+                    )
+                }
+                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                PermissionChecklistRow(
+                    title = "Работа в фоне без сна",
+                    subtitle = "Чтобы оценки, пропуски и замены приходили без задержек",
+                    granted = ignoringBatteryOptimizations,
+                    actionLabel = "Разрешить",
+                    onAction = onOpenBatterySettings,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionChecklistRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    val colors = LocalZifraColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (!granted) Modifier.clickable(role = Role.Button, onClick = onAction) else Modifier)
+            .padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.md),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.textPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+        if (granted) {
+            Box(
+                modifier = Modifier
+                    .clip(ZifraShapes.full)
+                    .background(colors.success.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = "Вкл",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.success,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .clip(ZifraShapes.full)
+                    .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                    .border(1.dp, colors.scheduleAccent.copy(alpha = 0.34f), ZifraShapes.full)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.scheduleAccent,
+                )
             }
         }
     }

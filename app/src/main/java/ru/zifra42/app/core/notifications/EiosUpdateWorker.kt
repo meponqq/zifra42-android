@@ -55,6 +55,7 @@ private val Context.eiosNotifDataStore: DataStore<Preferences> by preferencesDat
 // Previous versions used a device-wide baseline; seed v2 instead of diffing against it.
 private val accountKeyPref = stringPreferencesKey("account_key_v2")
 private val gradesKey = stringPreferencesKey("grade_keys_v2")
+private val absenceKeysPref = stringPreferencesKey("absence_keys_v2")
 private val deadlinesKey = stringPreferencesKey("deadline_ids_v2")
 private val unreadKey = intPreferencesKey("total_unread_v2")
 
@@ -62,6 +63,8 @@ data class EiosFingerprint(
     val gradeKeys: Set<String>,
     val deadlineIds: Set<String>,
     val totalUnread: Int,
+    val absenceKeys: Set<String> = emptySet(),
+    val absenceBaselineSeeded: Boolean = true,
 )
 
 sealed interface EiosNotice {
@@ -72,6 +75,14 @@ sealed interface EiosNotice {
             "Новая оценка: $firstSubject"
         } else {
             "Новых оценок: $count ($firstSubject и др.)"
+        }
+    }
+
+    data class NewAbsences(val count: Int, val firstSubject: String) : EiosNotice {
+        override val summary: String = if (count == 1) {
+            "Новый пропуск: $firstSubject"
+        } else {
+            "Новых пропусков: $count ($firstSubject и др.)"
         }
     }
 
@@ -103,6 +114,7 @@ object EiosUpdateDetector {
         gradeKeysRaw: String?,
         deadlineIdsRaw: String?,
         totalUnread: Int,
+        absenceKeysRaw: String? = null,
     ): EiosFingerprint? {
         if (!hasUnreadBaseline) return null
         if (storedAccountKey.isNullOrBlank() || currentAccountKey.isNullOrBlank()) return null
@@ -111,6 +123,8 @@ object EiosUpdateDetector {
             gradeKeys = gradeKeysRaw.orEmpty().split('\n').filter(String::isNotBlank).toSet(),
             deadlineIds = deadlineIdsRaw.orEmpty().split('\n').filter(String::isNotBlank).toSet(),
             totalUnread = totalUnread,
+            absenceKeys = absenceKeysRaw.orEmpty().split('\n').filter(String::isNotBlank).toSet(),
+            absenceBaselineSeeded = absenceKeysRaw != null,
         )
     }
 
@@ -118,6 +132,19 @@ object EiosUpdateDetector {
         val gradeKeys = snapshot.grades.map { grade ->
             "${grade.subject}:${grade.history.size}:${grade.latest.orEmpty()}"
         }.toSet()
+        val absenceKeys = buildSet {
+            snapshot.grades.forEach { grade ->
+                grade.marks.filter { it.absent }.forEachIndexed { idx, mark ->
+                    val marker = mark.isoDate?.takeIf(String::isNotBlank)
+                        ?: mark.dateRaw.takeIf(String::isNotBlank)
+                        ?: "m$idx"
+                    add("${grade.subject}:mark:$marker:${mark.note}")
+                }
+                if (grade.missedHours > 0) {
+                    add("${grade.subject}:hours:${grade.missedHours}")
+                }
+            }
+        }
         val deadlineIds = snapshot.tasks
             .filter { !it.completed && (it.bucket == EiosTaskBucket.SOON || it.bucket == EiosTaskBucket.OVERDUE) }
             .map { it.id }
@@ -127,6 +154,8 @@ object EiosUpdateDetector {
             gradeKeys = gradeKeys,
             deadlineIds = deadlineIds,
             totalUnread = totalUnread,
+            absenceKeys = absenceKeys,
+            absenceBaselineSeeded = true,
         )
     }
 
@@ -134,6 +163,7 @@ object EiosUpdateDetector {
         previous: EiosFingerprint?,
         current: EiosSnapshot,
         includeMarks: Boolean = true,
+        includeAbsences: Boolean = true,
         includeDeadlines: Boolean = true,
         includeChat: Boolean = true,
     ): List<EiosNotice> {
@@ -147,6 +177,21 @@ object EiosUpdateDetector {
             if (newGradeKeys.isNotEmpty()) {
                 val firstSubject = newGradeKeys.first().substringBefore(':').ifBlank { "ЭИОС" }
                 notices += EiosNotice.NewGrades(newGradeKeys.size, firstSubject)
+            }
+        }
+        if (includeAbsences && previous.absenceBaselineSeeded) {
+            val newAbsences = now.absenceKeys - previous.absenceKeys
+            if (newAbsences.isNotEmpty()) {
+                val subjectsWithMarks = newAbsences
+                    .filter { it.contains(":mark:") }
+                    .map { it.substringBefore(":mark:") }
+                    .toSet()
+                val effective = newAbsences.filterNot { entry ->
+                    entry.contains(":hours:") && entry.substringBefore(":hours:") in subjectsWithMarks
+                }
+                val items = effective.ifEmpty { newAbsences.toList() }
+                val firstSubject = items.first().substringBefore(':').ifBlank { "ЭИОС" }
+                notices += EiosNotice.NewAbsences(items.size, firstSubject)
             }
         }
         if (includeDeadlines) {
@@ -203,16 +248,38 @@ class EiosUpdateWorker(
         val app = applicationContext as? ZifraApplication ?: return Result.success()
         val container = app.container
         val settings = container.settingsStore.settings.first()
+        // Check for important app updates even when EIOS background polls are quiet.
+        if (settings.autoUpdateEnabled && !(BuildConfig.DEBUG && settings.demoMode)) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - settings.lastAutoUpdateCheckAtMs >= 6L * 3600L * 1000L) {
+                container.settingsStore.setLastAutoUpdateCheckAtMs(nowMs)
+                val check = runCatching {
+                    container.appUpdater.checkLatestRelease(settings.updateChannel)
+                }.getOrNull()
+                if (check is ru.zifra42.app.core.update.UpdateCheckResult.UpdateAvailable &&
+                    check.release.isImportant &&
+                    check.release.tagName != settings.lastNotifiedUpdateTag
+                ) {
+                    container.settingsStore.setLastNotifiedUpdateTag(check.release.tagName)
+                    ru.zifra42.app.core.update.AppUpdater.postImportantUpdateNotification(applicationContext, check.release)
+                }
+            }
+        }
         val appDelivery = settings.deliveryMode != NotificationDeliveryMode.TELEGRAM_ONLY
-        val wantsAny = settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
+        val wantsAny = settings.notifyChanges ||
+            settings.notifyMarks ||
+            settings.notifyAbsences ||
+            settings.notifyDeadlines ||
+            settings.notifyChat
         if (!appDelivery || !wantsAny || (BuildConfig.DEBUG && settings.demoMode)) {
             return Result.success()
         }
 
-        val token = container.authRepository.currentAccessToken()
-            ?: container.authRepository.refreshAccessTokenSingleFlight(null)
-            ?: return Result.success()
         val auth = container.authRepository
+        val token = auth.ensureFreshSession()
+            ?: auth.currentAccessToken()
+            ?: auth.refreshAccessTokenSingleFlight(null)
+            ?: return Result.success()
 
         // 1. Catch up any missed server push events first.
         val accountKey = auth.session.value.accountWatermarkKey()
@@ -243,7 +310,7 @@ class EiosUpdateWorker(
         }
 
         // 3. Check EIOS updates filtered by user toggles.
-        val wantsEios = settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
+        val wantsEios = settings.notifyMarks || settings.notifyAbsences || settings.notifyDeadlines || settings.notifyChat
         if (!wantsEios || auth.currentAccessToken() != token) return Result.success()
 
         val result = container.eiosRepository.loadSnapshot(force = false)
@@ -271,12 +338,14 @@ class EiosUpdateWorker(
                 gradeKeysRaw = prefs[gradesKey],
                 deadlineIdsRaw = prefs[deadlinesKey],
                 totalUnread = prefs[unreadKey] ?: 0,
+                absenceKeysRaw = prefs[absenceKeysPref],
             )
 
             val notices = EiosUpdateDetector.diff(
                 previous = previous,
                 current = snapshot,
                 includeMarks = settings.notifyMarks,
+                includeAbsences = settings.notifyAbsences,
                 includeDeadlines = settings.notifyDeadlines,
                 includeChat = settings.notifyChat,
             )
@@ -284,6 +353,7 @@ class EiosUpdateWorker(
             applicationContext.eiosNotifDataStore.edit { store ->
                 store[accountKeyPref] = accountKey.orEmpty()
                 store[gradesKey] = currentFp.gradeKeys.joinToString("\n")
+                store[absenceKeysPref] = currentFp.absenceKeys.joinToString("\n")
                 store[deadlinesKey] = currentFp.deadlineIds.joinToString("\n")
                 store[unreadKey] = currentFp.totalUnread
             }

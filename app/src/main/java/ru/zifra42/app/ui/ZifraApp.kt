@@ -15,7 +15,11 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.SystemClock
+import android.widget.Toast
+import androidx.core.net.toUri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +37,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +83,13 @@ import ru.zifra42.app.core.designsystem.ZifraNavItem
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTheme
 import ru.zifra42.app.core.designsystem.rememberZifraHaptics
+import ru.zifra42.app.core.model.BuildIdentity
 import ru.zifra42.app.core.model.NotificationDeliveryMode
+import ru.zifra42.app.core.model.UpdateChannel
+import ru.zifra42.app.core.update.AppUpdater
+import ru.zifra42.app.core.update.ReleaseInfo
+import ru.zifra42.app.core.update.UpdateCheckResult
+import ru.zifra42.app.core.update.UpdateDownloadState
 import ru.zifra42.app.core.notifications.EiosUpdateScheduler
 import ru.zifra42.app.core.notifications.DeviceTunnelController
 import ru.zifra42.app.core.notifications.ForegroundPushMonitor
@@ -94,6 +105,7 @@ import ru.zifra42.app.feature.eios.EiosViewModel
 import ru.zifra42.app.feature.gallery.UIGalleryScreen
 import ru.zifra42.app.feature.onboarding.OnboardingRoute
 import ru.zifra42.app.feature.profile.ProfileRoute as ProfileDestination
+import ru.zifra42.app.feature.profile.UpdateBottomSheet
 import ru.zifra42.app.feature.schedule.GroupPickerSheet
 import ru.zifra42.app.feature.schedule.ScheduleRoute
 import ru.zifra42.app.feature.schedule.ScheduleViewModel
@@ -204,6 +216,12 @@ fun ZifraApp(
         sessionRestored = true
     }
 
+    LaunchedEffect(isAppStarted, session.isAuthenticated, session.method) {
+        if (isAppStarted && session.isAuthenticated && session.method != AuthMethod.DEMO) {
+            container.authRepository.ensureFreshSession()
+        }
+    }
+
     LaunchedEffect(
         loadedSettings != null,
         session.isAuthenticated,
@@ -257,8 +275,10 @@ fun ZifraApp(
             settings.morningDigestDays,
             settings.notifyChanges,
             settings.notifyMarks,
+            settings.notifyAbsences,
             settings.notifyDeadlines,
             settings.notifyChat,
+            settings.autoUpdateEnabled,
             settings.group,
             session.isAuthenticated,
             session.method,
@@ -276,8 +296,14 @@ fun ZifraApp(
                 val active = PushTransportBridge.isFcmActive(context)
                 EiosUpdateScheduler.sync(
                     context = context,
-                    enabled = authed && appDelivery && (
-                        settings.notifyChanges || settings.notifyMarks || settings.notifyDeadlines || settings.notifyChat
+                    enabled = authed && (
+                        (appDelivery && (
+                            settings.notifyChanges ||
+                                settings.notifyMarks ||
+                                settings.notifyAbsences ||
+                                settings.notifyDeadlines ||
+                                settings.notifyChat
+                            )) || settings.autoUpdateEnabled
                         ),
                     intervalMinutes = when {
                         active -> 180L
@@ -371,6 +397,17 @@ fun ZifraApp(
                 var openBellsFromShortcut by remember { mutableStateOf(false) }
                 var showProfileGroupPicker by rememberSaveable { mutableStateOf(false) }
                 var profileInSubScreen by rememberSaveable { mutableStateOf(false) }
+                var forceUpdateCheckCounter by rememberSaveable { mutableIntStateOf(0) }
+                var startupUpdateRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+                var startupUpdateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+                var canInstallStartupApps by remember {
+                    mutableStateOf(container.appUpdater.canRequestPackageInstalls())
+                }
+                LaunchedEffect(isAppStarted) {
+                    if (isAppStarted) {
+                        canInstallStartupApps = container.appUpdater.canRequestPackageInstalls()
+                    }
+                }
 
                 val scheduleViewModel: ScheduleViewModel = viewModel(
                     factory = viewModelFactory {
@@ -465,8 +502,42 @@ fun ZifraApp(
                         }
                         "eios" -> switchTab(EiosRoute)
                         "profile" -> switchTab(ProfileRoute)
+                        "update" -> forceUpdateCheckCounter += 1
                     }
                     onLaunchTargetConsumed()
+                }
+
+                LaunchedEffect(
+                    settings.autoUpdateEnabled,
+                    settings.updateChannel,
+                    forceUpdateCheckCounter,
+                    settings.demoMode,
+                ) {
+                    if (BuildConfig.DEBUG && settings.demoMode) return@LaunchedEffect
+                    val explicitLaunch = forceUpdateCheckCounter > 0
+                    val nowMs = System.currentTimeMillis()
+                    if (!explicitLaunch) {
+                        if (!settings.autoUpdateEnabled) return@LaunchedEffect
+                        if (nowMs - settings.lastAutoUpdateCheckAtMs < 6L * 3600L * 1000L) return@LaunchedEffect
+                    }
+                    container.settingsStore.setLastAutoUpdateCheckAtMs(nowMs)
+                    val res = container.appUpdater.checkLatestRelease(settings.updateChannel)
+                    if (res is UpdateCheckResult.UpdateAvailable) {
+                        val release = res.release
+                        if (release.isImportant) {
+                            startupUpdateRelease = release
+                            startupUpdateDownloadState = UpdateDownloadState.Idle
+                            if (settings.lastNotifiedUpdateTag != release.tagName) {
+                                container.settingsStore.setLastNotifiedUpdateTag(release.tagName)
+                                AppUpdater.postImportantUpdateNotification(context, release)
+                            }
+                        } else if (explicitLaunch || release.tagName != settings.dismissedUpdateTag) {
+                            startupUpdateRelease = release
+                            startupUpdateDownloadState = UpdateDownloadState.Idle
+                        }
+                    } else if (explicitLaunch && res is UpdateCheckResult.UpToDate) {
+                        Toast.makeText(context, "У вас установлена актуальная версия (${res.currentVersion})", Toast.LENGTH_SHORT).show()
+                    }
                 }
 
                 val currentRoute = backStack.lastOrNull() ?: HomeRoute
@@ -657,6 +728,69 @@ fun ZifraApp(
                             switchTab(HomeRoute)
                         },
                     )
+
+                    val activeStartupRelease = startupUpdateRelease
+                    if (activeStartupRelease != null && !manualTourOpen && !autoTourVisible && !showAuth && !locked) {
+                        UpdateBottomSheet(
+                            channel = settings.updateChannel,
+                            checking = false,
+                            result = UpdateCheckResult.UpdateAvailable(activeStartupRelease),
+                            downloadState = startupUpdateDownloadState,
+                            canInstallPackages = canInstallStartupApps,
+                            onRequestInstallPermission = {
+                                runCatching { context.startActivity(container.appUpdater.buildInstallPermissionIntent()) }
+                                    .onFailure {
+                                        Toast.makeText(context, "Откройте настройки установки приложений вручную", Toast.LENGTH_SHORT).show()
+                                    }
+                            },
+                            onRetryCheck = { forceUpdateCheckCounter += 1 },
+                            onSwitchToBeta = {
+                                scope.launch { container.settingsStore.setUpdateChannel(UpdateChannel.BETA) }
+                            },
+                            onDownload = { release ->
+                                scope.launch {
+                                    container.appUpdater.downloadAndVerify(release) { st ->
+                                        startupUpdateDownloadState = st
+                                    }
+                                }
+                            },
+                            onInstall = { file ->
+                                try {
+                                    if (!container.appUpdater.canRequestPackageInstalls()) {
+                                        context.startActivity(container.appUpdater.buildInstallPermissionIntent())
+                                        Toast.makeText(context, "Разрешите установку обновлений для Zifra 42", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        context.startActivity(container.appUpdater.buildInstallIntent(file))
+                                    }
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(context, "Не удалось открыть установщик пакетов", Toast.LENGTH_SHORT).show()
+                                } catch (_: Throwable) {
+                                    Toast.makeText(context, "Разрешите установку из неизвестных источников", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onOpenReleasesPage = { url ->
+                                val raw = url ?: BuildIdentity.current().releasesUrl
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, raw.toUri()).addCategory(Intent.CATEGORY_BROWSABLE),
+                                    )
+                                }
+                            },
+                            onDismiss = {
+                                val closing = startupUpdateRelease
+                                startupUpdateRelease = null
+                                if (closing != null && !closing.isImportant) {
+                                    scope.launch { container.settingsStore.setDismissedUpdateTag(closing.tagName) }
+                                }
+                            },
+                            onLater = { release ->
+                                startupUpdateRelease = null
+                                if (!release.isImportant) {
+                                    scope.launch { container.settingsStore.setDismissedUpdateTag(release.tagName) }
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

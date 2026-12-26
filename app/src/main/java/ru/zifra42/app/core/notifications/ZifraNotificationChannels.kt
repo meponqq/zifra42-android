@@ -57,10 +57,10 @@ object ZifraNotificationChannels {
             },
             NotificationChannel(
                 CHANNEL_DEADLINES,
-                "ЭИОС: оценки и задания",
+                "ЭИОС: оценки, пропуски и задания",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Новые оценки, сроки сдачи заданий и сообщения ЭИОС"
+                description = "Новые оценки, пропуски, сроки сдачи заданий и сообщения ЭИОС"
                 group = GROUP_STUDY
             },
             NotificationChannel(

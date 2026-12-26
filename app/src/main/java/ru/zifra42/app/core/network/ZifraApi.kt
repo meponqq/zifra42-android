@@ -49,6 +49,21 @@ data class RefreshRequest(
 )
 
 @Serializable
+data class EiosRenewRequest(
+    val turnstile_token: String? = null,
+    val turnstile_ua: String? = null,
+    val tunnel_ticket: String? = null,
+    val force: Boolean = false,
+)
+
+@Serializable
+data class EiosRenewResponse(
+    val status: String = "ok",
+    val renewed: Boolean = false,
+    val eios_session_expires_at: Long? = null,
+)
+
+@Serializable
 data class AppAuthResponse(
     val access_token: String,
     val refresh_token: String? = null,
@@ -61,6 +76,7 @@ data class AppAuthResponse(
     val group: String? = null,
     val is_admin: Boolean = false,
     val group_locked: Boolean = false,
+    val eios_session_expires_at: Long? = null,
 )
 
 @Serializable
@@ -188,6 +204,12 @@ interface ZifraApi {
     suspend fun refreshSession(
         @Body request: RefreshRequest,
     ): Response<AppAuthResponse>
+
+    @POST("api/app-auth/eios/renew")
+    suspend fun renewEiosSession(
+        @Header("X-Session-Token") sessionToken: String,
+        @Body request: EiosRenewRequest,
+    ): Response<EiosRenewResponse>
 
     @POST("api/app-auth/revoke")
     suspend fun revokeSession(

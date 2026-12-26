@@ -26,6 +26,8 @@ import ru.zifra42.app.core.network.EiosChatReadRequest
 import ru.zifra42.app.core.network.EiosChatSendRequest
 import ru.zifra42.app.core.network.EiosCourseProgressRequest
 import ru.zifra42.app.core.network.EiosLoginRequest
+import ru.zifra42.app.core.network.EiosRenewRequest
+import ru.zifra42.app.core.network.EiosRenewResponse
 import ru.zifra42.app.core.network.NewsReactionRequest
 import ru.zifra42.app.core.network.RefreshRequest
 import ru.zifra42.app.core.network.TelegramExchangeRequest
@@ -70,6 +72,7 @@ private class FakeEiosApi(
     override suspend fun loginWithEios(sessionToken: String?, request: EiosLoginRequest): Response<AppAuthResponse> = Response.error(404, "".toResponseBody())
     override suspend fun exchangeTelegramAuth(request: TelegramExchangeRequest): Response<AppAuthResponse> = Response.error(404, "".toResponseBody())
     override suspend fun refreshSession(request: RefreshRequest): Response<AppAuthResponse> = Response.error(404, "".toResponseBody())
+    override suspend fun renewEiosSession(sessionToken: String, request: EiosRenewRequest): Response<EiosRenewResponse> = Response.error(404, "".toResponseBody())
     override suspend fun revokeSession(sessionToken: String): Response<Unit> = Response.success(Unit)
     override suspend fun sendTelemetry(payload: TelemetryBatchPayload): Response<Unit> = Response.success(Unit)
     override suspend fun eiosData(sessionToken: String, force: String): Response<JsonObject> = gradesProducer(sessionToken)

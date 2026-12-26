@@ -143,6 +143,7 @@ import ru.zifra42.app.core.model.reminderLeadOptions
 import ru.zifra42.app.core.notifications.LessonReminderScheduler
 import ru.zifra42.app.core.notifications.OngoingLessonNotifier
 import ru.zifra42.app.core.notifications.LessonProgress
+import ru.zifra42.app.core.notifications.SystemPermissionHelper
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.core.app.NotificationManagerCompat
 import ru.zifra42.app.core.security.AuthMethod
@@ -187,11 +188,15 @@ fun ProfileRoute(
     var showClearCacheDialog by rememberSaveable { mutableStateOf(false) }
     var showLogoutDialog by rememberSaveable { mutableStateOf(false) }
     var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+    var showInstallPermissionDialog by rememberSaveable { mutableStateOf(false) }
     var showTelemetrySheet by rememberSaveable { mutableStateOf(false) }
     var telemetrySnapshot by remember { mutableStateOf<TelemetrySnapshot?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var downloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+    var canInstallPackages by remember {
+        mutableStateOf(appUpdater?.canRequestPackageInstalls() ?: true)
+    }
 
     LaunchedEffect(showTelemetrySheet, settings, perfProfile.tier) {
         if (showTelemetrySheet && telemetryRepository != null) {
@@ -222,28 +227,31 @@ fun ProfileRoute(
         else Toast.makeText(context, "Разрешите уведомления в настройках системы", Toast.LENGTH_SHORT).show()
     }
     var notificationsGranted by remember {
-        mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
+        mutableStateOf(SystemPermissionHelper.isNotificationsGranted(context))
     }
+    var notificationPromptAttempted by rememberSaveable { mutableStateOf(false) }
     var enableLiveAfterPermission by rememberSaveable { mutableStateOf(false) }
     LifecycleResumeEffect(context) {
-        notificationsGranted = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        notificationsGranted = SystemPermissionHelper.isNotificationsGranted(context)
+        canInstallPackages = appUpdater?.canRequestPackageInstalls() ?: true
         LessonProgress.request(context)
         onPauseOrDispose { }
     }
     val requestNotificationsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        notificationsGranted = granted
-        if (granted && enableLiveAfterPermission) {
+        notificationsGranted = SystemPermissionHelper.isNotificationsGranted(context) || granted
+        if (notificationsGranted && enableLiveAfterPermission) {
             scope.launch { settingsStore.setLiveLessonNotification(true) }
         }
         enableLiveAfterPermission = false
-        if (!granted) {
-            Toast.makeText(context, "Разрешите уведомления в настройках системы", Toast.LENGTH_SHORT).show()
+        if (!notificationsGranted) {
+            if (notificationPromptAttempted) {
+                SystemPermissionHelper.openAppNotificationSettings(context)
+            } else {
+                notificationPromptAttempted = true
+                Toast.makeText(context, "Разрешите уведомления в настройках системы", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -299,11 +307,15 @@ fun ProfileRoute(
         onNotifyWeeklyDigestChange = { value -> scope.launch { settingsStore.setNotifyWeeklyDigest(value) } },
         onMorningDigestDaysChange = { days -> scope.launch { settingsStore.setMorningDigestDays(days) } },
         onNotifyMarksChange = { value -> scope.launch { settingsStore.setNotifyMarks(value) } },
+        onNotifyAbsencesChange = { value -> scope.launch { settingsStore.setNotifyAbsences(value) } },
         onNotifyChatChange = { value -> scope.launch { settingsStore.setNotifyChat(value) } },
         notificationsGranted = notificationsGranted,
         onRequestNotificationPermission = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationPromptAttempted) {
+                notificationPromptAttempted = true
                 requestNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                SystemPermissionHelper.openAppNotificationSettings(context)
             }
         },
         onNotifyChangesChange = { value -> scope.launch { settingsStore.setNotifyChanges(value) } },
@@ -380,6 +392,21 @@ fun ProfileRoute(
         onOpenGroupPicker = onOpenGroupPicker,
         hasSubgroups = hasSubgroups,
         onUpdateChannelChange = { value -> scope.launch { settingsStore.setUpdateChannel(value) } },
+        canInstallPackages = canInstallPackages,
+        onAutoUpdateEnabledChange = { enabled ->
+            scope.launch { settingsStore.setAutoUpdateEnabled(enabled) }
+            if (enabled && appUpdater != null && !appUpdater.canRequestPackageInstalls()) {
+                showInstallPermissionDialog = true
+            }
+        },
+        onRequestInstallPermission = {
+            appUpdater?.let { updater ->
+                runCatching { context.startActivity(updater.buildInstallPermissionIntent()) }
+                    .onFailure {
+                        Toast.makeText(context, "Откройте настройки установки приложений вручную", Toast.LENGTH_SHORT).show()
+                    }
+            }
+        },
         onCheckUpdates = if (appUpdater != null) { { triggerUpdateCheck(settings.updateChannel) } } else null,
         onOpenUrl = { url -> openUrl(context, url) },
         onSubScreenChange = onSubScreenChange,
@@ -435,12 +462,38 @@ fun ProfileRoute(
             onDismiss = { showClearCacheDialog = false },
         )
     }
+    if (showInstallPermissionDialog && appUpdater != null) {
+        ZifraDialog(
+            title = "Разрешить установку обновлений?",
+            text = "Чтобы Zifra 42 могла устанавливать проверенные по SHA-256 APK прямо из приложения, разрешите установку из этого источника. Либо можно обновляться вручную со страницы GitHub.",
+            confirmLabel = "Разрешить",
+            dismissLabel = "Вручную с GitHub",
+            onConfirm = {
+                showInstallPermissionDialog = false
+                runCatching { context.startActivity(appUpdater.buildInstallPermissionIntent()) }
+                    .onFailure {
+                        Toast.makeText(context, "Не удалось открыть настройки установки", Toast.LENGTH_SHORT).show()
+                    }
+            },
+            onDismiss = {
+                showInstallPermissionDialog = false
+                Toast.makeText(context, "При выходе новой версии предложим страницу GitHub", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
     if (showUpdateSheet && appUpdater != null) {
         UpdateBottomSheet(
             channel = settings.updateChannel,
             checking = checkingUpdate,
             result = updateResult,
             downloadState = downloadState,
+            canInstallPackages = canInstallPackages,
+            onRequestInstallPermission = {
+                runCatching { context.startActivity(appUpdater.buildInstallPermissionIntent()) }
+                    .onFailure {
+                        Toast.makeText(context, "Откройте настройки установки приложений вручную", Toast.LENGTH_SHORT).show()
+                    }
+            },
             onRetryCheck = { triggerUpdateCheck(settings.updateChannel) },
             onSwitchToBeta = {
                 scope.launch { settingsStore.setUpdateChannel(UpdateChannel.BETA) }
@@ -454,11 +507,7 @@ fun ProfileRoute(
             onInstall = { file ->
                 try {
                     if (!appUpdater.canRequestPackageInstalls()) {
-                        val settingsIntent = Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            "package:${context.packageName}".toUri(),
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(settingsIntent)
+                        context.startActivity(appUpdater.buildInstallPermissionIntent())
                         Toast.makeText(context, "Разрешите установку обновлений для Zifra 42", Toast.LENGTH_SHORT).show()
                     } else {
                         context.startActivity(appUpdater.buildInstallIntent(file))
@@ -469,7 +518,7 @@ fun ProfileRoute(
                     Toast.makeText(context, "Разрешите установку из неизвестных источников", Toast.LENGTH_SHORT).show()
                 }
             },
-            onOpenReleasesPage = { openUrl(context, CURRENT_BUILD_IDENTITY.releasesUrl) },
+            onOpenReleasesPage = { url -> openUrl(context, url ?: CURRENT_BUILD_IDENTITY.releasesUrl) },
             onDismiss = { showUpdateSheet = false },
         )
     }
@@ -522,6 +571,7 @@ fun ProfileScreen(
     onNotifyWeeklyDigestChange: (Boolean) -> Unit = {},
     onMorningDigestDaysChange: (Set<Int>) -> Unit = {},
     onNotifyMarksChange: (Boolean) -> Unit = {},
+    onNotifyAbsencesChange: (Boolean) -> Unit = {},
     onNotifyChatChange: (Boolean) -> Unit = {},
     notificationsGranted: Boolean = true,
     onRequestNotificationPermission: () -> Unit = {},
@@ -544,6 +594,9 @@ fun ProfileScreen(
     onOpenGroupPicker: (() -> Unit)? = null,
     hasSubgroups: Boolean = false,
     onUpdateChannelChange: (UpdateChannel) -> Unit = {},
+    canInstallPackages: Boolean = true,
+    onAutoUpdateEnabledChange: (Boolean) -> Unit = {},
+    onRequestInstallPermission: () -> Unit = {},
     onCheckUpdates: (() -> Unit)? = null,
     onOpenUrl: (String) -> Unit = {},
     onSubScreenChange: (Boolean) -> Unit = {},
@@ -823,6 +876,7 @@ fun ProfileScreen(
                     onNotifyClassesChange = onNotifyClassesChange,
                     onNotifyChangesChange = onNotifyChangesChange,
                     onNotifyMarksChange = onNotifyMarksChange,
+                    onNotifyAbsencesChange = onNotifyAbsencesChange,
                     onNotifyDeadlinesChange = onNotifyDeadlinesChange,
                     onNotifyChatChange = onNotifyChatChange,
                     onAutoDayRemindersChange = onAutoDayRemindersChange,
@@ -1201,6 +1255,28 @@ fun ProfileScreen(
                                         onClick = { section = ProfileSection.NEWS },
                                     )
                                     if (onCheckUpdates != null) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                        ToggleRow(
+                                            title = "Автопроверка обновлений",
+                                            subtitle = if (settings.autoUpdateEnabled) {
+                                                "Проверять при входе и присылать уведомление о важных версиях"
+                                            } else {
+                                                "Отключена - проверяется только вручную"
+                                            },
+                                            checked = settings.autoUpdateEnabled,
+                                            onCheckedChange = onAutoUpdateEnabledChange,
+                                        )
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
+                                        ZifraListItem(
+                                            title = "Установка обновлений APK",
+                                            subtitle = if (canInstallPackages) {
+                                                "Разрешена прямо из приложения"
+                                            } else {
+                                                "Только вручную с GitHub · Нажмите, чтобы разрешить"
+                                            },
+                                            leadingIcon = ZifraIcons.Settings,
+                                            onClick = onRequestInstallPermission,
+                                        )
                                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = ZifraSpacing.lg))
                                         Column(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = ZifraSpacing.lg, vertical = ZifraSpacing.md),
@@ -1749,19 +1825,23 @@ private fun openNotificationSettings(context: Context) {
 }
 
 @Composable
-private fun UpdateBottomSheet(
+internal fun UpdateBottomSheet(
     channel: UpdateChannel,
     checking: Boolean,
     result: UpdateCheckResult?,
     downloadState: UpdateDownloadState,
+    canInstallPackages: Boolean = true,
+    onRequestInstallPermission: () -> Unit = {},
     onRetryCheck: () -> Unit,
     onSwitchToBeta: () -> Unit,
     onDownload: (ReleaseInfo) -> Unit,
     onInstall: (java.io.File) -> Unit,
-    onOpenReleasesPage: () -> Unit,
+    onOpenReleasesPage: (String?) -> Unit,
     onDismiss: () -> Unit,
+    onLater: ((ReleaseInfo) -> Unit)? = null,
 ) {
     val colors = LocalZifraColors.current
+    val availableRelease = (result as? UpdateCheckResult.UpdateAvailable)?.release
     ZifraBottomSheet(onDismissRequest = onDismiss) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1773,17 +1853,23 @@ private fun UpdateBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(ZifraSpacing.sm),
                 ) {
-                    Text("Обновление приложения", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = if (availableRelease?.isImportant == true) "Важное обновление" else "Обновление приложения",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
                     Box(
                         modifier = Modifier
                             .clip(ZifraShapes.tiny)
-                            .background(colors.scheduleAccent.copy(alpha = 0.14f))
+                            .background(
+                                (if (availableRelease?.isImportant == true) colors.warning else colors.scheduleAccent)
+                                    .copy(alpha = 0.14f),
+                            )
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
                         Text(
-                            text = channel.title,
+                            text = if (availableRelease?.isImportant == true) "Важное" else channel.title,
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.scheduleAccent,
+                            color = if (availableRelease?.isImportant == true) colors.warning else colors.scheduleAccent,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -1818,7 +1904,7 @@ private fun UpdateBottomSheet(
                 Spacer(Modifier.height(ZifraSpacing.md))
                 ZifraButton(
                     text = "Открыть релизы GitHub",
-                    onClick = onOpenReleasesPage,
+                    onClick = { onOpenReleasesPage(null) },
                     style = ZifraButtonStyle.SECONDARY,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1927,15 +2013,72 @@ private fun UpdateBottomSheet(
                         }
                     }
 
+                    if (release.isImportant) {
+                        Surface(
+                            shape = ZifraShapes.small,
+                            color = colors.warning.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.36f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "Важная версия от разработчика. Рекомендуем обновиться сейчас для стабильной работы и исправлений.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textPrimary,
+                                modifier = Modifier.padding(ZifraSpacing.md),
+                            )
+                        }
+                    }
+
+                    if (!canInstallPackages && downloadState is UpdateDownloadState.Idle) {
+                        Surface(
+                            shape = ZifraShapes.small,
+                            color = colors.surfaceElevated,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(ZifraSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "Нужно разрешение на установку APK",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textPrimary,
+                                )
+                                Text(
+                                    text = "Разрешите установку из Zifra 42, чтобы обновить напрямую, либо скачайте APK вручную со страницы GitHub.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+
                     when (downloadState) {
                         UpdateDownloadState.Idle -> {
-                            ZifraButton(
-                                text = "Скачать и проверить",
-                                onClick = { onDownload(release) },
-                                enabled = !release.expectedSha256.isNullOrBlank(),
-                                leadingIcon = ZifraIcons.Download,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            if (!canInstallPackages) {
+                                ZifraButton(
+                                    text = "Разрешить установку приложений",
+                                    onClick = onRequestInstallPermission,
+                                    leadingIcon = ZifraIcons.Settings,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                ZifraButton(
+                                    text = "Установить вручную с GitHub",
+                                    onClick = { onOpenReleasesPage(release.htmlUrl.ifBlank { null }) },
+                                    style = ZifraButtonStyle.SECONDARY,
+                                    leadingIcon = ZifraIcons.Download,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                ZifraButton(
+                                    text = "Скачать и установить",
+                                    onClick = { onDownload(release) },
+                                    enabled = !release.expectedSha256.isNullOrBlank(),
+                                    leadingIcon = ZifraIcons.Download,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                         is UpdateDownloadState.Downloading -> {
                             LinearProgressIndicator(
@@ -1997,12 +2140,22 @@ private fun UpdateBottomSheet(
                         }
                     }
 
-                    ZifraButton(
-                        text = "Страница релиза на GitHub",
-                        onClick = onOpenReleasesPage,
-                        style = ZifraButtonStyle.GHOST,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (canInstallPackages) {
+                        ZifraButton(
+                            text = "Страница релиза на GitHub",
+                            onClick = { onOpenReleasesPage(release.htmlUrl.ifBlank { null }) },
+                            style = ZifraButtonStyle.GHOST,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (onLater != null && !release.isImportant) {
+                        ZifraButton(
+                            text = "Напомнить позже",
+                            onClick = { onLater(release) },
+                            style = ZifraButtonStyle.GHOST,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
             else -> {

@@ -8,6 +8,9 @@
     <!-- Android 13+: пользователь явно разрешает напоминания о парах. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- Точные напоминания о парах и фоновая доставка оценок/пропусков без задержек. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Установка скачанных и проверенных по SHA-256 релизов с GitHub. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Необязательная блокировка приложения по биометрии или системному PIN. -->

@@ -6,6 +6,19 @@
 
 См. также: [REDESIGN_RESEARCH.md](REDESIGN_RESEARCH.md), [REDESIGN_AUDIT.md](REDESIGN_AUDIT.md), [REDESIGN_QA.md](REDESIGN_QA.md), [DESIGN.md](DESIGN.md), [WIDGET.md](WIDGET.md), [PROMO_VIDEO.md](PROMO_VIDEO.md).
 
+## v0.12.0: Сессии, Уведомления об оценках/пропусках, Экскурсия и Автообновление (26.12.2026)
+
+- **Авто-продление 30-дневной сессии (`AuthRepository.kt`, `SecureSessionStore.kt`, `ZifraApi.kt`, `ZifraApp.kt`, `EiosUpdateWorker.kt`):**
+  - В `AuthSession` / `PersistedSessionData` / `AppAuthResponse` сохраняется `eiosSessionExpiresAt`; добавлен JWT `exp` парсер `isAccessTokenExpiringSoon` и метод `ensureFreshSession()` (вызывается на `ON_START`, при `restoreSession()` и в `EiosUpdateWorker`). При остатке `< 25` мин продлевается access JWT, а при остатке `<= 7` дней до 30-дневного окна ЭИОС-сессии фоново вызывается `/api/app-auth/eios/renew` с `TurnstileSolver`.
+- **Уведомления об оценках и пропусках + гейт настройки (`UserSettings.kt`, `SettingsStore.kt`, `EiosUpdateWorker.kt`, `ProfileScreen.kt`, `ProfileSubScreens.kt`, `SystemPermissionHelper.kt`):**
+  - В `EiosUpdateDetector` добавлено отслеживание новых пропусков (`NewAbsences`, фильтрация по `notifyAbsences` и `notifyMarks`, защита от спама при отсутствии старого `absence_keys_v2` baseline).
+  - В `NotificationsSubScreen` добавлен строгий гейт: при `!notificationsGranted` тумблеры настроек скрыты, показывается `NotificationsPermissionGateCard` с системным чеклистом (`POST_NOTIFICATIONS`, точные будильники, фоновая работа без оптимизации батареи).
+- **Интерактивная экскурсия (`TourOverlay.kt`, `AndroidManifest.xml`):**
+  - Шаг `"notify"` преобразован в интерактивную карточку запроса разрешений (Уведомления, Точные напоминания, Работа в фоне без сна) со статусами в реальном времени по `ON_RESUME`.
+- **Автообновление и важные релизы (`AppUpdater.kt`, `ProfileScreen.kt`, `ZifraApp.kt`, `MainActivity.kt`):**
+  - Добавлена настройка `autoUpdateEnabled`, проверка `canRequestPackageInstalls()` при включении и обновлении с альтернативой «Установить вручную с GitHub», детектор важных версий `isImportantRelease` (уведомление в шторку + приоритетный запрос обновления при входе), и deep link target `"update"`.
+- **Проверки:** Android Gradle `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:assembleOfficialDebugAndroidTest :app:lintOfficialDebug` (`BUILD SUCCESSFUL`), zero em/en dash check pass, `emulator-5554` (`ZifraAndroidQA`) `ShowcaseCaptureTest` -> `OK (2 tests)` с визуальной проверкой `settings-notifications.png`, `settings-notifications-gate.png`, `settings-notifications-tg.png`, `profile-dark.png`.
+
 ## Chat Media Preview, Caching, Uploads & Home Schedule Polish (26.12.2026, локально без коммита/деплоя)
 
 - **Медиа и кэш чатов (`EiosComponents.kt`, `EiosScreen.kt`, `MaterialViewer.kt`, `EiosRepository.kt`, `ZifraApi.kt`, `ZifraIcons.kt`, `AppContainer.kt`):**

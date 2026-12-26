@@ -28,6 +28,8 @@ import ru.zifra42.app.core.network.EiosChatReadRequest
 import ru.zifra42.app.core.network.EiosChatSendRequest
 import ru.zifra42.app.core.network.EiosCourseProgressRequest
 import ru.zifra42.app.core.network.EiosLoginRequest
+import ru.zifra42.app.core.network.EiosRenewRequest
+import ru.zifra42.app.core.network.EiosRenewResponse
 import ru.zifra42.app.core.network.NewsReactionRequest
 import ru.zifra42.app.core.network.RefreshRequest
 import ru.zifra42.app.core.network.SessionRefreshInterceptor
@@ -54,9 +56,13 @@ private class RefreshFakeApi(
     private val loginHandler: suspend (EiosLoginRequest) -> Response<AppAuthResponse> = {
         Response.error(404, "".toResponseBody())
     },
+    private val renewHandler: suspend (String, EiosRenewRequest) -> Response<EiosRenewResponse> = { _, _ ->
+        Response.error(404, "".toResponseBody())
+    },
     private val refreshHandler: suspend (RefreshRequest) -> Response<AppAuthResponse>,
 ) : ZifraApi {
     val refreshCalls = AtomicInteger(0)
+    val renewCalls = AtomicInteger(0)
     override suspend fun health(): HealthResponse = HealthResponse()
     override suspend fun groups(sessionToken: String): GroupsResponse = GroupsResponse()
     override suspend fun bells(sessionToken: String): BellsResponse = BellsResponse()
@@ -70,6 +76,10 @@ private class RefreshFakeApi(
     override suspend fun refreshSession(request: RefreshRequest): Response<AppAuthResponse> {
         refreshCalls.incrementAndGet()
         return refreshHandler(request)
+    }
+    override suspend fun renewEiosSession(sessionToken: String, request: EiosRenewRequest): Response<EiosRenewResponse> {
+        renewCalls.incrementAndGet()
+        return renewHandler(sessionToken, request)
     }
     override suspend fun revokeSession(sessionToken: String): Response<Unit> = Response.success(Unit)
     override suspend fun sendTelemetry(payload: TelemetryBatchPayload): Response<Unit> = Response.success(Unit)
@@ -505,5 +515,91 @@ class SessionRefreshTest {
         assertEquals(401, resp.code)
         assertEquals(0, refreshes.get())
         resp.close()
+    }
+
+    private fun testJwt(expSecs: Long): String {
+        val header = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"alg":"HS256","typ":"JWT"}""".toByteArray())
+        val payload = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"sub":42,"aud":"eios","exp":$expSecs}""".toByteArray())
+        return "$header.$payload.sig"
+    }
+
+    @Test
+    fun ensureFreshSessionRefreshesExpiringJwtProactivelyAndSkipsFreshJwt() = runTest {
+        val now = 1_700_000_000L
+        val expiringJwt = testJwt(now + 600L)
+        val freshJwt = testJwt(now + 7200L)
+        val api = RefreshFakeApi(
+            loginHandler = {
+                Response.success(
+                    AppAuthResponse(
+                        access_token = expiringJwt,
+                        refresh_token = "ref-init",
+                        device_id = "dev-1",
+                        display_name = "Студент",
+                        eios_linked = true,
+                        eios_session_expires_at = now + 20L * 86400L,
+                    ),
+                )
+            },
+            refreshHandler = {
+                Response.success(
+                    AppAuthResponse(
+                        access_token = freshJwt,
+                        refresh_token = "ref-next",
+                        device_id = "dev-1",
+                        eios_linked = true,
+                        eios_session_expires_at = now + 20L * 86400L,
+                    ),
+                )
+            },
+        )
+        val repo = AuthRepository(api, SecureSessionStore(MemoryPersistence()))
+        assertTrue(repo.loginWithEios("student42", "pass") is AuthResult.Success)
+        val refreshed = repo.ensureFreshSession(nowSeconds = now)
+        assertEquals(freshJwt, refreshed)
+        assertEquals(1, api.refreshCalls.get())
+
+        val second = repo.ensureFreshSession(nowSeconds = now)
+        assertEquals(freshJwt, second)
+        assertEquals(1, api.refreshCalls.get())
+    }
+
+    @Test
+    fun ensureFreshSessionRenewsNearExpiry30DayEiosSession() = runTest {
+        val now = 1_700_000_000L
+        val freshJwt = testJwt(now + 7200L)
+        val nearExpiry = now + 3L * 86400L
+        val renewedExpiry = now + 30L * 86400L
+        val api = RefreshFakeApi(
+            loginHandler = {
+                Response.success(
+                    AppAuthResponse(
+                        access_token = freshJwt,
+                        refresh_token = "ref-init",
+                        device_id = "dev-1",
+                        display_name = "Студент",
+                        eios_linked = true,
+                        eios_session_expires_at = nearExpiry,
+                    ),
+                )
+            },
+            renewHandler = { _, _ ->
+                Response.success(
+                    EiosRenewResponse(
+                        status = "ok",
+                        renewed = true,
+                        eios_session_expires_at = renewedExpiry,
+                    ),
+                )
+            },
+            refreshHandler = { Response.error(500, "".toResponseBody()) },
+        )
+        val repo = AuthRepository(api, SecureSessionStore(MemoryPersistence()))
+        assertTrue(repo.loginWithEios("student42", "pass") is AuthResult.Success)
+        repo.ensureFreshSession(nowSeconds = now)
+        assertEquals(1, api.renewCalls.get())
+        assertEquals(renewedExpiry, repo.session.value.eiosSessionExpiresAt)
     }
 }
