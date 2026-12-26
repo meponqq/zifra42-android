@@ -14,7 +14,7 @@ OBSERVED: крипто-вызовы `AndroidKeystore` в `SecureSessionStore.kt`
 
 ## R8 ProGuard + EIOS-only Notifications UI (26.12.2026)
 
-OBSERVED: добавлены `-keep` правила R8 для `@JavascriptInterface` (`TurnstileSolver`), скрыты недоступные Telegram-действия при `telegramLinked == false` в `ProfileSubScreens.kt`, добавлен `tunnel_ticket` в `TelegramExchangeRequest`. Проверено: `43 suites / 241 tests / 0 failed / 0 skipped`, `assembleOfficialDebug`, R8 `assembleOfficialRelease` (`30 842 921` Б), `lintOfficialDebug` (`BUILD SUCCESSFUL`), `install -r` на `00201353Y005691` с автозапуском обоих FGS, `graphify update` (`3709 nodes, 11074 edges`).
+OBSERVED: добавлены `-keep` правила R8 для `@JavascriptInterface`, скрыты недоступные Telegram-действия при `telegramLinked == false` в `ProfileSubScreens.kt`, добавлен `tunnel_ticket` в `TelegramExchangeRequest`. Проверено: `43 suites / 241 tests / 0 failed / 0 skipped`, `assembleOfficialDebug`, R8 `assembleOfficialRelease` (`30 842 921` Б), `lintOfficialDebug` (`BUILD SUCCESSFUL`), `install -r` на `00201353Y005691` с автозапуском обоих FGS, `graphify update` (`3709 nodes, 11074 edges`).
 
 ## Mandatory Auth Gate + Fixed Group + Conditional Subgroup (26.12.2026)
 

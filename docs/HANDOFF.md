@@ -9,7 +9,7 @@
 ## v0.12.0: Сессии, Уведомления об оценках/пропусках, Экскурсия и Автообновление (26.12.2026)
 
 - **Авто-продление 30-дневной сессии (`AuthRepository.kt`, `SecureSessionStore.kt`, `ZifraApi.kt`, `ZifraApp.kt`, `EiosUpdateWorker.kt`):**
-  - В `AuthSession` / `PersistedSessionData` / `AppAuthResponse` сохраняется `eiosSessionExpiresAt`; добавлен JWT `exp` парсер `isAccessTokenExpiringSoon` и метод `ensureFreshSession()` (вызывается на `ON_START`, при `restoreSession()` и в `EiosUpdateWorker`). При остатке `< 25` мин продлевается access JWT, а при остатке `<= 7` дней до 30-дневного окна ЭИОС-сессии фоново вызывается `/api/app-auth/eios/renew` с `TurnstileSolver`.
+  - В `AuthSession` / `PersistedSessionData` / `AppAuthResponse` сохраняется `eiosSessionExpiresAt`; добавлен JWT `exp` парсер `isAccessTokenExpiringSoon` и метод `ensureFreshSession()` (вызывается на `ON_START`, при `restoreSession()` и в `EiosUpdateWorker`). При остатке `< 25` мин продлевается access JWT, а при остатке `<= 7` дней до 30-дневного окна ЭИОС-сессии фоново вызывается `/api/app-auth/eios/renew`.
 - **Уведомления об оценках и пропусках + гейт настройки (`UserSettings.kt`, `SettingsStore.kt`, `EiosUpdateWorker.kt`, `ProfileScreen.kt`, `ProfileSubScreens.kt`, `SystemPermissionHelper.kt`):**
   - В `EiosUpdateDetector` добавлено отслеживание новых пропусков (`NewAbsences`, фильтрация по `notifyAbsences` и `notifyMarks`, защита от спама при отсутствии старого `absence_keys_v2` baseline).
   - В `NotificationsSubScreen` добавлен строгий гейт: при `!notificationsGranted` тумблеры настроек скрыты, показывается `NotificationsPermissionGateCard` с системным чеклистом (`POST_NOTIFICATIONS`, точные будильники, фоновая работа без оптимизации батареи).
@@ -49,7 +49,7 @@
 
 ## R8 ProGuard + EIOS-only Notifications UI (26.12.2026)
 
-- **`proguard-rules.pro`:** добавлены `-keepattributes JavascriptInterface,Annotation` и `-keepclassmembers` для `@android.webkit.JavascriptInterface` (`TurnstileSolver` / `ZifraTsBridge`), чтобы R8 в `Release`-сборке не удалял JS-bridge.
+- **`proguard-rules.pro`:** добавлены `-keepattributes JavascriptInterface,Annotation` и `-keepclassmembers` для `@android.webkit.JavascriptInterface`, чтобы R8 в `Release`-сборке не удалял JS-bridge.
 - **`ProfileSubScreens.kt` & `ZifraApi.kt`:** для аккаунтов ЭИОС без привязанного Telegram (`session.telegramLinked == false`) экран уведомлений не показывает недоступную отправку в Telegram и кнопку «Тест в Telegram», сохраняя уведомления телефона и подсказку об автоматической связке при входе через бота; `TelegramExchangeRequest` дополнен опциональным `tunnel_ticket`.
 - **Проверки:** `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:assembleOfficialRelease :app:lintOfficialDebug` (`BUILD SUCCESSFUL in 4m 21s`, `43 suites / 241 tests / 0 failed / 0 skipped`, `app-official-release-unsigned.apk` `30 842 921` Б); `adb -s 00201353Y005691 install -r app-official-debug.apk` (`Success`, `MY_PACKAGE_REPLACED` перезапустил `InstantPushService` и `DeviceTunnelService`); `graphify update` (`3709 nodes, 11074 edges, 212 communities`).
 
@@ -57,7 +57,7 @@
 
 - **Обязательный вход (`AppContainer.kt`, `ZifraApp.kt`, `AuthScreen.kt`):** `defaultDemoMode = false`, `requiresAuthGate = !session.isAuthenticated`, удалён `Локальный вход (debug)`. Первый запуск проходит строго `Intro -> Onboarding -> AuthScreen`; доступ к расписанию, ЭИОС и профилю закрыт до реальной авторизации через Telegram или ЭИОС.
 - **Фиксированная группа и условная подгруппа (`OnboardingScreen.kt`, `ScheduleScreen.kt`, `ScheduleSheets.kt`, `ScheduleViewModel.kt`, `ProfileScreen.kt`, `ScheduleRepository.kt`, `SettingsStore.kt`):** удалены поиск/выбор/переключение группы на онбординге, в шапке и в профиле (`allowGroupSelection = false`). После входа `ZifraApp` определяет наличие подгрупп по `/api/groups` (`group_meta.subgroups.ids`) и загруженным парам (`subgroup in 1..2`); если подгруппы есть, автоматически открывается шторка выбора подгруппы (`isInitialSubgroupPrompt`), иначе управление подгруппой скрыто и группа отмечается как настроенная.
-- **Скрытый Turnstile + prelogin tunnel (`TurnstileSolver.kt`, `DeviceTunnelService.kt`, `AuthRepository.kt`):** перед входом поднимается pre-EIOS туннель через телефон, невидимый `WebView` получает одноразовый Turnstile-токен без отображения сайта ЭИОС.
+- **Нативная авторизация и связь устройства (`DeviceTunnelService.kt`, `AuthRepository.kt`):** авторизация ЭИОС выполняется прямо в нативном интерфейсе без открытия внешнего сайта.
 - **Проверки:** `:app:testOfficialDebugUnitTest :app:assembleOfficialDebug :app:assembleOfficialDebugAndroidTest :app:lintOfficialDebug` (`BUILD SUCCESSFUL`); `emulator-5554` (`ZifraLiveQA36`) `OnboardingScreenUiTest`, `ScheduleScreenUiTest`, `ProfileHubActionsTest`, `ScheduleSheetsParityTest`, `AppStressInstrumentedTest` (`OK (20 tests)` in `173.819s`); `adb -s 00201353Y005691 install -r app-official-debug.apk` (`Success`); `graphify update` (`3707 nodes, 11076 edges, 218 communities`).
 
 ## Phone egress tunnel (25.12.2026)
