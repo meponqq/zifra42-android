@@ -8,6 +8,8 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ru.zifra42.app.core.data.EiosUploadedFile
+import ru.zifra42.app.core.data.MAX_CHAT_UPLOAD_BYTES
+import ru.zifra42.app.core.data.MAX_TASK_UPLOAD_BYTES
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -3479,6 +3481,7 @@ private fun RealChatDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalZifraColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
@@ -3491,7 +3494,33 @@ private fun RealChatDialog(
     var olderError by remember(thread.id) { mutableStateOf<String?>(null) }
     var error by remember(thread.id) { mutableStateOf<String?>(null) }
     var draft by remember(thread.id) { mutableStateOf("") }
+    var pendingFiles by remember(thread.id) { mutableStateOf<List<EiosUploadedFile>>(emptyList()) }
+    var uploadingFile by remember(thread.id) { mutableStateOf(false) }
     var sending by remember(thread.id) { mutableStateOf(false) }
+    val chatFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val targetThreadId = threadId ?: return@rememberLauncherForActivityResult
+        if (uri == null || uploadingFile || pendingFiles.size >= 5) return@rememberLauncherForActivityResult
+        uploadingFile = true
+        error = null
+        scope.launch {
+            val loaded = readPickedAttachment(context, uri, MAX_CHAT_UPLOAD_BYTES)
+            val triple = loaded.getOrElse { err ->
+                error = err.message ?: "Не удалось прочитать выбранный файл."
+                uploadingFile = false
+                return@launch
+            }
+            when (val res = repository.uploadChatFile(targetThreadId, triple.first, triple.third, triple.second)) {
+                is EiosActionResult.Success -> {
+                    pendingFiles = pendingFiles + res.value
+                    error = null
+                }
+                is EiosActionResult.Error -> error = res.message
+            }
+            uploadingFile = false
+        }
+    }
 
     LaunchedEffect(threadId, lifecycleOwner) {
         if (threadId == null) {
@@ -3705,9 +3734,8 @@ private fun RealChatDialog(
                                             )
                                         }
                                         msg.files.forEach { file ->
-                                            AttachmentPreview(
-                                                fileName = file.name,
-                                                meta = file.mime ?: "Вложение",
+                                            ChatAttachmentItem(
+                                                file = file,
                                                 onClick = { onOpenAttachment(file) },
                                             )
                                         }
@@ -3737,94 +3765,204 @@ private fun RealChatDialog(
             if (threadId != null) {
                 HorizontalDivider(color = colors.divider)
                 Surface(color = colors.surface) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val draftState = rememberTextFieldState(initialText = draft)
-                        LaunchedEffect(draft) {
-                            if (draftState.text.toString() != draft) {
-                                draftState.setTextAndPlaceCursorAtEnd(draft)
-                            }
-                        }
-                        LaunchedEffect(draftState) {
-                            snapshotFlow { draftState.text.toString() }.collect { current ->
-                                if (current != draft) draft = current
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = colors.surfaceElevated,
-                            border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                                contentAlignment = Alignment.CenterStart,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (pendingFiles.isNotEmpty() || uploadingFile) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (draftState.text.isEmpty()) {
-                                    Text("Сообщение…", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                                if (uploadingFile) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = colors.surfaceElevated,
+                                        border = BorderStroke(0.5.dp, colors.border),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.8.dp,
+                                                color = colors.scheduleAccent,
+                                            )
+                                            Text(
+                                                "Загрузка файла…",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textSecondary,
+                                            )
+                                        }
+                                    }
                                 }
-                                BasicTextField(
-                                    state = draftState,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                                    cursorBrush = SolidColor(colors.scheduleAccent),
-                                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                        val canSend = draft.isNotBlank() && !sending
-                        Surface(
-                            onClick = {
-                                val text = draft.trim()
-                                if (text.isEmpty() || sending) return@Surface
-                                sending = true
-                                scope.launch {
-                                    when (val res = repository.sendChatMessage(threadId, text)) {
-                                        is EiosActionResult.Success -> {
-                                            draft = ""
-                                            error = null
-                                            pageMutex.withLock {
-                                                when (val reload = repository.loadChatPage(threadId)) {
-                                                    is EiosActionResult.Success -> {
-                                                        history = history.withLatest(reload.value)
-                                                        if (history.messages.isNotEmpty()) {
-                                                            listState.requestScrollToItem(history.messages.lastIndex + if (history.hasMore) 1 else 0)
-                                                        }
-                                                    }
-                                                    is EiosActionResult.Error -> Unit
+                                pendingFiles.forEach { uploaded ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = colors.surfaceElevated,
+                                        border = BorderStroke(0.5.dp, colors.border),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = ZifraIcons.AttachFile,
+                                                contentDescription = null,
+                                                tint = colors.scheduleAccent,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                uploaded.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 160.dp),
+                                            )
+                                            Surface(
+                                                onClick = {
+                                                    pendingFiles = pendingFiles.filterNot { it.id == uploaded.id }
+                                                },
+                                                shape = CircleShape,
+                                                color = Color.Transparent,
+                                                modifier = Modifier.size(22.dp),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = ZifraIcons.Close,
+                                                        contentDescription = "Убрать файл",
+                                                        tint = colors.textSecondary,
+                                                        modifier = Modifier.size(13.dp),
+                                                    )
                                                 }
                                             }
                                         }
-                                        is EiosActionResult.Error -> error = res.message
                                     }
-                                    sending = false
                                 }
-                            },
-                            enabled = canSend,
-                            shape = CircleShape,
-                            color = if (canSend) colors.accent else colors.surfaceElevated,
-                            border = BorderStroke(1.dp, if (canSend) colors.accent else colors.border),
-                            modifier = Modifier.size(42.dp),
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (sending) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.onAccent,
+                            val canAttach = !sending && !uploadingFile && pendingFiles.size < 5
+                            Surface(
+                                onClick = { chatFilePicker.launch(arrayOf("*/*")) },
+                                enabled = canAttach,
+                                shape = CircleShape,
+                                color = colors.surfaceElevated,
+                                border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (uploadingFile) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colors.scheduleAccent,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = ZifraIcons.AttachFile,
+                                            contentDescription = "Прикрепить файл",
+                                            tint = if (canAttach) colors.textPrimary else colors.textSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            val draftState = rememberTextFieldState(initialText = draft)
+                            LaunchedEffect(draft) {
+                                if (draftState.text.toString() != draft) {
+                                    draftState.setTextAndPlaceCursorAtEnd(draft)
+                                }
+                            }
+                            LaunchedEffect(draftState) {
+                                snapshotFlow { draftState.text.toString() }.collect { current ->
+                                    if (current != draft) draft = current
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = colors.surfaceElevated,
+                                border = BorderStroke(0.5.dp, colors.border.copy(alpha = if (colors.isLight) 0.90f else 0.52f)),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (draftState.text.isEmpty()) {
+                                        Text("Сообщение…", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                                    }
+                                    BasicTextField(
+                                        state = draftState,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                                        cursorBrush = SolidColor(colors.scheduleAccent),
+                                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = ZifraIcons.Send,
-                                        contentDescription = "Отправить",
-                                        tint = if (canSend) colors.onAccent else colors.textSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                }
+                            }
+                            val canSend = (draft.isNotBlank() || pendingFiles.isNotEmpty()) && !sending && !uploadingFile
+                            Surface(
+                                onClick = {
+                                    val text = draft.trim()
+                                    val fileIds = pendingFiles.map { it.id }
+                                    if ((text.isEmpty() && fileIds.isEmpty()) || sending || uploadingFile) return@Surface
+                                    sending = true
+                                    scope.launch {
+                                        when (val res = repository.sendChatMessage(threadId, text, fileIds)) {
+                                            is EiosActionResult.Success -> {
+                                                draft = ""
+                                                pendingFiles = emptyList()
+                                                error = null
+                                                pageMutex.withLock {
+                                                    when (val reload = repository.loadChatPage(threadId)) {
+                                                        is EiosActionResult.Success -> {
+                                                            history = history.withLatest(reload.value)
+                                                            if (history.messages.isNotEmpty()) {
+                                                                listState.requestScrollToItem(history.messages.lastIndex + if (history.hasMore) 1 else 0)
+                                                            }
+                                                        }
+                                                        is EiosActionResult.Error -> Unit
+                                                    }
+                                                }
+                                            }
+                                            is EiosActionResult.Error -> error = res.message
+                                        }
+                                        sending = false
+                                    }
+                                },
+                                enabled = canSend,
+                                shape = CircleShape,
+                                color = if (canSend) colors.accent else colors.surfaceElevated,
+                                border = BorderStroke(1.dp, if (canSend) colors.accent else colors.border),
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (sending) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colors.onAccent,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = ZifraIcons.Send,
+                                            contentDescription = "Отправить",
+                                            tint = if (canSend) colors.onAccent else colors.textSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3832,6 +3970,43 @@ private fun RealChatDialog(
                 }
             }
         }
+    }
+}
+
+private suspend fun readPickedAttachment(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    maxBytes: Int,
+): Result<Triple<String, String, ByteArray>> = withContext(Dispatchers.IO) {
+    runCatching {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        var displayName = "file.bin"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    displayName = c.getString(idx)?.takeIf(String::isNotBlank) ?: displayName
+                }
+            }
+        }
+        val bytes = resolver.openInputStream(uri)?.use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            val maxMb = (maxBytes / (1024 * 1024)).coerceAtLeast(1)
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    error("Файл превышает лимит $maxMb МБ.")
+                }
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: error("Не удалось прочитать файл.")
+        Triple(displayName, mime, bytes)
     }
 }
 
@@ -3861,38 +4036,7 @@ private fun RealTaskSheet(
         uploadingFile = true
         feedback = null
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching {
-                    val resolver = context.contentResolver
-                    val mime = resolver.getType(uri) ?: "application/octet-stream"
-                    var displayName = "file.bin"
-                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) {
-                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (idx >= 0) {
-                                displayName = c.getString(idx)?.takeIf(String::isNotBlank) ?: displayName
-                            }
-                        }
-                    }
-                    val bytes = resolver.openInputStream(uri)?.use { stream ->
-                        val maxBytes = 20 * 1024 * 1024
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(16 * 1024)
-                        var total = 0
-                        while (true) {
-                            val n = stream.read(buf)
-                            if (n <= 0) break
-                            total += n
-                            if (total > maxBytes) {
-                                error("Файл превышает лимит 20 МБ.")
-                            }
-                            out.write(buf, 0, n)
-                        }
-                        out.toByteArray()
-                    } ?: error("Не удалось прочитать файл.")
-                    Triple(displayName, mime, bytes)
-                }
-            }
+            val loaded = readPickedAttachment(context, uri, MAX_TASK_UPLOAD_BYTES)
             val triple = loaded.getOrElse { err ->
                 isError = true
                 feedback = err.message ?: "Не удалось прочитать выбранный файл."

@@ -84,6 +84,7 @@ private class RefreshFakeApi(
     override suspend fun eiosChatRead(sessionToken: String, request: EiosChatReadRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosSubmitAnswer(sessionToken: String, request: EiosAnswerRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosUploadFile(sessionToken: String, roomId: okhttp3.RequestBody, file: okhttp3.MultipartBody.Part): Response<JsonObject> = Response.error(404, "".toResponseBody())
+    override suspend fun eiosChatUploadFile(sessionToken: String, threadId: okhttp3.RequestBody, file: okhttp3.MultipartBody.Part): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosCourseDetails(sessionToken: String, courseId: Long, force: String): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun eiosCourseProgress(sessionToken: String, request: EiosCourseProgressRequest): Response<JsonObject> = Response.error(404, "".toResponseBody())
     override suspend fun userProfile(sessionToken: String, group: String?): Response<JsonObject> = Response.error(404, "".toResponseBody())

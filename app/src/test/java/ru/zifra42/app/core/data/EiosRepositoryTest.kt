@@ -54,6 +54,7 @@ private class FakeEiosApi(
     var lastAnswer: EiosAnswerRequest? = null
     var lastProgress: EiosCourseProgressRequest? = null
     var uploadCalls: Int = 0
+    var chatUploadCalls: Int = 0
     var deadlineCalls = 0
     var roomPostsCalls = 0
     var peerCalls = 0
@@ -99,6 +100,10 @@ private class FakeEiosApi(
     }
     override suspend fun eiosUploadFile(sessionToken: String, roomId: okhttp3.RequestBody, file: okhttp3.MultipartBody.Part): Response<JsonObject> {
         uploadCalls += 1
+        return uploadResp
+    }
+    override suspend fun eiosChatUploadFile(sessionToken: String, threadId: okhttp3.RequestBody, file: okhttp3.MultipartBody.Part): Response<JsonObject> {
+        chatUploadCalls += 1
         return uploadResp
     }
     override suspend fun eiosCourseDetails(sessionToken: String, courseId: Long, force: String): Response<JsonObject> =
@@ -753,5 +758,57 @@ class EiosRepositoryTest {
         val res = repo.uploadTaskFile(roomId = 15L, fileName = "big.bin", bytes = huge)
         assertTrue(res is EiosActionResult.Error)
         assertEquals(0, api.uploadCalls)
+    }
+
+    @Test
+    fun `attachment media classifiers decode UTF8 names and distinguish images and videos`() {
+        val photo = EiosAttachment(
+            id = "1",
+            name = "%D0%A4%D0%BE%D1%82%D0%BE%20%D0%B8%D0%B7%20%D1%87%D0%B0%D1%82%D0%B0.PNG",
+            mime = null,
+            sizeBytes = null,
+            url = "https://zifra42.dpdns.org/api/eios/chat/file?id=1",
+        )
+        val video = EiosAttachment(
+            id = "2",
+            name = "lecture.mp4",
+            mime = "video/mp4",
+            sizeBytes = null,
+            url = "https://zifra42.dpdns.org/api/eios/chat/file?id=2",
+            kind = "video",
+        )
+        val doc = EiosAttachment(
+            id = "3",
+            name = "report.pdf",
+            mime = "application/pdf",
+            sizeBytes = null,
+            url = "https://zifra42.dpdns.org/api/eios/chat/file?id=3",
+        )
+        assertEquals("png", attachmentExtension(photo.name))
+        assertTrue(isImageAttachment(photo))
+        assertFalse(isVideoAttachment(photo))
+        assertTrue(isVideoAttachment(video))
+        assertFalse(isImageAttachment(video))
+        assertFalse(isImageAttachment(doc))
+        assertFalse(isVideoAttachment(doc))
+        assertEquals("1,5 МБ", formatAttachmentBytes(1_572_864L))
+    }
+
+    @Test
+    fun `uploadChatFile and sendChatMessage forward uploaded file ids`() = runTest {
+        val api = FakeEiosApi(
+            uploadResp = Response.success(obj("""{"file":{"id":777,"name":"photo.jpg"}}""")),
+            sendResp = Response.success(obj("""{"status":"ok"}""")),
+        )
+        val repo = EiosRepository(api = api, tokenProvider = { "test-jwt" })
+        val uploaded = repo.uploadChatFile(threadId = 42L, fileName = "photo.jpg", bytes = byteArrayOf(1, 2, 3), mimeType = "image/jpeg")
+        assertTrue(uploaded is EiosActionResult.Success)
+        uploaded as EiosActionResult.Success
+        assertEquals(777L, uploaded.value.id)
+        assertEquals(1, api.chatUploadCalls)
+
+        val sent = repo.sendChatMessage(threadId = 42L, bodyText = "", fileIds = listOf(777L, 777L))
+        assertTrue(sent is EiosActionResult.Success)
+        assertEquals(listOf(777L), api.lastChatSend?.fileIds)
     }
 }

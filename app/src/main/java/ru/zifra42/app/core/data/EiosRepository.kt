@@ -51,7 +51,54 @@ data class EiosUploadedFile(
     val name: String,
 )
 
-private const val MAX_TASK_UPLOAD_BYTES: Int = 20 * 1024 * 1024
+internal const val MAX_TASK_UPLOAD_BYTES: Int = 20 * 1024 * 1024
+internal const val MAX_CHAT_UPLOAD_BYTES: Int = 25 * 1024 * 1024
+
+private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif")
+private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mov", "webm", "mkv", "3gp")
+
+fun decodeAttachmentName(raw: String?): String {
+    var value = raw.orEmpty().trim()
+    if (value.isEmpty()) return ""
+    repeat(2) {
+        if (!value.contains('%')) return@repeat
+        val decoded = runCatching {
+            java.net.URLDecoder.decode(value.replace("+", "%20"), "UTF-8")
+        }.getOrNull() ?: return@repeat
+        if (decoded == value) return@repeat
+        value = decoded
+    }
+    return value
+}
+
+fun attachmentExtension(name: String?): String {
+    val clean = decodeAttachmentName(name)
+    val dot = clean.lastIndexOf('.')
+    if (dot <= 0 || dot == clean.length - 1) return ""
+    return clean.substring(dot + 1).lowercase(Locale.US)
+}
+
+fun isImageAttachment(file: EiosAttachment): Boolean {
+    val mime = file.mime.orEmpty().lowercase(Locale.US)
+    if (mime.startsWith("image/")) return true
+    if (file.kind.equals("image", ignoreCase = true)) return true
+    return attachmentExtension(file.name) in IMAGE_EXTENSIONS
+}
+
+fun isVideoAttachment(file: EiosAttachment): Boolean {
+    val mime = file.mime.orEmpty().lowercase(Locale.US)
+    if (mime.startsWith("video/")) return true
+    if (file.kind.equals("video", ignoreCase = true)) return true
+    return attachmentExtension(file.name) in VIDEO_EXTENSIONS
+}
+
+fun formatAttachmentBytes(sizeBytes: Long?): String {
+    val size = sizeBytes ?: return ""
+    if (size <= 0L) return ""
+    if (size < 1024L) return "$size Б"
+    if (size < 1024L * 1024L) return "${(size / 1024.0).toInt().coerceAtLeast(1)} КБ"
+    return String.format(Locale.forLanguageTag("ru"), "%.1f МБ", size / (1024.0 * 1024.0))
+}
 
 data class EiosAttachment(
     val id: String,
@@ -59,6 +106,7 @@ data class EiosAttachment(
     val mime: String?,
     val sizeBytes: Long?,
     val url: String,
+    val kind: String? = null,
 )
 
 data class EiosMarkEntry(
@@ -345,8 +393,10 @@ private fun parseAttachmentList(
 ): List<EiosAttachment> = array.orEmpty().mapIndexedNotNull { idx, elem ->
     val item = elem as? JsonObject ?: return@mapIndexedNotNull null
     val id = item.str("id") ?: item.str("file_id") ?: item.str("fileId") ?: "file_$idx"
-    val name = item.str("name") ?: item.str("filename") ?: "Файл"
+    val rawName = item.str("name") ?: item.str("filename") ?: "Файл"
+    val name = decodeAttachmentName(rawName).ifBlank { "Файл" }
     val mime = item.str("mime") ?: item.str("content_type")
+    val kind = item.str("kind") ?: item.str("type")
     val size = item.long("size") ?: item.long("size_bytes")
     val rawUrl = item.str("url")
     val resolvedUrl = when {
@@ -360,6 +410,7 @@ private fun parseAttachmentList(
         mime = mime,
         sizeBytes = size,
         url = resolvedUrl,
+        kind = kind,
     )
 }
 
@@ -1538,12 +1589,22 @@ class EiosRepository(
         }
     }
 
-    suspend fun sendChatMessage(threadId: Long, bodyText: String): EiosActionResult<Unit> {
+    suspend fun sendChatMessage(
+        threadId: Long,
+        bodyText: String,
+        fileIds: List<Long> = emptyList(),
+    ): EiosActionResult<Unit> {
         val clean = bodyText.trim()
-        if (clean.isEmpty()) return EiosActionResult.Error("Сообщение не может быть пустым.")
+        val cleanFiles = fileIds.filter { it > 0L }.distinct()
+        if (clean.isEmpty() && cleanFiles.isEmpty()) {
+            return EiosActionResult.Error("Сообщение не может быть пустым.")
+        }
         val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
         return try {
-            val resp = api.eiosChatSend(token, EiosChatSendRequest(threadId = threadId, body = clean))
+            val resp = api.eiosChatSend(
+                token,
+                EiosChatSendRequest(threadId = threadId, body = clean, fileIds = cleanFiles),
+            )
             if (resp.isSuccessful) {
                 EiosActionResult.Success(Unit)
             } else {
@@ -1555,6 +1616,46 @@ class EiosRepository(
             EiosActionResult.Error("Нет соединения с сервером.")
         } catch (_: Throwable) {
             EiosActionResult.Error("Ошибка отправки сообщения.")
+        }
+    }
+
+    suspend fun uploadChatFile(
+        threadId: Long,
+        fileName: String,
+        bytes: ByteArray,
+        mimeType: String = "application/octet-stream",
+    ): EiosActionResult<EiosUploadedFile> {
+        if (threadId <= 0L) return EiosActionResult.Error("Некорректный ID чата.")
+        if (bytes.isEmpty()) return EiosActionResult.Error("Выбранный файл пустой.")
+        if (bytes.size > MAX_CHAT_UPLOAD_BYTES) {
+            return EiosActionResult.Error("Файл превышает лимит 25 МБ.")
+        }
+        val token = currentAccessToken() ?: return EiosActionResult.Error("Требуется вход в аккаунт.")
+        val cleanName = fileName.trim().substringAfterLast('/').substringAfterLast('\\').ifBlank { "file.bin" }
+        val safeMime = mimeType.trim().toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+        return try {
+            val threadBody = threadId.toString().toRequestBody("text/plain".toMediaType())
+            val filePart = MultipartBody.Part.createFormData("file", cleanName, bytes.toRequestBody(safeMime))
+            val resp = api.eiosChatUploadFile(token, threadBody, filePart)
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                return EiosActionResult.Error(apiError(resp, "Не удалось загрузить файл (код ${resp.code()})."))
+            }
+            val fileObj = (body["file"] as? JsonObject) ?: body
+            val id = fileObj["id"]?.jsonPrimitive?.longOrNull
+                ?: fileObj["file_id"]?.jsonPrimitive?.longOrNull
+                ?: return EiosActionResult.Error(
+                    body["message"]?.jsonPrimitive?.contentOrNull ?: "Сервер не вернул ID загруженного файла.",
+                )
+            val serverName = decodeAttachmentName(fileObj["name"]?.jsonPrimitive?.contentOrNull)
+                .takeIf(String::isNotBlank) ?: cleanName
+            EiosActionResult.Success(EiosUploadedFile(id = id, name = serverName))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            EiosActionResult.Error("Нет соединения с сервером.")
+        } catch (_: Throwable) {
+            EiosActionResult.Error("Ошибка загрузки файла.")
         }
     }
 

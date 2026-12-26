@@ -72,6 +72,7 @@ data class EiosChatOpenRequest(
 data class EiosChatSendRequest(
     val threadId: Long,
     val body: String,
+    val fileIds: List<Long> = emptyList(),
 )
 
 @Serializable
@@ -244,6 +245,14 @@ interface ZifraApi {
     suspend fun eiosChatSend(
         @Header("X-Session-Token") sessionToken: String,
         @Body request: EiosChatSendRequest,
+    ): Response<JsonObject>
+
+    @Multipart
+    @POST("api/eios/chat/upload")
+    suspend fun eiosChatUploadFile(
+        @Header("X-Session-Token") sessionToken: String,
+        @Part("threadId") threadId: RequestBody,
+        @Part file: MultipartBody.Part,
     ): Response<JsonObject>
 
     @POST("api/eios/chat/read")

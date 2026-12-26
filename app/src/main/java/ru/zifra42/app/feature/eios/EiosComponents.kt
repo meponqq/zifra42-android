@@ -1,6 +1,8 @@
 package ru.zifra42.app.feature.eios
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,25 +10,39 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -35,14 +51,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.zifra42.app.core.designsystem.LocalZifraColors
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import java.util.Locale
 import kotlin.math.abs
+import ru.zifra42.app.core.data.EiosAttachment
+import ru.zifra42.app.core.data.attachmentExtension
+import ru.zifra42.app.core.data.formatAttachmentBytes
+import ru.zifra42.app.core.data.isImageAttachment
+import ru.zifra42.app.core.data.isVideoAttachment
+import ru.zifra42.app.core.designsystem.LocalZifraAnimationsEnabled
+import ru.zifra42.app.core.designsystem.LocalZifraColors
 import ru.zifra42.app.core.designsystem.ZifraCard
 import ru.zifra42.app.core.designsystem.ZifraIcons
 import ru.zifra42.app.core.designsystem.ZifraListItem
 import ru.zifra42.app.core.designsystem.ZifraShapes
 import ru.zifra42.app.core.designsystem.ZifraSpacing
 import ru.zifra42.app.core.designsystem.ZifraTypography
+import ru.zifra42.app.feature.materials.ZifraMediaCache
 
 enum class DeadlineTone { NEUTRAL, SOON, OVERDUE, DONE }
 
@@ -318,6 +346,262 @@ fun ChatBubble(
             )
         }
     }
+}
+
+@Composable
+fun ChatAttachmentItem(
+    file: EiosAttachment,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        isImageAttachment(file) -> ChatImageAttachmentCard(file = file, onClick = onClick, modifier = modifier)
+        isVideoAttachment(file) -> ChatVideoAttachmentCard(file = file, onClick = onClick, modifier = modifier)
+        else -> {
+            val meta = listOfNotNull(
+                file.mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" },
+                file.sizeBytes?.takeIf { it > 0L }?.let(::formatAttachmentBytes),
+            ).joinToString(" · ").ifBlank { "Вложение" }
+            AttachmentPreview(
+                fileName = file.name,
+                meta = meta,
+                modifier = modifier,
+                onClick = onClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatImageAttachmentCard(
+    file: EiosAttachment,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current
+    val imageLoader = remember(context) { ZifraMediaCache.imageLoader(context) }
+    val cachedFile = remember(file.url, file.name) {
+        ZifraMediaCache.peekCachedRemoteFile(context, file.url, file.name)
+    }
+    var painterState by remember(file.url) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
+
+    if (painterState is AsyncImagePainter.State.Error) {
+        val meta = listOfNotNull(
+            file.sizeBytes?.takeIf { it > 0L }?.let(::formatAttachmentBytes),
+            "Открыть фото",
+        ).joinToString(" · ")
+        AttachmentPreview(
+            fileName = file.name,
+            meta = meta,
+            modifier = modifier,
+            onClick = onClick,
+        )
+        return
+    }
+
+    val ext = attachmentExtension(file.name)
+    val badgeLabel = when {
+        ext == "gif" -> "GIF"
+        cachedFile != null -> "В кэше"
+        file.sizeBytes != null && file.sizeBytes > 0L -> formatAttachmentBytes(file.sizeBytes)
+        else -> null
+    }
+    val model = remember(file.url, cachedFile, animationsEnabled) {
+        ImageRequest.Builder(context)
+            .data(cachedFile ?: file.url)
+            .crossfade(if (animationsEnabled) 150 else 0)
+            .build()
+    }
+
+    Surface(
+        modifier = modifier
+            .widthIn(min = 164.dp, max = 252.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .semantics { contentDescription = "Открыть фото ${file.name}" }
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(0.6.dp, colors.border.copy(alpha = 0.7f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 128.dp, max = 228.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            AsyncImage(
+                model = model,
+                imageLoader = imageLoader,
+                contentDescription = file.name,
+                contentScale = ContentScale.Crop,
+                onState = { painterState = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 128.dp, max = 228.dp),
+            )
+            if (painterState is AsyncImagePainter.State.Loading || painterState is AsyncImagePainter.State.Empty) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp)
+                        .background(colors.surfaceElevated),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.scheduleAccent,
+                    )
+                }
+            }
+            if (badgeLabel != null) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.58f),
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatVideoAttachmentCard(
+    file: EiosAttachment,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val colors = LocalZifraColors.current
+    val cachedFile = remember(file.url, file.name) {
+        ZifraMediaCache.peekCachedRemoteFile(context, file.url, file.name)
+    }
+    val thumbData by produceState<Pair<ImageBitmap, Long?>?>(
+        initialValue = null,
+        key1 = file.url,
+        key2 = file.name,
+    ) {
+        value = ZifraMediaCache.loadCachedVideoThumbnail(context, file.url, file.name)
+    }
+
+    val durationText = thumbData?.second?.takeIf { it > 0L }?.let(::formatVideoDurationShort)
+    val metaParts = listOfNotNull(
+        durationText,
+        file.sizeBytes?.takeIf { it > 0L }?.let(::formatAttachmentBytes),
+        if (cachedFile != null) "В кэше" else "Видео",
+    ).joinToString(" · ")
+
+    Surface(
+        modifier = modifier
+            .widthIn(min = 196.dp, max = 256.dp)
+            .aspectRatio(16f / 10f)
+            .clip(RoundedCornerShape(14.dp))
+            .semantics { contentDescription = "Открыть видео ${file.name}" }
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(0.6.dp, colors.border.copy(alpha = 0.7f)),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val bitmap = thumbData?.first
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = file.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.62f)),
+                            ),
+                        ),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    colors.surfaceSelected,
+                                    colors.surfaceElevated,
+                                ),
+                            ),
+                        ),
+                )
+            }
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(44.dp),
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.62f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = ZifraIcons.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = ZifraIcons.Videocam,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.88f),
+                    modifier = Modifier.size(14.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = metaParts,
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontSize = 10.sp),
+                        color = Color.White.copy(alpha = 0.80f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatVideoDurationShort(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", min, sec)
 }
 
 @Composable

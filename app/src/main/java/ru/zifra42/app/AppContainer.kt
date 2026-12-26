@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import ru.zifra42.app.core.notifications.LessonProgress
 import ru.zifra42.app.core.notifications.EiosUpdateWorker
 import ru.zifra42.app.core.notifications.OngoingLessonNotifier
+import ru.zifra42.app.feature.materials.clearMediaCaches
 import ru.zifra42.app.feature.widget.WidgetUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -166,6 +167,7 @@ class AppContainer(context: Context) {
             onClearCache = {
                 eiosRepository.clearSessionCache()
                 remoteScheduleRepository.clearSessionCache()
+                clearMediaCaches(appContext)
                 EiosUpdateWorker.clearBaseline(appContext)
                 OngoingLessonNotifier.cancel(appContext)
                 WidgetUpdates.notify(appContext)

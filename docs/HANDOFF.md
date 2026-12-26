@@ -6,6 +6,17 @@
 
 См. также: [REDESIGN_RESEARCH.md](REDESIGN_RESEARCH.md), [REDESIGN_AUDIT.md](REDESIGN_AUDIT.md), [REDESIGN_QA.md](REDESIGN_QA.md), [DESIGN.md](DESIGN.md), [WIDGET.md](WIDGET.md), [PROMO_VIDEO.md](PROMO_VIDEO.md).
 
+## Chat Media Preview, Caching, Uploads & Home Schedule Polish (26.12.2026, локально без коммита/деплоя)
+
+- **Медиа и кэш чатов (`EiosComponents.kt`, `EiosScreen.kt`, `MaterialViewer.kt`, `EiosRepository.kt`, `ZifraApi.kt`, `ZifraIcons.kt`, `AppContainer.kt`):**
+  - В `RealChatDialog` добавлены инлайн-превью фотографий/GIF (`ChatImageAttachmentCard` с `ZifraMediaCache.imageLoader` - memory 28 MB + disk 64 MB) и видео-карточек с превью-кадром из кэша, длительностью и кнопкой запуска (`ChatVideoAttachmentCard`), а также прикрепление и отправка файлов (до 5 файлов по <= 25 MB через `/api/eios/chat/upload` + `sendChatMessage(..., fileIds)`).
+  - В `MaterialViewer.kt` добавлены декодер анимированных GIF/WebP, нативный плеер `VideoView` (`VideoPlayerPane`) с прогрессом/перемоткой/mute, bounded 120 MB LRU кэш `materials_remote` (лимит загрузки 50 MB), очищаемый через `clearMediaCaches` в `AppContainer.onClearCache`.
+- **Полировка экрана «Главная» (`ScheduleScreen.kt`, `ScheduleCards.kt`):**
+  - В `WeekCalendar` добавлена плавная sliding-капсула выбранного дня на GPU (`graphicsLayer { translationX }`) с `animateColorAsState` и `AnimatedVisibility` полосы дней между режимами `День`/`Неделя`.
+  - В `ScheduleDayPanel` статус-пилюля в Hero и объединённая `Surface`-карточка для списка будущих и прошедших пар (`DayLessonRow`) выровнены с Hero; номера кабинетов вынесены в правый табличный бейдж.
+  - В `ZifraWeekDayCard` каждый день оформлен в отдельную `Surface`-карточку (с акцентом на «Сегодня»), убран лишний вертикальный зазор между подгруппами и добавлены компактные бейджи кабинетов.
+- **Проверки (после всех правок):** `:app:assembleOfficialDebug :app:assembleOfficialDebugAndroidTest :app:testOfficialDebugUnitTest :app:lintOfficialDebug` (`243 tests / 0 failed / 0 skipped`, `lintOfficialDebug` 0 ошибок/варнингов по коду - только 2 `NewerVersionAvailable`); `emulator-5556` (`ZifraAndroidQA`): все 35/35 instrumented-тестов (`ShowcaseCaptureTest` + 13 UI/Room/Widget сьютов, без `AppStressInstrumentedTest`) прошли за `95.126s`; 25 PNG выгружены в `docs/screenshots/` и проверены визуально (`home-dark`, `home-light`, `home-amoled`, `home-sage`, `schedule-week-dark`, `day-gap`, `day-finished`, `custom-bg-home`, `eios-dark`, `bells-sheet`); `graphify update .` -> `3799 nodes, 11374 edges, 229 communities`. Физический телефон `00201353Y005691` в момент проверки `offline` (и стоит на подписанном `v0.12.0-beta.52`; нужен коммит/CI/подписанный `beta.53` перед `install -r`).
+
 ## Tunnel Lifecycle Race Fix (`ZifraApp`, 26.12.2026)
 
 - **`ZifraApp.kt`:** подписки `settingsStore.settings` и `authRepository.session` переведены на `collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)`. При старте/обновлении за lockscreen `BootCompletedReceiver` (`MY_PACKAGE_REPLACED`) обновлял сессию и запускал `DeviceTunnelService`, а остановленная за экраном блокировки `MainActivity` (`ON_STOP`) видела замороженный `session.isAuthenticated == false` (от `STARTED`), рекомпозировала `AuthScreen` и останавливала `DeviceTunnelService` через 72 мс (`STOP_SERVICE`).

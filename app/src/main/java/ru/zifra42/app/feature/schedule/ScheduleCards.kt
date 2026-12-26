@@ -112,7 +112,7 @@ internal fun ScheduleDayPanel(
         else -> BorderStroke(0.5.dp, colors.border)
     }
     val cardElevation = if (colors.isLight && !wallpaper.active) 2.dp else 0.dp
-    val listInset = if (wallpaper.active) 14.dp else 4.dp
+    val listInset = 16.dp
 
     Column(
         modifier = modifier.fillMaxWidth().padding(top = 6.dp),
@@ -235,7 +235,8 @@ internal fun ScheduleDayPanel(
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             heading,
@@ -244,12 +245,32 @@ internal fun ScheduleDayPanel(
                             style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
                         )
                         if (status.isNotEmpty()) {
-                            Text(
-                                status,
-                                color = colors.scheduleAccent,
-                                fontWeight = FontWeight.SemiBold,
-                                style = ZifraTypography.tabular(MaterialTheme.typography.labelLarge),
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.scheduleAccent.copy(alpha = if (current) 0.14f else 0.10f),
+                                border = BorderStroke(0.6.dp, colors.scheduleAccent.copy(alpha = 0.28f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    if (current) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.scheduleAccent),
+                                        )
+                                    }
+                                    Text(
+                                        status,
+                                        color = colors.scheduleAccent,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium),
+                                    )
+                                }
+                            }
                         }
                     }
                     Text(
@@ -260,7 +281,7 @@ internal fun ScheduleDayPanel(
                     )
                     DayLessonPlaces(heroSlot, notesByKey, noteKeyProvider, onLessonClick)
                     if (current) {
-                        LessonProgressBar(lesson, liveProgress, heroTimeline.progress, Modifier.padding(top = 4.dp))
+                        LessonProgressBar(lesson, liveProgress, heroTimeline.progress, Modifier.padding(top = 4.dp), heightDp = 5f)
                     }
                 }
             }
@@ -270,8 +291,9 @@ internal fun ScheduleDayPanel(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                color = if (wallpaper.active) cardColor else Color.Transparent,
-                border = if (wallpaper.active) cardBorder else null,
+                color = cardColor,
+                border = cardBorder,
+                shadowElevation = cardElevation,
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     listSlots.forEachIndexed { index, slot ->
@@ -297,11 +319,17 @@ internal fun ScheduleDayPanel(
                         if (listSlots.isNotEmpty()) {
                             HorizontalDivider(
                                 color = colors.divider,
-                                thickness = 0.8.dp,
-                                modifier = Modifier.padding(horizontal = listInset, vertical = 4.dp),
+                                thickness = 0.75.dp,
+                                modifier = Modifier.padding(horizontal = listInset),
                             )
                         }
-                        AnimatedVisibility(visible = pastExpanded) {
+                        AnimatedVisibility(
+                            visible = pastExpanded,
+                            enter = androidx.compose.animation.expandVertically(tween(170, easing = ZifraMotion.standardEase)) +
+                                androidx.compose.animation.fadeIn(tween(150)),
+                            exit = androidx.compose.animation.shrinkVertically(tween(150, easing = ZifraMotion.standardEase)) +
+                                androidx.compose.animation.fadeOut(tween(110)),
+                        ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 pastSlots.forEachIndexed { idx, slot ->
                                     if (idx > 0) {
@@ -319,12 +347,16 @@ internal fun ScheduleDayPanel(
                                         onLessonClick = onLessonClick,
                                     )
                                 }
+                                HorizontalDivider(
+                                    color = colors.divider.copy(alpha = 0.6f),
+                                    thickness = 0.6.dp,
+                                    modifier = Modifier.padding(horizontal = listInset),
+                                )
                             }
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
                                 .clickable(role = Role.Button, onClick = onTogglePast)
                                 .heightIn(min = 48.dp)
                                 .padding(horizontal = listInset),
@@ -366,7 +398,7 @@ private fun DayLessonRow(
     val colors = LocalZifraColors.current
     val lesson = slot.primary
     val tone = if (muted || lesson.isCancelled) colors.textSecondary else colors.textPrimary
-    val inset = if (LocalZifraBackground.current.active) 14.dp else 4.dp
+    val inset = 16.dp
     val compactTime = if (lesson.startMinutes > 0 && lesson.endMinutes > 0) {
         "${formatClock(lesson.startMinutes)}-${formatClock(lesson.endMinutes)}"
     } else lesson.timeLabel
@@ -390,7 +422,7 @@ private fun DayLessonRow(
             .padding(horizontal = inset, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.width(58.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.7f))) {
+        Column(Modifier.width(54.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.7f))) {
             Text(
                 if (lesson.startMinutes > 0) formatClock(lesson.startMinutes) else "-",
                 style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
@@ -401,15 +433,53 @@ private fun DayLessonRow(
                     color = colors.textSecondary)
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (lesson.isCancelled) {
-                Text("Отмена", style = MaterialTheme.typography.labelMedium, color = colors.error)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (lesson.isCancelled && slot.isMergedSubgroups) {
+                        Text("Отмена", style = MaterialTheme.typography.labelMedium, color = colors.error)
+                    }
+                    Text(
+                        lesson.discipline, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, color = tone,
+                        textDecoration = if (lesson.isCancelled) TextDecoration.LineThrough else null,
+                    )
+                }
+                if (!slot.isMergedSubgroups) {
+                    val badgeLabel = when {
+                        lesson.isCancelled -> "Отмена"
+                        lesson.isOnline -> "Онлайн"
+                        else -> lesson.room.removePrefix("каб.").trim()
+                    }
+                    if (badgeLabel.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (lesson.isCancelled) colors.error.copy(alpha = 0.14f) else colors.surfaceElevated,
+                            border = BorderStroke(
+                                0.5.dp,
+                                if (lesson.isSubstitution && !lesson.isCancelled) colors.warning.copy(alpha = 0.45f)
+                                else colors.border.copy(alpha = 0.6f),
+                            ),
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium).copy(fontWeight = FontWeight.SemiBold),
+                                color = when {
+                                    lesson.isCancelled -> colors.error
+                                    lesson.isSubstitution -> colors.warning
+                                    else -> tone
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
-            Text(
-                lesson.discipline, style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold, color = tone,
-                textDecoration = if (lesson.isCancelled) TextDecoration.LineThrough else null,
-            )
             DayLessonPlaces(slot, notesByKey, noteKeyProvider, onLessonClick, compact = true)
         }
     }
@@ -441,8 +511,11 @@ private fun DayLessonPlaces(
                     Text("Замена", style = MaterialTheme.typography.labelMedium, color = colors.warning)
                 }
                 if (compact && !slot.isMergedSubgroups) {
-                    val meta = listOf(room, detail).filter { it.isNotBlank() }.joinToString(" · ")
-                    if (meta.isNotBlank()) Text(meta, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                    if (detail.isNotBlank()) {
+                        Text(detail, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                    } else if (room.isNotBlank() && lesson.room.removePrefix("каб.").trim().isBlank()) {
+                        Text(room, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                    }
                 } else {
                     if (room.isNotBlank()) Text(room, style = ZifraTypography.tabular(MaterialTheme.typography.titleMedium),
                         color = if (lesson.isCancelled) colors.textSecondary else colors.textPrimary)
@@ -597,7 +670,7 @@ fun ZifraBreakRow(
     }
 }
 
-/** Компактная безрамочная секция дня для недельного режима. */
+/** Компактная карточка дня для недельного режима. */
 @Composable
 fun ZifraWeekDayCard(
     day: ScheduleDay,
@@ -606,167 +679,227 @@ fun ZifraWeekDayCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZifraColors.current
+    val wallpaper = LocalZifraBackground.current
+    val cardAlpha = ru.zifra42.app.core.designsystem.zifraWallpaperCardAlpha(colors, wallpaper.glassCards)
+    val cardColor = if (wallpaper.active) colors.surface.copy(alpha = cardAlpha) else colors.surface
+    val cardBorder = when {
+        isToday -> BorderStroke(1.dp, colors.scheduleAccent.copy(alpha = 0.42f))
+        wallpaper.active -> BorderStroke(0.75.dp, colors.border.copy(alpha = 0.72f))
+        colors.isLight -> BorderStroke(0.75.dp, colors.border)
+        else -> BorderStroke(0.5.dp, colors.border)
+    }
+    val cardElevation = if (colors.isLight && !wallpaper.active) 2.dp else 0.dp
     val weekTimeWidth = 48.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
-    Column(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = ZifraSpacing.md),
+            .padding(top = 6.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = cardColor,
+        border = cardBorder,
+        shadowElevation = cardElevation,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (isToday) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(colors.scheduleAccent),
-                )
-            }
-            Text(
-                text = CollegeTime.formatDayMonthWeekday(day.date)
-                    .replaceFirstChar(Char::titlecase),
-                modifier = Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = if (isToday) colors.scheduleAccent else colors.textPrimary,
-            )
-            if (isToday) {
-                Text(
-                    "Сегодня",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.scheduleAccent,
-                )
-            } else if (day.dataAvailable) {
-                val active = activePairCount(day.lessons)
-                Text(
-                    text = if (active > 0) "$active ${pairWord(active)}" else "Пар нет",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-        HorizontalDivider(color = if (isToday) colors.scheduleAccent.copy(alpha = 0.28f) else colors.divider, thickness = 0.5.dp)
-        if (!day.dataAvailable) {
-            Text(
-                text = if (day.eiosRequired) "Нужен вход в ЭИОС" else "Нет данных на этот день",
-                modifier = Modifier.padding(horizontal = 2.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-        } else if (day.lessons.isEmpty()) {
-            Text(
-                text = "Свободный день",
-                modifier = Modifier.padding(horizontal = 2.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-        } else {
-            val slots = groupSubgroupLessons(day.lessons)
-            slots.forEachIndexed { index, slot ->
-                if (index > 0) {
-                    HorizontalDivider(color = colors.divider.copy(alpha = 0.7f), thickness = 0.5.dp)
-                }
-                val primary = slot.primary
-                val single = slot.lessons.size == 1
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (single) Modifier.clickable(role = Role.Button) { onLessonClick(primary) } else Modifier)
-                        .padding(horizontal = 2.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = if (primary.startMinutes > 0) formatClock(primary.startMinutes) else "-",
-                        modifier = Modifier.width(weekTimeWidth),
-                        style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium),
-                        color = if (primary.isCancelled) colors.textSecondary else colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (isToday) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(colors.scheduleAccent),
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                }
+                Text(
+                    text = CollegeTime.formatDayMonthWeekday(day.date)
+                        .replaceFirstChar(Char::titlecase),
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isToday) colors.scheduleAccent else colors.textPrimary,
+                )
+                if (isToday) {
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.scheduleAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(0.6.dp, colors.scheduleAccent.copy(alpha = 0.28f)),
                     ) {
                         Text(
-                            text = primary.discipline,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = if (primary.isCancelled) colors.textSecondary else colors.textPrimary,
-                            textDecoration = if (primary.isCancelled) TextDecoration.LineThrough else null,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            "Сегодня",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.scheduleAccent,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         )
-                        if (!single) {
-                            slot.lessons.forEach { sub ->
-                                val cleanRoom = sub.room.removePrefix("каб.").trim()
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clickable(role = Role.Button) { onLessonClick(sub) }
-                                        .padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    val subMeta = listOfNotNull(
-                                        "${sub.subgroup} п/г",
-                                        sub.teacher.takeIf(String::isNotBlank),
-                                    ).joinToString(" · ")
-                                    Text(
-                                        text = subMeta,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (cleanRoom.isNotBlank()) {
-                                        Text(
-                                            text = cleanRoom,
-                                            style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (sub.isSubstitution) colors.warning else colors.textSecondary,
-                                        )
+                    }
+                } else if (day.dataAvailable) {
+                    val active = activePairCount(day.lessons)
+                    Text(
+                        text = if (active > 0) "$active ${pairWord(active)}" else "Пар нет",
+                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall),
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+            HorizontalDivider(
+                color = if (isToday) colors.scheduleAccent.copy(alpha = 0.22f) else colors.divider,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            if (!day.dataAvailable) {
+                Text(
+                    text = if (day.eiosRequired) "Нужен вход в ЭИОС" else "Нет данных на этот день",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            } else if (day.lessons.isEmpty()) {
+                Text(
+                    text = "Свободный день",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            } else {
+                val slots = groupSubgroupLessons(day.lessons)
+                slots.forEachIndexed { index, slot ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            color = colors.divider.copy(alpha = 0.7f),
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                    val primary = slot.primary
+                    val single = slot.lessons.size == 1
+                    val rowInteraction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (single) {
+                                    Modifier
+                                        .zifraPressScale(rowInteraction, pressedScale = 0.99f)
+                                        .clickable(
+                                            interactionSource = rowInteraction,
+                                            indication = null,
+                                            role = Role.Button,
+                                        ) { onLessonClick(primary) }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = if (primary.startMinutes > 0) formatClock(primary.startMinutes) else "-",
+                            modifier = Modifier.width(weekTimeWidth).padding(top = 1.dp),
+                            style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium),
+                            color = if (primary.isCancelled) colors.textSecondary else colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = primary.discipline,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = if (primary.isCancelled) colors.textSecondary else colors.textPrimary,
+                                textDecoration = if (primary.isCancelled) TextDecoration.LineThrough else null,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!single) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    slot.lessons.forEach { sub ->
+                                        val cleanRoom = sub.room.removePrefix("каб.").trim()
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(role = Role.Button) { onLessonClick(sub) }
+                                                .padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            val subMeta = listOfNotNull(
+                                                "${sub.subgroup} п/г",
+                                                sub.teacher.takeIf(String::isNotBlank),
+                                            ).joinToString(" · ")
+                                            Text(
+                                                text = subMeta,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (cleanRoom.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = colors.surfaceElevated,
+                                                ) {
+                                                    Text(
+                                                        text = cleanRoom,
+                                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        ),
+                                                        color = if (sub.isSubstitution) colors.warning else colors.textSecondary,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
+                            } else if (primary.subgroup > 0 || primary.teacher.isNotBlank()) {
+                                val subMeta = listOfNotNull(
+                                    primary.subgroup.takeIf { it > 0 }?.let { "$it п/г" },
+                                    primary.teacher.takeIf(String::isNotBlank),
+                                ).joinToString(" · ")
+                                Text(
+                                    text = subMeta,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                        } else if (primary.subgroup > 0) {
-                            val subMeta = listOfNotNull(
-                                "${primary.subgroup} п/г",
-                                primary.teacher.takeIf(String::isNotBlank),
-                            ).joinToString(" · ")
-                            Text(
-                                text = subMeta,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
-                    }
-                    if (single) {
-                        val cleanRoom = primary.room.removePrefix("каб.").trim()
-                        val rightMeta = when {
-                            primary.isCancelled -> "Отмена"
-                            primary.isOnline -> "Онлайн"
-                            else -> cleanRoom
-                        }
-                        if (rightMeta.isNotBlank()) {
-                            Text(
-                                text = rightMeta,
-                                style = ZifraTypography.tabular(MaterialTheme.typography.labelMedium).copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = when {
-                                    primary.isCancelled -> colors.error
-                                    primary.isSubstitution -> colors.warning
-                                    else -> colors.textSecondary
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        if (single) {
+                            val cleanRoom = primary.room.removePrefix("каб.").trim()
+                            val rightMeta = when {
+                                primary.isCancelled -> "Отмена"
+                                primary.isOnline -> "Онлайн"
+                                else -> cleanRoom
+                            }
+                            if (rightMeta.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = if (primary.isCancelled) colors.error.copy(alpha = 0.14f) else colors.surfaceElevated,
+                                ) {
+                                    Text(
+                                        text = rightMeta,
+                                        style = ZifraTypography.tabular(MaterialTheme.typography.labelSmall).copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = when {
+                                            primary.isCancelled -> colors.error
+                                            primary.isSubstitution -> colors.warning
+                                            else -> colors.textSecondary
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

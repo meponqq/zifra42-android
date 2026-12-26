@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -709,8 +710,23 @@ fun ScheduleScreenContent(
                                 refreshing = refreshing,
                             )
                         }
-                        if (state.viewMode == ScheduleViewMode.DAY) {
-                            item(key = "strip", contentType = "strip") {
+                        item(key = "strip", contentType = "strip") {
+                            val stripAnimated = LocalZifraAnimationsEnabled.current && !LocalInspectionMode.current
+                            AnimatedVisibility(
+                                visible = state.viewMode == ScheduleViewMode.DAY,
+                                enter = if (stripAnimated) {
+                                    expandVertically(tween(170, easing = ZifraMotion.standardEase)) +
+                                        fadeIn(tween(150, easing = ZifraMotion.standardEase))
+                                } else {
+                                    EnterTransition.None
+                                },
+                                exit = if (stripAnimated) {
+                                    shrinkVertically(tween(150, easing = ZifraMotion.standardEase)) +
+                                        fadeOut(tween(110, easing = ZifraMotion.standardEase))
+                                } else {
+                                    ExitTransition.None
+                                },
+                            ) {
                                 WeekCalendar(
                                     selectedDate = state.selectedDate,
                                     today = effectiveToday,
@@ -1035,6 +1051,7 @@ fun WeekCalendar(
     today: LocalDate = CollegeTime.now().toLocalDate(),
 ) {
     val colors = LocalZifraColors.current
+    val animationsEnabled = LocalZifraAnimationsEnabled.current && !LocalInspectionMode.current
     val days = remember(selectedDate) {
         val week = CollegeTime.calendarWeek(selectedDate)
         if (selectedDate == week.last()) week.takeLast(6) else week.take(6)
@@ -1057,18 +1074,63 @@ fun WeekCalendar(
                 else -> it
             }
         }
-        Column(Modifier.fillMaxWidth().selectableGroup()) {
-            days.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { date ->
+        val singleRow = columns == days.size
+        val selectedIndex = days.indexOf(selectedDate)
+        if (singleRow) {
+            val cellWidth = maxWidth / days.size
+            val indicatorPos by animateFloatAsState(
+                targetValue = selectedIndex.coerceAtLeast(0).toFloat(),
+                animationSpec = if (animationsEnabled) {
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 540f)
+                } else {
+                    snap()
+                },
+                label = "week-calendar-pill",
+            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (selectedIndex >= 0) {
+                    Box(
+                        modifier = Modifier
+                            .width(cellWidth)
+                            .heightIn(min = 52.dp)
+                            .graphicsLayer {
+                                translationX = indicatorPos * cellWidth.toPx()
+                            }
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.scheduleAccent),
+                    )
+                }
+                Row(Modifier.fillMaxWidth().selectableGroup()) {
+                    days.forEach { date ->
                         WeekDayCell(
                             date = date,
                             selected = date == selectedDate,
                             isToday = date == today,
                             colors = colors,
+                            animateTint = animationsEnabled,
+                            drawCellBackground = false,
                             onClick = { if (date != selectedDate) onDateSelected(date) },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().selectableGroup()) {
+                days.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { date ->
+                            WeekDayCell(
+                                date = date,
+                                selected = date == selectedDate,
+                                isToday = date == today,
+                                colors = colors,
+                                animateTint = animationsEnabled,
+                                drawCellBackground = true,
+                                onClick = { if (date != selectedDate) onDateSelected(date) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -1082,10 +1144,21 @@ private fun WeekDayCell(
     selected: Boolean,
     isToday: Boolean,
     colors: ru.zifra42.app.core.designsystem.ZifraColorTokens,
+    animateTint: Boolean,
+    drawCellBackground: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ink = if (selected) colors.onAccent else colors.textPrimary
+    val ink by animateColorAsState(
+        targetValue = if (selected) colors.onAccent else colors.textPrimary,
+        animationSpec = if (animateTint) ZifraMotion.quick() else snap(),
+        label = "week-day-ink",
+    )
+    val subInk by animateColorAsState(
+        targetValue = if (selected) colors.onAccent else colors.textSecondary,
+        animationSpec = if (animateTint) ZifraMotion.quick() else snap(),
+        label = "week-day-sub-ink",
+    )
     val description = remember(date, isToday) {
         val full = CollegeTime.formatFull(date)
         if (isToday) "Сегодня, $full" else full
@@ -1093,7 +1166,13 @@ private fun WeekDayCell(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) colors.scheduleAccent else Color.Transparent)
+            .then(
+                if (drawCellBackground && selected) {
+                    Modifier.background(colors.scheduleAccent)
+                } else {
+                    Modifier
+                },
+            )
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .semantics { contentDescription = description }
             .heightIn(min = 52.dp)
@@ -1112,7 +1191,7 @@ private fun WeekDayCell(
                 CollegeTime.weekdayShortCapital(date),
                 modifier = Modifier.clearAndSetSemantics {},
                 style = MaterialTheme.typography.labelSmall,
-                color = if (selected) ink else colors.textSecondary,
+                color = subInk,
                 maxLines = 1,
             )
         }

@@ -6,7 +6,10 @@ import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
@@ -44,8 +48,11 @@ import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Today
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.WifiOff
@@ -101,4 +108,11 @@ object ZifraIcons {
     val Warning: ImageVector = Icons.Outlined.Warning
     val Widgets: ImageVector = Icons.Outlined.Widgets
     val WifiOff: ImageVector = Icons.Outlined.WifiOff
+    val AttachFile: ImageVector = Icons.Outlined.AttachFile
+    val PlayArrow: ImageVector = Icons.Filled.PlayArrow
+    val Pause: ImageVector = Icons.Filled.Pause
+    val VolumeUp: ImageVector = Icons.AutoMirrored.Outlined.VolumeUp
+    val VolumeOff: ImageVector = Icons.AutoMirrored.Outlined.VolumeOff
+    val Image: ImageVector = Icons.Outlined.Image
+    val Videocam: ImageVector = Icons.Outlined.Videocam
 }
